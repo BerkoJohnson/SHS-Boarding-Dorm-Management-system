@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Gate Security - {{ school_configuration.name }}{% endblock %}
 
@@ -18,10 +19,15 @@
 
   {% if not can_log_gate %}
   <div role="status" class="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-    Movement logging is unavailable because you do not have an active gate-duty assignment. You can still verify passes.
+    Movement logging is currently in verification-only mode for this account.
   </div>
   {% endif %}
 
   {% include "core/operations/partials/gate_terminal_body.html" %}
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script src="{% static 'js/html5-qrcode.min.js' %}"></script>
+<script src="{% static 'js/gate_scanner.js' %}"></script>
 {% endblock %}

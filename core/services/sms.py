@@ -14,6 +14,7 @@ from django_pgschemas.schema import get_current_schema
 from core.models import (
     Exeat,
     HouseMaster,
+    ParentConversation,
     SMSConfiguration,
     SMSDelivery,
     SchoolConfiguration,
@@ -126,6 +127,56 @@ def _guardian_recipients(exeat: Exeat) -> list[tuple[str, str, str]]:
     return recipients
 
 
+def _conversation_for_exeat(exeat: Exeat) -> ParentConversation | None:
+    """Return the guardian SMS thread for an exeat, creating it when needed.
+
+    All guardian messages about one exeat share a single conversation, while
+    housemaster alert copies remain outside the parent thread. If the calendar
+    is unavailable the SMS is still queued; the missing audit link is logged
+    rather than blocking an operational notification.
+    """
+
+    guardian = exeat.student.guardian if exeat.student_id else None
+    if guardian is None:
+        return None
+
+    from core.services.calendar_guard import (
+        assert_active_term,
+        get_active_academic_term,
+    )
+    from django.core.exceptions import ValidationError
+
+    try:
+        term = (
+            assert_active_term(exeat.academic_term)
+            if exeat.academic_term_id
+            else get_active_academic_term(exeat.student)
+        )
+        conversation, _ = ParentConversation.objects.get_or_create(
+            student=exeat.student,
+            guardian=guardian,
+            academic_term=term,
+            channel=ParentConversation.Channel.SMS,
+            summary=f"Exeat {exeat.exeat_number}",
+            defaults={
+                "recorded_by": exeat.created_by,
+                "contact_phone": guardian.phone_number,
+                "notes": (
+                    f"Automated SMS thread for exeat {exeat.exeat_number} "
+                    f"({exeat.get_exeat_type_display()})."
+                ),
+            },
+        )
+    except ValidationError:
+        logger.warning(
+            "SMS for exeat %s will not be linked to a parent conversation "
+            "because no active academic term is available",
+            exeat.pk,
+        )
+        return None
+    return conversation
+
+
 def build_exeat_event_message(
     exeat: Exeat,
     event_type: str,
@@ -226,10 +277,18 @@ def enqueue_exeat_event_sms(
         tenant_schema = getattr(schema, "schema_name", None) if schema else None
         if not tenant_schema or tenant_schema == "public":
             raise RuntimeError("SMS deliveries must be queued inside a school tenant.")
+    conversation = _conversation_for_exeat(exeat)
     for recipient_name, phone_number, audience in recipients:
         dedupe_key = f"{event_type}:{exeat.pk}:{phone_number}:{occurrence_key}"
         existing = SMSDelivery.objects.filter(dedupe_key=dedupe_key).first()
         if existing is not None:
+            if (
+                audience == GUARDIAN_AUDIENCE
+                and conversation is not None
+                and existing.conversation_id is None
+            ):
+                existing.conversation = conversation
+                existing.save(update_fields=["conversation", "updated_at"])
             deliveries.append(existing)
             continue
         message = build_exeat_event_message(exeat, event_type, audience=audience)
@@ -250,6 +309,11 @@ def enqueue_exeat_event_sms(
                     dedupe_key=dedupe_key,
                     defaults={
                         "exeat": exeat,
+                        "conversation": (
+                            conversation
+                            if audience == GUARDIAN_AUDIENCE
+                            else None
+                        ),
                         "event_type": event_type,
                         "recipient_name": recipient_name,
                         "phone_number": phone_number,

@@ -8,6 +8,7 @@ from django.utils import timezone
 
 from core.forms import ExeatRequestForm
 from core.models import (
+    AcademicTerm,
     AcademicYear,
     ClassGroup,
     Dormitory,
@@ -30,6 +31,14 @@ from core.tasks import _phase_out_shs3_students_for_current_year
 class StudentProgressionTests(TestCase):
     def setUp(self):
         self.year = AcademicYear.objects.create(
+            start_date=timezone.datetime(2026, 1, 1).date(),
+            end_date=timezone.datetime(2026, 12, 31).date(),
+            is_current=True,
+        )
+        self.term = AcademicTerm.objects.create(
+            academic_year=self.year,
+            term=AcademicTerm.TermChoice.TERM_1,
+            level=AcademicTerm.LevelChoice.ALL,
             start_date=timezone.datetime(2026, 1, 1).date(),
             end_date=timezone.datetime(2026, 12, 31).date(),
             is_current=True,
@@ -218,6 +227,11 @@ class StudentProgressionTests(TestCase):
         registry = self.client.get(reverse("core:student_registry"))
         self.assertContains(registry, graduating_student.full_name)
 
+        # Calendar enforcement requires an active year/term for a new muster.
+        # The task above deliberately closed the old year to test the year-end
+        # boundary, so reopen it before creating operational attendance data.
+        self.year.is_current = True
+        self.year.save(update_fields=["is_current", "updated_at"])
         session = create_roll_call_session(
             house=self.house,
             session_type=RollCallSession.SessionType.EVENING,

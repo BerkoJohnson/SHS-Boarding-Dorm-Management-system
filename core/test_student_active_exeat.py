@@ -11,10 +11,12 @@ from core.models import (
     Programme,
     Student,
 )
+from core.testing import create_active_calendar
 
 
 class PublicStudentExeatPriorityTests(TestCase):
     def setUp(self):
+        create_active_calendar()
         programme = Programme.objects.create(name="Active Exeat Science")
         house = House.objects.create(name="Active Exeat House")
         dormitory = Dormitory.objects.create(

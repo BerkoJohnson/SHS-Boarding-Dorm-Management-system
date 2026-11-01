@@ -23,6 +23,7 @@ from .models import (
     SchoolConfiguration,
     ConfigurationAuditLog,
     SMSDelivery,
+    ParentConversation,
     HouseMaster,
     DisciplinaryRecord,
     UserProfile,
@@ -238,6 +239,9 @@ class StudentAdmin(admin.ModelAdmin):
     )
     list_per_page = 50
 
+    def get_queryset(self, request):
+        return self.model.all_objects.get_queryset()
+
     def get_readonly_fields(self, request, obj=None):
         readonly_fields = list(super().get_readonly_fields(request, obj))
         readonly_fields.extend(("completed_on", "completion_academic_year"))
@@ -378,6 +382,35 @@ class ExeatReconciliationAdmin(_ReadOnlyAdmin):
     search_fields = ("exeat__exeat_number", "exeat__student__full_name", "reason")
     readonly_fields = tuple(
         field.name for field in ExeatReconciliation._meta.fields
+    )
+
+
+@admin.register(ParentConversation)
+class ParentConversationAdmin(admin.ModelAdmin):
+    list_display = (
+        "student",
+        "guardian",
+        "academic_term",
+        "channel",
+        "outcome",
+        "follow_up_date",
+        "follow_up_completed",
+        "recorded_by",
+        "created_at",
+    )
+    list_filter = (
+        "channel",
+        "initiated_by",
+        "outcome",
+        "follow_up_completed",
+        "academic_term",
+    )
+    search_fields = (
+        "student__full_name",
+        "student__admission_no",
+        "guardian__full_name",
+        "summary",
+        "notes",
     )
 
 

@@ -9,6 +9,7 @@
     "build:site": "tailwindcss -c ./tailwind.site.config.js -i ./static/src/site.css -o ./static/css/site.css --minify"
   },
   "dependencies": {
-    "ecc-universal": "^2.2.3"
+    "ecc-universal": "^2.2.3",
+    "html5-qrcode": "^2.3.8"
   }
 }

@@ -39,6 +39,11 @@ def student_photo_upload_to(instance, filename):
     return tenant_upload_path(directory, filename)
 
 
+def parent_conversation_attachment_upload_to(instance, filename):
+    directory = timezone.now().strftime("parent_conversations/%Y/%m")
+    return tenant_upload_path(directory, filename)
+
+
 def school_logo_upload_to(instance, filename):
     return tenant_upload_path("school/logos", filename)
 
@@ -822,8 +827,43 @@ class Guardian(BaseModel):
         return f"{self.full_name} ({self.phone_number})"
 
 
+class StudentQuerySet(models.QuerySet):
+    """Domain queryset for Student records."""
+
+    def active(self):
+        """Active students who have not completed school."""
+        return self.exclude(status=self.model.EnrollmentStatus.COMPLETED)
+
+    def completed(self):
+        """Completed students who phased out or graduated."""
+        return self.filter(status=self.model.EnrollmentStatus.COMPLETED)
+
+
+class ActiveStudentManager(models.Manager.from_queryset(StudentQuerySet)):
+    """Default manager for Student: excludes completed students system-wide.
+
+    Operational workflows (exeat issuance, roll-call sessions, gate passes,
+    student lists, and parent communication) deal strictly with currently
+    enrolled students. Completed students are automatically excluded unless
+    code explicitly queries ``Student.all_objects`` (e.g. for transcripts,
+    cumulative historical records, or administrative reporting).
+    """
+
+    def get_queryset(self):
+        return super().get_queryset().exclude(
+            status=self.model.EnrollmentStatus.COMPLETED
+        )
+
+    def all_with_completed(self):
+        """Return an unfiltered queryset containing all students including completed."""
+        return self.model.all_objects.all()
+
+
 class Student(BaseModel):
     """Primary Student Record."""
+
+    objects = ActiveStudentManager()
+    all_objects = models.Manager.from_queryset(StudentQuerySet)()
 
     class Gender(models.TextChoices):
         MALE = "male", "Male"
@@ -932,6 +972,8 @@ class Student(BaseModel):
 
     class Meta:
         ordering = ["full_name"]
+        base_manager_name = "all_objects"
+        default_manager_name = "objects" 
 
     def clean(self):
         super().clean()
@@ -1177,6 +1219,117 @@ class StudentProgressionRecord(BaseModel):
         return f"{self.student} - {self.get_event_display()} ({self.academic_year})"
 
 
+class ParentConversation(BaseModel):
+    """Auditable record of a school-to-family or family-to-school conversation."""
+
+    class Channel(models.TextChoices):
+        PHONE_CALL = "phone", "Phone Call"
+        IN_PERSON = "in_person", "In-Person Meeting"
+        SMS = "sms", "SMS Exchange"
+        OFFICIAL_LETTER = "letter", "Official Letter / Notice"
+        HOME_VISIT = "home_visit", "Home Visit"
+        OTHER = "other", "Other"
+
+    class Initiator(models.TextChoices):
+        SCHOOL = "school", "Initiated by School"
+        PARENT = "parent", "Initiated by Parent/Guardian"
+
+    class Outcome(models.TextChoices):
+        RESOLVED = "resolved", "Resolved / Agreed"
+        PENDING_ACTION = "pending_action", "Action Required"
+        ESCALATED = "escalated", "Escalated to Administration"
+        UNREACHABLE = "unreachable", "Unreachable / No Answer"
+
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        related_name="parent_conversations",
+    )
+    guardian = models.ForeignKey(
+        Guardian,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="conversations",
+    )
+    academic_term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.PROTECT,
+        related_name="parent_conversations",
+    )
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="logged_parent_conversations",
+    )
+    channel = models.CharField(
+        max_length=20,
+        choices=Channel.choices,
+        default=Channel.PHONE_CALL,
+    )
+    initiated_by = models.CharField(
+        max_length=10,
+        choices=Initiator.choices,
+        default=Initiator.SCHOOL,
+    )
+    contact_phone = models.CharField(
+        max_length=17,
+        blank=True,
+        help_text="Phone number dialed or messaged.",
+    )
+    summary = models.CharField(
+        max_length=255,
+        help_text="Brief subject or reason for the conversation.",
+    )
+    notes = models.TextField(help_text="Detailed notes and discussion points.")
+    outcome = models.CharField(
+        max_length=20,
+        choices=Outcome.choices,
+        default=Outcome.RESOLVED,
+    )
+    follow_up_date = models.DateField(null=True, blank=True)
+    follow_up_completed = models.BooleanField(default=False)
+    attachment = models.FileField(
+        upload_to=parent_conversation_attachment_upload_to,
+        null=True,
+        blank=True,
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Parent Conversation"
+        verbose_name_plural = "Parent Conversations"
+        indexes = [
+            models.Index(fields=["student", "academic_term"]),
+            models.Index(fields=["follow_up_date", "follow_up_completed"]),
+        ]
+
+    def clean(self):
+        super().clean()
+        if not self.student_id:
+            return
+
+        from core.services.calendar_guard import resolve_operational_term
+
+        resolve_operational_term(self, student=self.student)
+
+    def save(self, *args, **kwargs):
+        # The term is a required field, so bind it before full_clean() performs
+        # field validation. clean() then validates that the bound term is
+        # still the school's active calendar.
+        if not self.academic_term_id and self.student_id:
+            from core.services.calendar_guard import get_active_academic_term
+
+            self.academic_term = get_active_academic_term(self.student)
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.student} - {self.summary} ({self.get_channel_display()})"
+
+
 # Single source of truth for matching a student's gender to a dormitory block.
 # Student.clean(), the registration form, and the dependent-options view all use
 # this so the offered choices and the validation can never disagree.
@@ -1306,6 +1459,11 @@ class Exeat(BaseModel):
 
     def clean(self):
         super().clean()
+        if self.student_id:
+            from core.services.calendar_guard import resolve_operational_term
+
+            resolve_operational_term(self, student=self.student)
+
         if self._state.adding:
             from tenancy.entitlements import feature_enabled
 
@@ -1490,22 +1648,7 @@ class Exeat(BaseModel):
             random_uuid = str(self.id)[:8].upper()
             self.exeat_number = f"EXT-{timestamp_str}-{random_uuid}"
 
-        # 2. Auto-assign active term matching the student's form level
-        if not self.academic_term_id and self.student_id:
-            student_level = self.student.level
-            current_term = (
-                AcademicTerm.objects.filter(
-                    is_current=True,
-                    level__in=[student_level, AcademicTerm.LevelChoice.ALL],
-                )
-                .order_by("-created_at")
-                .first()
-            )
-
-            if current_term:
-                self.academic_term = current_term
-
-        # Record the decision time once. Reports must not use updated_at,
+        # 2. Record the decision time once. Reports must not use updated_at,
         # which moves whenever an unrelated field is edited later (F-20).
         if (
             self.status
@@ -1515,7 +1658,8 @@ class Exeat(BaseModel):
             self.decided_at = timezone.now()
 
         # Keep the database guard in sync with the request state before the
-        # model constraint validation runs.
+        # model constraint validation runs. Exeat.clean() also binds and
+        # validates the operational academic term.
         self.is_active = self._compute_is_active()
         self.full_clean()
         super().save(*args, **kwargs)
@@ -2301,6 +2445,14 @@ class SMSDelivery(BaseModel):
         blank=True,
         related_name="deliveries",
     )
+    conversation = models.ForeignKey(
+        "ParentConversation",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sms_messages",
+        help_text="Parent conversation thread this SMS belongs to.",
+    )
     event_type = models.CharField(max_length=30, choices=EventType.choices)
     recipient_name = models.CharField(max_length=150, blank=True)
     phone_number = models.CharField(max_length=17, db_index=True)
@@ -2881,6 +3033,17 @@ class DisciplinaryRecord(BaseModel):
     def is_corrected(self):
         return self.corrected_at is not None
 
+    def clean(self):
+        super().clean()
+        if self.student_id:
+            from core.services.calendar_guard import resolve_operational_term
+
+            resolve_operational_term(self, student=self.student)
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
     class Meta:
         ordering = ["-created_at"]
         verbose_name = "Disciplinary Record"
@@ -2982,6 +3145,9 @@ class RollCallSession(BaseModel):
 
     def clean(self):
         super().clean()
+        from core.services.calendar_guard import resolve_operational_term
+
+        resolve_operational_term(self)
         if self._state.adding:
             from tenancy.entitlements import feature_enabled
 

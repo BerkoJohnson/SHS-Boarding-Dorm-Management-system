@@ -415,7 +415,17 @@ def dashboard_view(request):
         )
     total_matching_exeats = max(exeats_qs.count(), len(recent_exeats))
 
+    sms_enabled = SMSConfiguration.is_enabled()
+    recent_sms_failures = 0
+    if sms_enabled and (request.user.is_superuser or (profile and profile.role in ADMIN_ROLES)):
+        recent_sms_failures = SMSDelivery.objects.filter(
+            status=SMSDelivery.Status.FAILED,
+            created_at__gte=now - timezone.timedelta(hours=24),
+        ).count()
+
     context = {
+        "sms_enabled": sms_enabled,
+        "recent_sms_failures": recent_sms_failures,
         # Academic & Terms
         "active_terms": active_terms,
         # 10 Metric Workspace Grid
@@ -936,7 +946,12 @@ def student_registry_view(request):
             "placement",
         )
     }
-    students = Student.objects.select_related(
+    student_manager = (
+        Student.all_objects
+        if filter_values["status"] == Student.EnrollmentStatus.COMPLETED
+        else Student.objects
+    )
+    students = student_manager.select_related(
         "programme", "house", "dormitory", "room", "class_group", "guardian"
     )
     if query:
@@ -1285,7 +1300,7 @@ def student_import_template_view(request):
 @login_required
 @role_required(*STUDENT_RECORD_ROLES)
 def student_record_view(request, student_pk):
-    students = Student.objects.select_related(
+    students = Student.all_objects.select_related(
         "programme",
         "house",
         "dormitory",
@@ -3822,7 +3837,28 @@ def gate_verify_pass_view(request):
             exeat = exact_match
         else:
             now = timezone.now()
-            candidates = list(
+            token_candidates = []
+            try:
+                parsed_uuid = None
+                for part in q.replace('/', ' ').replace('?', ' ').replace('=', ' ').split():
+                    try:
+                        parsed_uuid = uuid.UUID(part)
+                        break
+                    except ValueError:
+                        pass
+                if parsed_uuid:
+                    token_student = Student.objects.filter(public_token=parsed_uuid).first()
+                    if token_student:
+                        token_candidates = list(
+                            queryset.filter(
+                                student=token_student,
+                                status=Exeat.Status.APPROVED,
+                            ).exclude(movement__actual_return__isnull=False)
+                        )
+            except Exception:
+                token_candidates = []
+
+            candidates = token_candidates or list(
                 queryset.filter(
                     Q(student__admission_no__iexact=q)
                     | Q(student__index_number__iexact=q)

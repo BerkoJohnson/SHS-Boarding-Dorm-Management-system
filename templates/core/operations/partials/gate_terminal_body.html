@@ -1,7 +1,7 @@
 <div id="gate-terminal-body" class="space-y-4">
   
   <!-- Fast Scanner / Pass Lookup Command Bar -->
-  <div class="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs">
+  <div class="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs" x-data="gateTerminalScanner()">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
       <div>
         <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
@@ -15,26 +15,52 @@
       <div class="flex items-center gap-2">
         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-xs font-semibold">
           <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-          Gate Scanner Active
+          Gate Ready
         </span>
       </div>
     </div>
 
-    <!-- Scanner Input -->
-    <div class="relative max-w-xl">
-      <input type="text" 
-             name="q"
-             placeholder="Scan barcode, enter exeat number (EXT-...), or admission number..." 
-             autocomplete="off"
-             hx-get="{% url 'core:gate_verify_pass' %}"
-             hx-trigger="input changed delay:300ms, search"
-             hx-target="#gate-verification-result"
-             class="w-full pl-9 pr-24 py-2 bg-slate-50 text-xs text-slate-800 placeholder-slate-400 rounded-lg border border-slate-300 focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition shadow-xs">
-      <svg class="w-4 h-4 text-slate-400 absolute left-3 top-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-      </svg>
-      <div class="absolute right-3 top-2 flex items-center gap-1 text-[10px] text-slate-400 font-mono">
-        <kbd class="px-1 py-0.5 bg-slate-200 rounded">SCAN</kbd>
+    <!-- Scanner Controls -->
+    <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 max-w-2xl">
+      <div class="relative flex-1">
+        <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+          <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+          </svg>
+        </div>
+        <input type="text" 
+               name="q"
+               id="gate-scan-input"
+               placeholder="Scan QR, barcode, enter exeat number (EXT-...), or admission number..." 
+               autocomplete="off"
+               hx-get="{% url 'core:gate_verify_pass' %}"
+               hx-trigger="input changed delay:300ms, search"
+               hx-target="#gate-verification-result"
+               class="w-full pl-9 pr-16 py-2.5 bg-slate-50 text-xs text-slate-800 placeholder-slate-400 rounded-lg border border-slate-300 focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition shadow-xs">
+        <div class="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
+          <kbd class="px-1.5 py-0.5 bg-slate-200 text-slate-500 rounded text-[10px] font-mono font-semibold">SCAN</kbd>
+        </div>
+      </div>
+
+      <!-- Smartphone Camera QR Scanner Button -->
+      <button type="button" 
+              @click="toggleCamera()" 
+              class="inline-flex min-h-11 items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-brand-600 hover:bg-brand-700 active:scale-98 text-white text-xs font-semibold shadow-xs transition shrink-0 cursor-pointer">
+        <svg class="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/>
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"/>
+        </svg>
+        <span x-text="cameraOpen ? 'Close Camera' : 'Scan with Camera'">Scan with Camera</span>
+      </button>
+    </div>
+
+    <!-- Live Viewfinder Drawer (Mobile Smartphone Viewport) -->
+    <div x-show="cameraOpen" x-cloak class="mt-3 p-3 bg-slate-950 rounded-xl border border-slate-800 text-white relative">
+      <div id="gate-qr-reader" class="relative w-full max-w-xs mx-auto aspect-square bg-black rounded-lg overflow-hidden border border-slate-800"></div>
+      <div x-show="scanStatus" class="mt-2 text-center text-xs text-emerald-400 font-medium" x-text="scanStatus"></div>
+      <div class="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-slate-800/80 max-w-xs mx-auto">
+        <span class="text-[11px] text-slate-400">Position student QR code within frame</span>
+        <button type="button" @click="stopCamera()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded font-medium">Cancel</button>
       </div>
     </div>
 

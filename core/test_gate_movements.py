@@ -12,10 +12,12 @@ from core.models import (
     Student,
 )
 from core.services.gate_movements import record_gate_departure, record_gate_return
+from core.testing import create_active_calendar
 
 
 class GateMovementConcurrencyGuardTests(TestCase):
     def setUp(self):
+        create_active_calendar()
         programme = Programme.objects.create(name="Gate Movement Science")
         house = House.objects.create(name="Gate Movement House")
         dormitory = Dormitory.objects.create(

@@ -156,10 +156,14 @@
     <div class="space-y-4">
       <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
-          <h3 class="text-sm font-bold text-slate-800">Quick Links (Django Admin)</h3>
-          <p class="text-[11px] text-slate-500 mt-0.5">Deep links to full database management.</p>
+          <h3 class="text-sm font-bold text-slate-800">Quick Links (System Controls)</h3>
+          <p class="text-[11px] text-slate-500 mt-0.5">Deep links to operational and database controls.</p>
         </div>
         <div class="p-2 space-y-1">
+          <a href="{% url 'core:operational_settings' %}" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-50 text-slate-700 text-sm transition font-medium">
+            <svg class="w-4 h-4 text-brand-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path></svg>
+            Operational Escalation Settings
+          </a>
           <a href="{% url 'admin:core_schoolconfiguration_changelist' %}" target="_blank" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-50 text-slate-700 text-sm transition">
             <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v18m9-9H3"></path></svg>
             School Branding & Contact

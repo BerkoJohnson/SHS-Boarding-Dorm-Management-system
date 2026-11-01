@@ -41,6 +41,7 @@ from core.tasks import (
     enqueue_overdue_exeat_reminders,
     send_sms_delivery_task,
 )
+from core.testing import create_active_calendar
 from tenancy.entitlements import sms_monthly_usage
 
 User = get_user_model()
@@ -48,6 +49,7 @@ User = get_user_model()
 
 class ExeatSMSTests(TestCase):
     def setUp(self):
+        self.year, self.term = create_active_calendar()
         self.house = House.objects.create(name="Red House")
         self.dormitory = Dormitory.objects.create(
             house=self.house,

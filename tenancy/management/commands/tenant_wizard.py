@@ -47,6 +47,8 @@ class Command(BaseCommand):
                 "academic-term",
                 "roster",
                 "import-roster",
+                "progress-students",
+                "roll-over-year",
             ),
             help="Open directly into one guided workflow.",
         )
@@ -136,6 +138,8 @@ class Command(BaseCommand):
             "academic-term",
             "roster",
             "import-roster",
+            "progress-students",
+            "roll-over-year",
         }:
             self._school_setup(operation=task)
         elif task == "list":
@@ -198,6 +202,10 @@ class Command(BaseCommand):
             ("academic-year", "Create an academic year"),
             ("academic-term", "Create an academic term"),
             ("roster", "Preview and import a student roster"),
+            (
+                "progress-students",
+                "Progress students and roll the academic year forward",
+            ),
         ]
         if operation is None:
             operation = choose(
@@ -301,6 +309,8 @@ class Command(BaseCommand):
             "academic-year",
             "academic-term",
             "roster",
+            "progress-students",
+            "roll-over-year",
         }:
             self._school_facilities(operation)
         else:
@@ -567,6 +577,8 @@ class Command(BaseCommand):
                 stdout=self.stdout,
                 stderr=self.stderr,
             )
+        elif operation in {"progress-students", "roll-over-year"}:
+            self._progress_students(schema)
         elif operation == "roster":
             self.stdout.write(
                 self.style.WARNING(
@@ -694,6 +706,132 @@ class Command(BaseCommand):
             stdout=self.stdout,
             style=self.style,
         )
+
+    def _progress_students(self, schema):
+        from core.models import AcademicYear, Student
+
+        with self._tenant_context(schema):
+            current_year = AcademicYear.objects.filter(is_current=True).first()
+            if current_year is None:
+                raise CommandError(
+                    "No academic year is currently active. Create or activate one "
+                    "before running student progression."
+                )
+            counts = {
+                form: Student.objects.filter(
+                    status=Student.EnrollmentStatus.ENROLLED,
+                    class_group__name__startswith=form,
+                ).count()
+                for form in ("1", "2", "3")
+            }
+            already_completed = current_year.students_phased_out_at is not None
+            current_label = current_year.name
+
+        self.stdout.write("")
+        self.stdout.write(
+            self.style.HTTP_INFO(
+                f"Student progression for {current_label} "
+                f"(Form 1={counts['1']}, Form 2={counts['2']}, "
+                f"Form 3={counts['3']})"
+            )
+        )
+        if already_completed:
+            raise CommandError(
+                "This academic year has already completed its student progression."
+            )
+
+        target_year = self._choose_target_year(schema)
+        args = [
+            "progress_academic_year",
+            f"--schema={schema}",
+            f"--current-year={current_year.pk}",
+            f"--target-year={target_year.pk}",
+        ]
+
+        self.stdout.write(
+            self.style.NOTICE(
+                "\nRunning a full simulation first. No records will be changed."
+            )
+        )
+        call_command(
+            *args,
+            "--dry-run",
+            stdout=self.stdout,
+            stderr=self.stderr,
+        )
+
+        answer = input(
+            self.style.WARNING(
+                "\nType CONFIRM to commit this progression and activate the "
+                "target academic year: "
+            )
+        ).strip()
+        if answer != "CONFIRM":
+            raise CommandError("Student progression cancelled.")
+
+        call_command(
+            *args,
+            "--commit",
+            stdout=self.stdout,
+            stderr=self.stderr,
+        )
+
+    def _choose_target_year(self, schema):
+        from core.models import AcademicYear
+
+        with self._tenant_context(schema):
+            current_year = AcademicYear.objects.get(is_current=True)
+            years = list(
+                AcademicYear.objects.filter(
+                    start_date__gt=current_year.start_date
+                ).order_by("start_date")
+            )
+
+        choices = [
+            (
+                str(year.pk),
+                f"{year.name} ({year.start_date} to {year.end_date})",
+            )
+            for year in years
+        ]
+        choices.append(
+            (
+                "new",
+                "Create a new target academic year",
+            )
+        )
+        selected = choose(
+            "target academic year",
+            choices,
+            stdout=self.stdout,
+            style=self.style,
+        )
+
+        if selected != "new":
+            with self._tenant_context(schema):
+                return AcademicYear.objects.get(pk=selected)
+
+        from django.core.exceptions import ValidationError
+
+        from ._school_setup import parse_date
+
+        start = ask("Target year start date YYYY-MM-DD", style=self.style)
+        end = ask("Target year end date YYYY-MM-DD", style=self.style)
+        if not start or not end:
+            raise CommandError("Target academic year start and end dates are required.")
+        start_date = parse_date(start, "Target year start date")
+        end_date = parse_date(end, "Target year end date")
+        with self._tenant_context(schema):
+            try:
+                target_year, _ = AcademicYear.objects.get_or_create(
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+            except (ValueError, ValidationError) as error:
+                raise CommandError(
+                    f"Could not create the target academic year: {error}"
+                ) from error
+        return target_year
 
     def _plans(self):
         schema = self._school_schema()

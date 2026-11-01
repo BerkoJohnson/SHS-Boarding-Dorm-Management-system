@@ -64,7 +64,9 @@ def create_roll_call_session(
         inspection_date = timezone.localdate()
 
     if academic_term is None:
-        academic_term = AcademicTerm.objects.filter(is_current=True).first()
+        from core.services.calendar_guard import get_active_academic_term
+
+        academic_term = get_active_academic_term()
 
     with transaction.atomic():
         # Serialize concurrent starts for this house. The row lock and the

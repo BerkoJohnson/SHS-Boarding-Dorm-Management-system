@@ -17,6 +17,7 @@ from core.models import (
     Student,
     UserProfile,
 )
+from core.testing import create_active_calendar
 
 
 User = get_user_model()
@@ -25,6 +26,7 @@ User = get_user_model()
 class StudentRecordViewTests(TestCase):
     @classmethod
     def setUpTestData(cls):
+        cls.year, cls.term = create_active_calendar()
         cls.programme = Programme.objects.create(name="Record Science", code="RSCI")
         cls.house = House.objects.create(name="Record House")
         cls.other_house = House.objects.create(name="Other Record House")

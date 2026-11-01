@@ -1,5 +1,4 @@
 <div id="entry-row-{{ entry.id }}" 
-    hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
     class="grid grid-cols-12 items-center gap-3 p-3 hover:bg-slate-50/70 transition border-b border-slate-100 last:border-0 lg:gap-2 lg:py-2 lg:px-3 {% if entry.status == 'Absent' %}bg-rose-50/30{% elif entry.status == 'On Exeat' %}bg-purple-50/20{% elif entry.status == 'Unmarked' %}bg-amber-50/30{% endif %}">
   
   <!-- Student Identity Column -->
@@ -41,25 +40,78 @@
   <!-- Interactive Attendance Marking Actions -->
   <div class="col-span-12 {% if entry.status != 'Absent' %}sm:col-span-5{% endif %} min-w-0 w-full">
     {% if entry.session.status == 'In Progress' %}
-      <form class="flex items-center w-full"
-            method="post"
+      <form method="post"
             action="{% url 'core:roll_call_update_entry' entry.id %}"
             hx-post="{% url 'core:roll_call_update_entry' entry.id %}"
-            hx-trigger="change"
             hx-target="#entry-row-{{ entry.id }}"
-            hx-swap="outerHTML">
+            hx-swap="outerHTML"
+            class="flex items-center gap-1.5 w-full flex-wrap sm:flex-nowrap">
         {% csrf_token %}
-        <label class="sr-only" for="roll-call-status-{{ entry.id }}">Attendance for {{ entry.student.full_name }}</label>
-        <select id="roll-call-status-{{ entry.id }}"
+        <!-- One-Tap Present Pill -->
+        <button type="submit"
                 name="status"
-                class="min-w-0 w-full rounded border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700">
-          <option value="Unmarked" {% if entry.status == 'Unmarked' %}selected{% endif %}>Unmarked</option>
-          <option value="Present" {% if entry.status == 'Present' %}selected{% endif %}>Present</option>
-          <option value="Absent" {% if entry.status == 'Absent' %}selected{% endif %}>Absent — review required</option>
-          <option value="Infirmary" {% if entry.status == 'Infirmary' %}selected{% endif %}>Sick Bay / Infirmary</option>
-          <option value="On Exeat" {% if entry.status == 'On Exeat' %}selected{% endif %}>On Exeat</option>
-          <option value="Activity" {% if entry.status == 'Activity' %}selected{% endif %}>Official Activity</option>
-        </select>
+                value="Present"
+                title="Mark Present"
+                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[36px] flex items-center justify-center gap-1 cursor-pointer
+                  {% if entry.status == 'Present' %}bg-emerald-600 text-white border-emerald-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800{% endif %}">
+          <span>✓</span>
+          <span>Present</span>
+        </button>
+
+        <!-- One-Tap Absent Pill -->
+        <button type="submit"
+                name="status"
+                value="Absent"
+                title="Mark Absent"
+                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[36px] flex items-center justify-center gap-1 cursor-pointer
+                  {% if entry.status == 'Absent' %}bg-rose-600 text-white border-rose-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-800{% endif %}">
+          <span>✕</span>
+          <span>Absent</span>
+        </button>
+
+        <!-- One-Tap Sickbay Pill -->
+        <button type="submit"
+                name="status"
+                value="Infirmary"
+                title="Mark Sickbay"
+                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[36px] flex items-center justify-center gap-1 cursor-pointer
+                  {% if entry.status == 'Infirmary' %}bg-sky-600 text-white border-sky-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-sky-50 hover:border-sky-300 hover:text-sky-800{% endif %}">
+          <span>+</span>
+          <span>Sick</span>
+        </button>
+
+        <!-- Secondary Menu for Rare Statuses -->
+        <div class="relative shrink-0" x-data="{ open: false }">
+          <button type="button"
+                  @click="open = !open"
+                  class="py-1.5 px-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 min-h-[36px] flex items-center justify-center cursor-pointer"
+                  title="More attendance options">
+            ···
+          </button>
+          <div x-show="open" 
+               @click.outside="open = false" 
+               x-cloak
+               class="absolute right-0 top-full mt-1 w-36 bg-white rounded-lg shadow-lg border border-slate-200 py-1 z-20 text-xs">
+            <button type="submit"
+                    name="status"
+                    value="Activity"
+                    class="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700 cursor-pointer {% if entry.status == 'Activity' %}font-bold text-brand-600{% endif %}">
+              Official Activity
+            </button>
+            <button type="submit"
+                    name="status"
+                    value="On Exeat"
+                    class="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700 cursor-pointer {% if entry.status == 'On Exeat' %}font-bold text-brand-600{% endif %}">
+              On Exeat
+            </button>
+            <button type="submit"
+                    name="status"
+                    value="Unmarked"
+                    class="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-500 cursor-pointer">
+              Reset Unmarked
+            </button>
+          </div>
+        </div>
       </form>
     {% else %}
       <div class="flex flex-wrap items-center gap-2 text-slate-400 text-[10px] font-medium bg-slate-50 px-2 py-1.5 lg:py-1 rounded-md border border-slate-100 w-full lg:w-auto">
