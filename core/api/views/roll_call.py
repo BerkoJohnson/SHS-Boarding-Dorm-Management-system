@@ -99,7 +99,8 @@ def _count_annotations():
 
 def _session_queryset():
     return (
-        RollCallSession.objects.select_related(
+        RollCallSession.objects.exclude(status=RollCallSession.Status.VOIDED)
+        .select_related(
             "house",
             "dormitory",
             "academic_term",

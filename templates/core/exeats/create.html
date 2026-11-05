@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}Issue Student Exeat | SHS Management System{% endblock %}
-{% block page_title %}Issue Student Exeat Pass{% endblock %}
+{% block title %}New Exeat Request | SHS Management System{% endblock %}
+{% block page_title %}New Exeat Request{% endblock %}
 
 {% block content %}
 <div x-data="{
@@ -27,7 +27,7 @@
     clearStudent() {
         this.selectedStudent = null;
     }
-}" class="max-w-6xl mx-auto space-y-4">
+}" class="max-w-3xl mx-auto space-y-4">
 
     <!-- Top Command Breadcrumb Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1 border-b border-slate-200/80">
@@ -37,26 +37,16 @@
                 <span>/</span>
                 <a href="{% url 'core:exeat_list' %}" class="hover:text-slate-600 transition">Exeats</a>
                 <span>/</span>
-                <span class="text-slate-600 font-medium">New Leave Pass</span>
+                <span class="text-slate-600 font-medium">New Exeat Request</span>
             </div>
-            <h1 class="text-lg font-bold text-slate-900 tracking-tight mt-0.5">Issue Official Exeat Pass</h1>
-            <p class="text-2xs text-slate-500">Authorize boarding student temporary leave from campus with automated gate control logging</p>
+            <h1 class="text-lg font-bold text-slate-900 tracking-tight mt-0.5">New Exeat Request</h1>
+            <p class="text-2xs text-slate-500">Submit a boarding student's leave request for approval.</p>
         </div>
 
-        <div class="flex items-center gap-2">
-            <a href="{% url 'core:dashboard' %}" 
-               class="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 rounded-lg text-xs font-medium transition shadow-2xs">
-                Cancel
-            </a>
-            <button type="submit" 
-                    form="exeat-form" 
-                    class="px-3.5 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition shadow-sm">
-                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
-                </svg>
-                <span>Save & Issue Pass</span>
-            </button>
-        </div>
+        <a href="{% url 'core:dashboard' %}"
+           class="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 rounded-lg text-xs font-medium transition shadow-2xs">
+            Cancel
+        </a>
     </div>
 
     <!-- Global Form Error Alert -->
@@ -66,7 +56,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
         </svg>
         <div>
-            <div class="font-bold text-rose-900">Please correct the following errors before issuing the pass:</div>
+            <div class="font-bold text-rose-900">Please correct the following errors before submitting:</div>
             <ul class="list-disc list-inside mt-1 space-y-0.5 text-2xs text-rose-700">
                 {% for field in form %}
                     {% for error in field.errors %}
@@ -86,16 +76,15 @@
         {% csrf_token %}
         <input type="hidden" name="student" id="id_student" :value="selectedStudent ? selectedStudent.id : ''">
 
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+        <div class="grid grid-cols-1 gap-4">
 
-            <!-- LEFT 2 COLUMNS: Student & Leave Schedule Details -->
-            <div class="lg:col-span-2 space-y-4">
+            <div class="space-y-4">
 
                 <!-- 1. Student Selection Card -->
                 <div class="bg-white border border-slate-200/90 rounded-xl p-4 shadow-2xs">
                     <div class="flex items-center justify-between pb-3 border-b border-slate-100">
                         <div>
-                            <h2 class="font-bold text-slate-900 text-xs tracking-tight">1. Student Identification</h2>
+                            <h2 class="font-bold text-slate-900 text-xs tracking-tight">Student</h2>
                             <p class="text-[11px] text-slate-400">Search and select the boarding student requesting leave</p>
                         </div>
                         <span class="text-[10px] font-semibold text-brand-600 bg-brand-50 px-2 py-0.5 rounded-full border border-brand-100">
@@ -165,8 +154,8 @@
                 <!-- 2. Exeat Specification & Schedule Card -->
                 <div class="bg-white border border-slate-200/90 rounded-xl p-4 shadow-2xs">
                     <div class="pb-3 border-b border-slate-100">
-                        <h2 class="font-bold text-slate-900 text-xs tracking-tight">2. Leave Details & Timetable</h2>
-                        <p class="text-[11px] text-slate-400">Specify leave category, destinations, and scheduled travel timestamps</p>
+                        <h2 class="font-bold text-slate-900 text-xs tracking-tight">Leave details</h2>
+                        <p class="text-[11px] text-slate-400">Add the destination, schedule, and reason for leave.</p>
                     </div>
 
                     <div class="mt-3.5 space-y-3.5">
@@ -220,153 +209,23 @@
 
             </div>
 
-            <!-- RIGHT 1 COLUMN: Request Routing Banner + Boarding Regulations (Two-Step Workflow Step 1: DRAFT) -->
-            <div class="space-y-4">
+        </div>
 
-                <!-- 3. REQUEST ROUTING & STATUS CARD (Replaces the old Housemaster Authorization dropdowns) -->
-                <div class="bg-white border border-slate-200/90 rounded-xl p-4 shadow-2xs">
-                    <div class="pb-3 border-b border-slate-100 flex items-center justify-between">
-                        <div>
-                            <h2 class="font-bold text-slate-900 text-xs tracking-tight">3. Request Routing & Status</h2>
-                            <p class="text-[11px] text-slate-400">Two-step workflow — Step 1 of 2</p>
-                        </div>
-                        <span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-                            <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
-                            PENDING REVIEW
-                        </span>
-                    </div>
+        <div class="mt-4 rounded-lg border border-indigo-100 bg-indigo-50 px-3.5 py-3 text-xs text-indigo-900">
+            <p class="font-semibold">Approval required</p>
+            <p class="mt-0.5 text-indigo-800">
+                The assigned Housemaster/Housemistress or Senior Housemaster/mistress must approve this request before it becomes a valid gate pass.
+            </p>
+        </div>
 
-                    <!-- Hidden status field (backend-coerced to PENDING; disabled display kept for audit trail) -->
-                    <div class="mt-3">
-                        <label class="block text-2xs font-semibold text-slate-700 mb-1">Submission Status</label>
-                        {{ form.status }}
-                        <p class="text-[10px] text-slate-400 mt-1">
-                            System-forced to <strong>Pending</strong> — all new requests require Housemaster sign-off before a gate pass is issued.
-                        </p>
-                    </div>
-
-                    <!-- Drafter / Submitting User Row -->
-                    <div class="mt-4 flex items-center gap-3 p-2.5 bg-slate-50 border border-slate-200 rounded-lg">
-                        <div class="w-9 h-9 shrink-0 rounded-full bg-gradient-to-br from-indigo-500 to-brand-600 text-white font-bold flex items-center justify-center text-xs shadow-xs">
-                            {{ user_initials }}
-                        </div>
-                        <div class="flex-1 min-w-0">
-                            <div class="text-[11px] text-slate-400 font-semibold uppercase tracking-wide">Submitting As</div>
-                            <div class="text-xs font-bold text-slate-900 truncate">{{ request.user.get_full_name|default:request.user.username }}</div>
-                            <div class="text-[11px] text-slate-500 truncate">{{ user_role_display }} · {{ user_jurisdiction_scope }}</div>
-                        </div>
-                    </div>
-
-                    <!-- Routing Target: Whose Desk Does This Land On? -->
-                    <div class="mt-4 space-y-2">
-                        <div class="text-2xs font-semibold text-slate-700 uppercase tracking-wide flex items-center gap-1.5">
-                            <svg class="w-3 h-3 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 8l4 4m0 0l-4 4m4-4H3"/>
-                            </svg>
-                            Will be routed for approval to:
-                        </div>
-
-                        <!-- Student's own Housemaster (if assigned) -->
-                        {% if routing_target and routing_target.house_housemaster %}
-                        <div class="flex items-center gap-2.5 p-2.5 rounded-lg border {% if selected_student and selected_student.house and selected_student.house.id == routing_target.house.id %}border-emerald-200 bg-emerald-50{% else %}border-slate-200 bg-slate-50{% endif %}">
-                            <div class="w-8 h-8 shrink-0 rounded-full text-white font-bold flex items-center justify-center text-[10px] bg-gradient-to-br from-emerald-500 to-teal-600 shadow-xs">
-                                {{ routing_target.house_housemaster.full_name|make_list|first|upper }}
-                            </div>
-                            <div class="flex-1 min-w-0">
-                                <div class="text-xs font-bold text-slate-900 truncate">{{ routing_target.house_housemaster.full_name }}</div>
-                                <div class="text-[11px] text-slate-500 truncate">
-                                    Housemaster · {{ routing_target.house.name|default:"Unassigned House" }}
-                                    {% if selected_student and selected_student.house and selected_student.house.id == routing_target.house.id %}
-                                        · <span class="text-emerald-600 font-semibold">Student's assigned Housemaster</span>
-                                    {% endif %}
-                                </div>
-                            </div>
-                        </div>
-                        {% endif %}
-
-                        <!-- Senior Housemaster (always in the loop) -->
-                        {% if routing_target and routing_target.senior_housemaster %}
-                        <div class="flex items-center gap-2.5 p-2.5 rounded-lg border border-indigo-200 bg-indigo-50">
-                            <div class="w-8 h-8 shrink-0 rounded-full text-white font-bold flex items-center justify-center text-[10px] bg-gradient-to-br from-indigo-500 to-purple-600 shadow-xs">
-                                {{ routing_target.senior_housemaster.full_name|make_list|first|upper }}
-                            </div>
-                            <div class="flex-1 min-w-0">
-                                <div class="text-xs font-bold text-slate-900 truncate">{{ routing_target.senior_housemaster.full_name }}</div>
-                                <div class="text-[11px] text-indigo-700 truncate font-semibold">
-                                    Senior Housemaster · School-wide oversight (escalation path)
-                                </div>
-                            </div>
-                        </div>
-                        {% endif %}
-
-                        <!-- Fallback if no routing data yet (student not selected) -->
-                        {% if not selected_student %}
-                        <div class="p-2.5 rounded-lg border border-dashed border-slate-300 bg-slate-50/60 text-[11px] text-slate-500 italic">
-                            👈 Select a boarding student (in Section 1) to preview the routing chain.
-                        </div>
-                        {% endif %}
-                    </div>
-
-                    <!-- Next-Steps Timeline -->
-                    <div class="mt-5 pt-3.5 border-t border-slate-100 space-y-2">
-                        <div class="text-2xs font-semibold text-slate-700 uppercase tracking-wide">What happens next</div>
-                        <ol class="space-y-2">
-                            <li class="flex items-start gap-2 text-[11px]">
-                                <span class="shrink-0 mt-0.5 w-4 h-4 rounded-full bg-amber-100 text-amber-700 font-bold text-[10px] flex items-center justify-center border border-amber-200">1</span>
-                                <span class="text-slate-600"><strong>Submit</strong> — request is saved with status <strong>PENDING</strong>. Notification badge appears on the Housemaster(s)' command bar.</span>
-                            </li>
-                            <li class="flex items-start gap-2 text-[11px]">
-                                <span class="shrink-0 mt-0.5 w-4 h-4 rounded-full bg-slate-100 text-slate-500 font-bold text-[10px] flex items-center justify-center border border-slate-200">2</span>
-                                <span class="text-slate-600"><strong>Review</strong> — assigned Housemaster or Senior Housemaster reviews your notes, then Approves / Rejects with remarks.</span>
-                            </li>
-                            <li class="flex items-start gap-2 text-[11px]">
-                                <span class="shrink-0 mt-0.5 w-4 h-4 rounded-full bg-slate-100 text-slate-500 font-bold text-[10px] flex items-center justify-center border border-slate-200">3</span>
-                                <span class="text-slate-600"><strong>Approved → Gate Log Created</strong> — an official pass number is activated and Security can log the student's departure.</span>
-                            </li>
-                        </ol>
-                    </div>
-                </div>
-
-                <!-- 4. Senior High School Boarding Regulations -->
-                <div class="bg-gradient-to-br from-slate-900 to-slate-800 text-slate-200 rounded-xl p-4 shadow-sm border border-slate-700/80">
-                    <div class="flex items-center gap-2 mb-2">
-                        <svg class="w-4 h-4 text-sky-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
-                        </svg>
-                        <h3 class="font-bold text-white text-xs">Gate Control Regulations</h3>
-                    </div>
-                    
-                    <ul class="space-y-1.5 text-2xs text-slate-300">
-                        <li class="flex items-start gap-1.5">
-                            <span class="text-sky-400 font-bold">•</span>
-                            <span><strong>Curfew:</strong> All students on town exeats must report by 17:30 GMT.</span>
-                        </li>
-                        <li class="flex items-start gap-1.5">
-                            <span class="text-sky-400 font-bold">•</span>
-                            <span><strong>Medical Leaves:</strong> Student must submit stamped clinic/hospital pass upon return.</span>
-                        </li>
-                        <li class="flex items-start gap-1.5">
-                            <span class="text-sky-400 font-bold">•</span>
-                            <span><strong>Gate Logging:</strong> Security officers log exact exit and arrival at the main security post.</span>
-                        </li>
-                    </ul>
-
-                    <div class="mt-4 pt-3 border-t border-slate-700 flex flex-col gap-2">
-                        <button type="submit" 
-                                class="w-full py-2.5 bg-amber-500 hover:bg-amber-400 text-white rounded-lg text-xs font-bold transition text-center shadow-xs inline-flex items-center justify-center gap-1.5 border border-amber-400/60">
-                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/>
-                            </svg>
-                            Submit Request for Housemaster Review
-                        </button>
-                        <p class="text-[10px] text-slate-400 text-center">
-                            By submitting, you confirm the information above is accurate. This request is not yet a valid gate pass.
-                        </p>
-                    </div>
-                </div>
-
-            </div>
-
+        <div class="mt-4 flex justify-end">
+            <button type="submit"
+                    class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition shadow-sm">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                </svg>
+                Submit for approval
+            </button>
         </div>
     </form>
 

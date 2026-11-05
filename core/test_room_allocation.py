@@ -1,5 +1,6 @@
 import csv
 import io
+from datetime import date
 
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -7,6 +8,8 @@ from django.test import TestCase
 
 from core.forms import StudentRegistrationForm
 from core.models import (
+    AcademicTerm,
+    AcademicYear,
     Dormitory,
     DormitoryRoom,
     House,
@@ -20,6 +23,19 @@ from core.services.student_import import import_student_roster
 class DormitoryRoomAllocationTests(TestCase):
     @classmethod
     def setUpTestData(cls):
+        cls.year = AcademicYear.objects.create(
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+            is_current=True,
+        )
+        cls.term = AcademicTerm.objects.create(
+            academic_year=cls.year,
+            term=AcademicTerm.TermChoice.TERM_1,
+            level=AcademicTerm.LevelChoice.ALL,
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+            is_current=True,
+        )
         cls.house = House.objects.create(name="Room Allocation House")
         cls.other_house = House.objects.create(name="Other Allocation House")
         cls.dormitory = Dormitory.objects.create(
@@ -140,6 +156,15 @@ class DormitoryRoomAllocationTests(TestCase):
         student = form.save()
 
         self.assertEqual(student.room, self.room)
+
+    def test_registration_requires_an_active_academic_year_and_term(self):
+        AcademicTerm.objects.filter(pk=self.term.pk).update(is_current=False)
+        form = StudentRegistrationForm(
+            data=self.registration_data(room=self.room),
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("Set up an active academic year and term", form.errors["__all__"][0])
 
     def test_registration_requires_room_after_room_inventory_is_configured(self):
         form = StudentRegistrationForm(

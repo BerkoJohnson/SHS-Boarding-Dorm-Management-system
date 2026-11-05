@@ -1,5 +1,7 @@
 from uuid import UUID
 
+import json
+
 from django import forms
 from django.contrib.auth import get_user_model
 from django.db import models
@@ -298,6 +300,18 @@ class ExeatRequestForm(forms.ModelForm):
         student = cleaned_data.get("student")
         departure = cleaned_data.get("expected_departure")
         expected_return = cleaned_data.get("expected_return")
+
+        if student:
+            from core.services.calendar_guard import get_active_academic_term
+
+            try:
+                get_active_academic_term(student)
+            except ValidationError as error:
+                self.add_error(
+                    "student",
+                    "Set up an active academic year and term before issuing "
+                    f"exeat passes. {error.messages[0]}",
+                )
 
         # 1. Enforce student residency rule
         if student and student.residency == Student.ResidencyStatus.DAY:
@@ -607,19 +621,31 @@ class StudentRegistrationForm(forms.ModelForm):
     guardian_name = forms.CharField(
         max_length=150,
         required=False,
-        label="Parent / Guardian name",
+        label="Primary parent / guardian name",
         widget=forms.TextInput(attrs={"class": "student-form-control"}),
     )
     guardian_phone = forms.CharField(
         max_length=17,
         required=False,
-        label="Parent / Guardian phone",
+        label="Primary parent / guardian phone",
         widget=forms.TextInput(attrs={"class": "student-form-control"}),
     )
     guardian_alt_phone = forms.CharField(
         max_length=17,
         required=False,
         label="Alternative phone",
+        widget=forms.TextInput(attrs={"class": "student-form-control"}),
+    )
+    secondary_guardian_name = forms.CharField(
+        max_length=150,
+        required=False,
+        label="Second parent / guardian name",
+        widget=forms.TextInput(attrs={"class": "student-form-control"}),
+    )
+    secondary_guardian_phone = forms.CharField(
+        max_length=17,
+        required=False,
+        label="Second parent / guardian phone",
         widget=forms.TextInput(attrs={"class": "student-form-control"}),
     )
 
@@ -780,9 +806,28 @@ class StudentRegistrationForm(forms.ModelForm):
                     "guardian_alt_phone": guardian.alt_phone_number or "",
                 }
             )
+        if self.instance and self.instance.pk and self.instance.secondary_guardian_id:
+            secondary_guardian = self.instance.secondary_guardian
+            self.initial.update(
+                {
+                    "secondary_guardian_name": secondary_guardian.full_name,
+                    "secondary_guardian_phone": secondary_guardian.phone_number,
+                }
+            )
 
     def clean(self):
         cleaned_data = super().clean()
+        from core.services.calendar_guard import get_active_academic_term
+
+        try:
+            get_active_academic_term()
+        except ValidationError as error:
+            self.add_error(
+                None,
+                "Set up an active academic year and term before creating or "
+                f"updating student records. {error.messages[0]}",
+            )
+
         residency = cleaned_data.get("residency")
         dormitory = cleaned_data.get("dormitory")
         room = cleaned_data.get("room")
@@ -809,6 +854,12 @@ class StudentRegistrationForm(forms.ModelForm):
         guardian_name = (cleaned_data.get("guardian_name") or "").strip()
         guardian_phone = (cleaned_data.get("guardian_phone") or "").strip()
         guardian_alt_phone = (cleaned_data.get("guardian_alt_phone") or "").strip()
+        secondary_guardian_name = (
+            cleaned_data.get("secondary_guardian_name") or ""
+        ).strip()
+        secondary_guardian_phone = (
+            cleaned_data.get("secondary_guardian_phone") or ""
+        ).strip()
 
         if guardian_name and not guardian_phone:
             self.add_error(
@@ -820,28 +871,58 @@ class StudentRegistrationForm(forms.ModelForm):
             self.add_error(
                 "guardian_phone", "Enter the primary contact before an alternative."
             )
-        if guardian_phone:
-            try:
-                Guardian.phone_regex(guardian_phone)
-            except ValidationError as error:
-                self.add_error("guardian_phone", error)
         if guardian_alt_phone:
             try:
                 Guardian.phone_regex(guardian_alt_phone)
             except ValidationError as error:
                 self.add_error("guardian_alt_phone", error)
-        if guardian_phone:
+        if secondary_guardian_name and not secondary_guardian_phone:
+            self.add_error(
+                "secondary_guardian_phone",
+                "Enter a contact number for the second parent or guardian.",
+            )
+        if secondary_guardian_phone and not secondary_guardian_name:
+            self.add_error(
+                "secondary_guardian_name",
+                "Enter the second parent's or guardian's name.",
+            )
+        if secondary_guardian_phone and not guardian_phone:
+            self.add_error(
+                "guardian_phone",
+                "Enter the primary parent's phone before adding a second parent.",
+            )
+        for field_name, phone_number, full_name, current_guardian_id in (
+            (
+                "guardian_phone",
+                guardian_phone,
+                guardian_name,
+                self.instance.guardian_id if self.instance.pk else None,
+            ),
+            (
+                "secondary_guardian_phone",
+                secondary_guardian_phone,
+                secondary_guardian_name,
+                (
+                    self.instance.secondary_guardian_id
+                    if self.instance.pk
+                    else None
+                ),
+            ),
+        ):
+            if not phone_number:
+                continue
+            try:
+                Guardian.phone_regex(phone_number)
+            except ValidationError as error:
+                self.add_error(field_name, error)
             matching_guardians = Guardian.objects.filter(
-                phone_number=guardian_phone
-            ).exclude(pk=self.instance.guardian_id if self.instance.pk else None)
-            if (
-                matching_guardians.exists()
-                and not matching_guardians.filter(
-                    full_name__iexact=guardian_name
-                ).exists()
-            ):
+                phone_number=phone_number
+            ).exclude(pk=current_guardian_id)
+            if matching_guardians.exists() and not matching_guardians.filter(
+                full_name__iexact=full_name
+            ).exists():
                 self.add_error(
-                    "guardian_phone",
+                    field_name,
                     "This phone number is already linked to a different guardian.",
                 )
         return cleaned_data
@@ -854,24 +935,45 @@ class StudentRegistrationForm(forms.ModelForm):
         guardian_name = self.cleaned_data.get("guardian_name", "").strip()
         guardian_phone = self.cleaned_data.get("guardian_phone", "").strip()
         guardian_alt_phone = self.cleaned_data.get("guardian_alt_phone", "").strip()
+        secondary_guardian_name = self.cleaned_data.get(
+            "secondary_guardian_name", ""
+        ).strip()
+        secondary_guardian_phone = self.cleaned_data.get(
+            "secondary_guardian_phone", ""
+        ).strip()
+
+        def find_or_create_guardian(name, phone, *, alt_phone=None):
+            guardian = Guardian.objects.filter(
+                phone_number=phone,
+                full_name__iexact=name,
+            ).first()
+            if guardian is None:
+                return Guardian.objects.create(
+                    full_name=name,
+                    phone_number=phone,
+                    alt_phone_number=alt_phone,
+                )
+            if alt_phone is not None and guardian.alt_phone_number != alt_phone:
+                guardian.alt_phone_number = alt_phone
+                guardian.save(update_fields=["alt_phone_number", "updated_at"])
+            return guardian
+
         with transaction.atomic():
             if guardian_name and guardian_phone:
-                guardian = Guardian.objects.filter(
-                    phone_number=guardian_phone,
-                    full_name__iexact=guardian_name,
-                ).first()
-                if guardian is None:
-                    guardian = Guardian.objects.create(
-                        full_name=guardian_name,
-                        phone_number=guardian_phone,
-                        alt_phone_number=guardian_alt_phone or None,
-                    )
-                elif guardian.alt_phone_number != (guardian_alt_phone or None):
-                    guardian.alt_phone_number = guardian_alt_phone or None
-                    guardian.save(update_fields=["alt_phone_number", "updated_at"])
-                student.guardian = guardian
+                student.guardian = find_or_create_guardian(
+                    guardian_name,
+                    guardian_phone,
+                    alt_phone=guardian_alt_phone or None,
+                )
             else:
                 student.guardian = None
+            if secondary_guardian_name and secondary_guardian_phone:
+                student.secondary_guardian = find_or_create_guardian(
+                    secondary_guardian_name,
+                    secondary_guardian_phone,
+                )
+            else:
+                student.secondary_guardian = None
             student.save()
             self.save_m2m()
         return student
@@ -1308,7 +1410,29 @@ class DisputeDecisionForm(forms.Form):
         return cleaned
 
 
+def _available_form_choices():
+    """Forms this school has classes for, read off the class names.
+
+    A class named 3A1 is Form 3, so opening Form 2 needs no change here.
+    """
+    numbers = {
+        name[0]
+        for name in ClassGroup.objects.values_list("name", flat=True)
+        if name[:1].isdigit()
+    }
+    return [("", "Choose a form")] + sorted((number, f"Form {number}") for number in numbers)
+
+
 class GroupSMSForm(forms.Form):
+    # Which recipient groups can narrow with each extra field. A field the chosen
+    # group cannot use is rendered disabled, so a selection left over from the
+    # previous group is never silently applied.
+    SCOPE_FIELDS = {
+        "house": (GroupSMSCampaign.Scope.HOUSE, GroupSMSCampaign.Scope.FORM_IN_HOUSE),
+        "form": (GroupSMSCampaign.Scope.FORM, GroupSMSCampaign.Scope.FORM_IN_HOUSE),
+    }
+    DISABLE_WHEN_UNUSED = "!JSON.parse($el.dataset.useScopes).includes(scope)"
+
     scope = forms.ChoiceField(
         label="Recipient group",
         choices=GroupSMSCampaign.Scope.choices,
@@ -1318,6 +1442,12 @@ class GroupSMSForm(forms.Form):
         label="House",
         queryset=House.objects.none(),
         required=False,
+        widget=forms.Select(attrs={"class": _INPUT_CLASS}),
+    )
+    form = forms.ChoiceField(
+        label="Form",
+        required=False,
+        choices=[("", "Choose a form")],
         widget=forms.Select(attrs={"class": _INPUT_CLASS}),
     )
     message = forms.CharField(
@@ -1335,17 +1465,88 @@ class GroupSMSForm(forms.Form):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["house"].queryset = House.objects.order_by("display_order", "name")
+        self.fields["form"].choices = _available_form_choices()
+        self.fields["scope"].widget.attrs["x-model"] = "scope"
+        scope = self.initial_scope()
+        for name, group_scopes in self.SCOPE_FIELDS.items():
+            widget = self.fields[name].widget
+            widget.attrs["class"] += " disabled:cursor-not-allowed disabled:opacity-60"
+            widget.attrs["data-use-scopes"] = json.dumps(list(group_scopes))
+            widget.attrs[":disabled"] = self.DISABLE_WHEN_UNUSED
+            if scope not in group_scopes:
+                widget.attrs["disabled"] = "disabled"
+
+    def initial_scope(self):
+        """The recipient group this rendered form starts on."""
+        if self.is_bound:
+            return self.data.get(self.add_prefix("scope"), "")
+        return str(self.fields["scope"].choices[0][0])
 
     def clean(self):
         cleaned = super().clean()
         scope = cleaned.get("scope")
         house = cleaned.get("house")
-        if scope == GroupSMSCampaign.Scope.HOUSE and not house:
+        form_number = (cleaned.get("form") or "").strip()
+        form_scopes = (
+            GroupSMSCampaign.Scope.FORM,
+            GroupSMSCampaign.Scope.FORM_IN_HOUSE,
+        )
+        if scope in (
+            GroupSMSCampaign.Scope.HOUSE,
+            GroupSMSCampaign.Scope.FORM_IN_HOUSE,
+        ) and not house:
             self.add_error("house", "Choose a house for this recipient group.")
+        if scope in form_scopes and not form_number:
+            self.add_error("form", "Choose a form for this recipient group.")
+        # Only the fields the chosen group can use survive, so a selection left
+        # over from the previous group cannot silently narrow who is messaged.
         if scope == GroupSMSCampaign.Scope.ALL_BOARDERS:
             cleaned["house"] = None
+            cleaned["form"] = ""
+        elif scope == GroupSMSCampaign.Scope.HOUSE:
+            cleaned["form"] = ""
+        elif scope == GroupSMSCampaign.Scope.FORM:
+            cleaned["house"] = None
+        if scope in form_scopes:
+            cleaned["form"] = form_number
         cleaned["message"] = (cleaned.get("message") or "").strip()
         return cleaned
+
+
+class EmergencySMSForm(GroupSMSForm):
+    """The break-glass broadcast: the same group, plus a mandatory reason."""
+
+    reason = forms.CharField(
+        label="Why this cannot wait for a second approver",
+        max_length=240,
+        widget=forms.Textarea(
+            attrs={
+                "rows": 2,
+                "class": _TEXTAREA_CLASS,
+                "placeholder": "What happened, and who told you.",
+            }
+        ),
+    )
+
+
+class SMSOptOutForm(forms.Form):
+    """Records a guardian's request to stop SMS on the D6 register."""
+
+    phone_number = forms.CharField(
+        label="Phone number",
+        max_length=17,
+        widget=forms.TextInput(
+            attrs={
+                "class": _INPUT_CLASS,
+                "placeholder": "0240000000 or +233240000000",
+            }
+        ),
+    )
+    reason = forms.CharField(
+        label="Why is this number silenced?",
+        max_length=240,
+        widget=forms.TextInput(attrs={"class": _INPUT_CLASS}),
+    )
 
 
 class ScheduledReportEmailForm(forms.Form):

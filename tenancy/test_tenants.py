@@ -16,6 +16,7 @@ from tenancy.management.commands.migrate_legacy_school import (
     Command as LegacyMigrationCommand,
 )
 from tenancy.management.commands.set_school_status import (
+    _require_active_calendar,
     _pending_tenant_migrations,
 )
 from tenancy.middleware import VerifiedDomainRoutingMiddleware
@@ -234,6 +235,23 @@ class LegacyMigrationOrderingTests(SimpleTestCase):
 
 
 class TenantActivationMigrationCheckTests(SimpleTestCase):
+    def test_activation_requires_an_active_academic_year_and_term(self):
+        tenant = MagicMock()
+        with (
+            patch(
+                "core.services.calendar_guard.get_active_academic_term",
+                side_effect=ValidationError("No active academic term."),
+            ),
+            self.assertRaisesMessage(
+                CommandError,
+                "Set up an active academic year and term before activating this school.",
+            ),
+        ):
+            _require_active_calendar(tenant)
+
+        tenant.__enter__.assert_called_once_with()
+        tenant.__exit__.assert_called_once()
+
     @override_settings(TENANTS={"default": {"APPS": ["django.contrib.auth"]}})
     @patch("tenancy.management.commands.set_school_status.MigrationExecutor")
     def test_reports_unapplied_tenant_migrations(self, migration_executor):

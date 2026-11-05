@@ -1,3 +1,4 @@
+import hashlib
 import json
 import mimetypes
 import uuid
@@ -22,7 +23,8 @@ from django.urls import reverse
 from django.utils import timezone
 from django.db import IntegrityError, transaction
 from django.db.models import BooleanField, Count, F, Prefetch, Q, Sum, Value
-from django.core.exceptions import ValidationError
+from django.core.cache import cache
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth import views as auth_views
@@ -39,6 +41,7 @@ from .models import (
     ExeatReconciliation,
     SMSConfiguration,
     SMSDelivery,
+    SMSOptOut,
     GroupSMSCampaign,
     House,
     Dormitory,
@@ -90,6 +93,8 @@ from .forms import (
     DisputeCaseForm,
     DisputeDecisionForm,
     GroupSMSForm,
+    EmergencySMSForm,
+    SMSOptOutForm,
     ScheduledReportEmailForm,
     DisciplinaryRecordForm,
     ReportFilterForm,
@@ -126,13 +131,32 @@ from .services.roll_call import (
     complete_roll_call_session,
     mark_all_present,
     resolve_absence_follow_up,
+    void_roll_call_session,
+)
+from .services.guardian_decisions import (
+    GUARDIAN_REJECTION_WARNING,
+    LINK_ANSWERED,
+    LINK_CLOSED,
+    LINK_EXPIRED,
+    LINK_LIVE,
+    GuardianDecisionError,
+    decision_link_status,
+    guardian_rejected,
+    issue_decision_link_for_request,
+    record_guardian_decision,
+    resolve_decision_link,
 )
 from .services.sms import enqueue_exeat_event_sms
 from .services.group_sms import (
+    count_unreachable_for_form,
     create_group_sms_campaign,
+    decide_emergency_sms_review,
     decide_group_sms_campaign,
+    describe_recipient_group,
     get_group_sms_recipients,
+    send_emergency_sms_campaign,
 )
+from .services.sms_optout import record_opt_out, revoke_opt_out
 from .services.scheduled_reports import next_report_run
 from .services.student_import import (
     commit_student_roster,
@@ -1046,7 +1070,12 @@ def student_registry_view(request):
 def student_registration_view(request, student_pk=None):
     student = (
         get_object_or_404(
-            Student.objects.select_related("guardian", "room"), pk=student_pk
+            Student.objects.select_related(
+                "guardian",
+                "secondary_guardian",
+                "room",
+            ),
+            pk=student_pk,
         )
         if student_pk
         else None
@@ -1288,7 +1317,7 @@ def student_import_template_view(request):
     response = HttpResponse(
         "Admission No.,Index Number,Full Name,Gender,Date of Birth,Programme,"
         "Class,Residency,House,Dormitory,Room,Status,Guardian Name,Guardian Contact,"
-        "Guardian Alt Contact\r\n",
+        "Guardian Alt Contact,Second Parent Name,Second Parent Contact\r\n",
         content_type="text/csv; charset=utf-8",
     )
     response["Content-Disposition"] = (
@@ -1307,6 +1336,7 @@ def student_record_view(request, student_pk):
         "room",
         "class_group",
         "guardian",
+        "secondary_guardian",
     )
     students = filter_queryset_by_house(request.user, students, "house_id")
     student = get_object_or_404(students, pk=student_pk)
@@ -1545,6 +1575,106 @@ def public_student_exeat_view(request, token):
     )
     if request.method == "POST" and not report_submitted:
         response.status_code = 400
+    response["X-Robots-Tag"] = "noindex, nofollow"
+    return response
+
+
+GUARDIAN_LINK_MESSAGES = {
+    LINK_ANSWERED: (
+        "This request has already been answered from this link. "
+        "If you need to change your answer, contact the Housemaster."
+    ),
+    LINK_CLOSED: "The school has already decided this request, so the link is closed.",
+    LINK_EXPIRED: "This approval link has expired. Ask the school to send a new one.",
+}
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+@tenant_feature_required("exeat_gate")
+def guardian_exeat_decision_view(request, token):
+    """Answer a pending exeat request from the link in the guardian SMS.
+
+    Only the submitted form records a decision. A link preview or prefetch that
+    follows the GET must not spend the guardian's single answer, and the page is
+    excluded from indexing because the token travels in the URL.
+    """
+
+    school_configuration = SchoolConfiguration.get_solo()
+
+    if request.method == "POST":
+        try:
+            rate_limited = is_rate_limited(
+                "guardian-decision",
+                client_ip(request),
+                settings.GUARDIAN_DECISION_RATE_LIMIT,
+                settings.GUARDIAN_DECISION_RATE_WINDOW,
+            )
+        except RateLimitUnavailable:
+            return HttpResponse(
+                "Guardian decisions are temporarily unavailable. "
+                "Please try again shortly.",
+                status=503,
+            )
+        if rate_limited:
+            return HttpResponse(
+                "Too many attempts from this device. Please try again later.",
+                status=429,
+            )
+
+    link_status = decision_link_status(token)
+    if link_status != LINK_LIVE:
+        return render(
+            request,
+            "core/exeats/guardian_decision.html",
+            {
+                "school_configuration": school_configuration,
+                "unavailable_reason": GUARDIAN_LINK_MESSAGES.get(
+                    link_status, "This approval link is not valid."
+                ),
+            },
+            status=410
+            if link_status in (LINK_ANSWERED, LINK_CLOSED, LINK_EXPIRED)
+            else 404,
+        )
+
+    exeat = resolve_decision_link(token)
+    context = {
+        "school_configuration": school_configuration,
+        "exeat": exeat,
+        "guardian_name": (exeat.student.guardian.full_name if exeat.student.guardian else "Guardian"),
+    }
+
+    if request.method == "POST":
+        decision = (request.POST.get("decision") or "").strip()
+        if decision not in Exeat.GuardianDecision.values:
+            return HttpResponseBadRequest("Choose approve or reject.")
+        try:
+            record_guardian_decision(exeat, decision)
+        except GuardianDecisionError as error:
+            context["unavailable_reason"] = str(error)
+            return render(
+                request,
+                "core/exeats/guardian_decision.html",
+                context,
+                status=410,
+            )
+        except ValidationError:
+            # Exeat.save() re-checks the operational calendar, so a term closed
+            # mid-evening must explain itself rather than 500 at a guardian.
+            context["unavailable_reason"] = (
+                "The school calendar is closed for this term, so answers cannot "
+                "be recorded right now. Please contact the school."
+            )
+            return render(
+                request,
+                "core/exeats/guardian_decision.html",
+                context,
+                status=409,
+            )
+        context["recorded_decision"] = decision
+
+    response = render(request, "core/exeats/guardian_decision.html", context)
     response["X-Robots-Tag"] = "noindex, nofollow"
     return response
 
@@ -1905,7 +2035,12 @@ def exeat_create_view(request):
             # Audit trail (Phase 1): record WHO drafted / submitted this leave request.
             exeat.created_by = request.user
             exeat.save()
-            enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.REQUESTED)
+            guardian_link = issue_decision_link_for_request(exeat, request)
+            enqueue_exeat_event_sms(
+                exeat,
+                SMSDelivery.EventType.REQUESTED,
+                decision_link=guardian_link.url if guardian_link else "",
+            )
 
             # INTENTIONALLY NOT creating ExeatMovement HERE.
             # Movement is created ONLY during Step 2 (PENDING -> APPROVED transition),
@@ -2107,6 +2242,16 @@ def exeat_approval_review_view(request, pk):
             "emergency override page.",
         )
         return redirect("core:exeat_override", pk=pk)
+
+    # A guardian "no" blocks the ordinary approval on every route into it, so the
+    # only way past it is the emergency override, which records who went ahead.
+    if (
+        request.method == "POST"
+        and request.POST.get("status") == Exeat.Status.APPROVED
+        and guardian_rejected(exeat)
+    ):
+        messages.warning(request, GUARDIAN_REJECTION_WARNING)
+        return redirect("core:exeat_detail", pk=pk)
 
     # 3. Bind / instantiate the Step-2 form.
     if request.method == "POST":
@@ -2479,13 +2624,21 @@ def exeat_action_view(request, pk, action):
                 exeat.approval_remarks = rejection_reason
                 exeat.approved_by_user = request.user
                 exeat.status = Exeat.Status.REJECTED
-                exeat.save()
+                try:
+                    exeat.save()
+                except ValidationError as error:
+                    messages.error(request, " ".join(error.messages))
+                    return redirect("core:exeat_detail", pk=exeat.pk)
                 enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.REJECTED)
                 messages.info(
                     request, f"Exeat request {exeat.exeat_number} was rejected."
                 )
 
             elif action == "approve":
+                if guardian_rejected(exeat):
+                    messages.warning(request, GUARDIAN_REJECTION_WARNING)
+                    return redirect("core:exeat_detail", pk=exeat.pk)
+
                 # --- Approved-by attribution ---
                 # Auto-link to the currently-authenticated user when: (a) user has a
                 # HouseMaster profile AND (b) that profile is actually the student's own
@@ -2548,6 +2701,8 @@ def exeat_action_view(request, pk, action):
                     cancel_exeat(exeat, actor=request.user)
                 except ValueError as error:
                     messages.error(request, str(error))
+                except ValidationError as error:
+                    messages.error(request, " ".join(error.messages))
                 else:
                     messages.info(
                         request,
@@ -2898,7 +3053,8 @@ def roll_call_sessions_view(request):
     selected_house_id = request.GET.get("house", "").strip()
     selected_status = request.GET.get("session_status", "").strip()
     sessions_qs = (
-        RollCallSession.objects.select_related(
+        RollCallSession.objects.exclude(status=RollCallSession.Status.VOIDED)
+        .select_related(
             "house", "dormitory", "conducted_by", "academic_term"
         )
         .annotate(
@@ -2939,6 +3095,7 @@ def roll_call_sessions_view(request):
         RollCallAbsenceFollowUp.objects.filter(
             status=RollCallAbsenceFollowUp.Status.PENDING
         )
+        .exclude(entry__session__status=RollCallSession.Status.VOIDED)
         .select_related(
             "entry__student",
             "entry__session",
@@ -3284,14 +3441,18 @@ def roll_call_create_session_view(request):
         if hasattr(request.user, "housemaster") and request.user.housemaster:
             conducted_by = request.user.housemaster
 
-        session = create_roll_call_session(
-            house=house,
-            session_type=session_type,
-            conducted_by=conducted_by,
-            created_by=request.user,
-            dormitory=dormitory,
-            notes=notes,
-        )
+        try:
+            session = create_roll_call_session(
+                house=house,
+                session_type=session_type,
+                conducted_by=conducted_by,
+                created_by=request.user,
+                dormitory=dormitory,
+                notes=notes,
+            )
+        except ValidationError as error:
+            messages.error(request, " ".join(error.messages))
+            return redirect("core:roll_call_sessions")
 
         if getattr(session, "reused_existing", False):
             messages.info(
@@ -3314,7 +3475,7 @@ def roll_call_create_session_view(request):
 @role_required(*ROLL_CALL_ROLES)
 @tenant_feature_required("roll_call")
 def roll_call_delete_session_view(request, session_pk):
-    """Delete an owned roll call, or any roll call as a system administrator."""
+    """Void an owned roll call, or any roll call as a system administrator."""
     profile = get_user_profile(request.user)
     is_admin = request.user.is_superuser or (
         profile is not None and profile.role == StaffRole.ADMIN
@@ -3327,9 +3488,17 @@ def roll_call_delete_session_view(request, session_pk):
         )
     sessions = filter_queryset_by_house(request.user, sessions, "house_id")
     session = get_object_or_404(sessions, pk=session_pk)
-    house_name = session.house.name
-    session.delete()
-    messages.success(request, f"Roll call for {house_name} was deleted.")
+    try:
+        voided = void_roll_call_session(session, actor=request.user)
+    except ValueError as error:
+        messages.error(request, str(error))
+        return redirect("core:roll_call_sessions")
+    house_name = voided.house.name
+    messages.success(
+        request,
+        f"Roll call for {house_name} was voided. "
+        f"Its {voided.entries.count()} attendance records are retained for audit.",
+    )
     return redirect("core:roll_call_sessions")
 
 
@@ -3410,6 +3579,15 @@ def roll_call_mark_all_present_view(request, session_pk):
         "conduct records were retained and marked corrected.",
     )
     return redirect(f"{reverse('core:roll_call_sessions')}?session_id={session.id}")
+
+
+def _roll_call_mark_cache_key(request, entry_pk):
+    """Cache key for an offline mark replay, or None when no key was supplied."""
+    raw_key = (request.META.get("HTTP_IDEMPOTENCY_KEY") or "").strip()
+    if not raw_key:
+        return None
+    digest = hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:32]
+    return f"web:rollcall:idem:{request.user.pk}:{entry_pk}:{digest}"
 
 
 @login_required
@@ -3498,6 +3676,17 @@ def roll_call_update_entry_view(request, entry_pk):
             f"{reverse('core:roll_call_sessions')}?session_id={entry.session.id}"
         )
 
+    mark_key = _roll_call_mark_cache_key(request, entry.pk)
+    if mark_key and cache.get(mark_key):
+        if request.htmx:
+            response = render_update("This mark was already recorded.", "info")
+        else:
+            response = redirect(
+                f"{reverse('core:roll_call_sessions')}?session_id={entry.session.id}"
+            )
+        response["Idempotent-Replayed"] = "true"
+        return response
+
     try:
         previous_status = entry.status
         had_pending_follow_up = entry.absence_follow_ups.filter(
@@ -3520,6 +3709,9 @@ def roll_call_update_entry_view(request, entry_pk):
         return redirect(
             f"{reverse('core:roll_call_sessions')}?session_id={entry.session.id}"
         )
+
+    if mark_key:
+        cache.set(mark_key, "1", settings.API_IDEMPOTENCY_TTL)
 
     toast_message = None
     toast_level = "success"
@@ -4351,16 +4543,48 @@ def sms_usage_view(request):
     return render(request, template, context)
 
 
+def _sms_error_text(error):
+    if isinstance(error, ValidationError):
+        return " ".join(error.messages)
+    return str(error)
+
+
 @login_required
-@role_required(StaffRole.ADMIN)
+@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
 @tenant_feature_required("advanced_reports")
 def group_sms_view(request):
     """Compose guardian group messages and review campaign approvals."""
-    form = GroupSMSForm(request.POST or None)
+    action = request.POST.get("action", "preview")
+    # Each lane owns its own POST data. Binding both forms to every POST would
+    # make an emergency broadcast light up "required" errors on the ordinary
+    # campaign form it never filled in.
+    form = GroupSMSForm(
+        request.POST if request.method == "POST" and action in ("preview", "submit") else None
+    )
+    emergency_form = EmergencySMSForm(
+        request.POST if request.method == "POST" and action == "emergency_send" else None,
+        prefix="emergency",
+    )
     estimated_recipients = None
     preview_recipients = []
+    recipient_group_label = None
+    unreachable_students = None
+    sms_enabled = SMSConfiguration.is_enabled()
+    # Pausing SMS is a deliberate stop, so the compose lanes are closed here as
+    # well as hidden in the template - a hand-built POST must not restart it.
+    # Approvals and reviews stay open: deciding a queued campaign sends nothing.
+    if request.method == "POST" and not sms_enabled and action in (
+        "preview",
+        "submit",
+        "emergency_send",
+    ):
+        messages.error(
+            request,
+            "SMS dispatch is paused for this school, so no new message can be "
+            "queued. Re-enable it before composing again.",
+        )
+        return redirect("core:group_sms")
     if request.method == "POST":
-        action = request.POST.get("action", "preview")
         if action in ("approve", "reject"):
             campaign = get_object_or_404(
                 GroupSMSCampaign,
@@ -4386,42 +4610,164 @@ def group_sms_view(request):
                 )
             return redirect("core:group_sms")
 
-        if form.is_valid():
-            cleaned = form.cleaned_data
+        if action == "review":
+            campaign = get_object_or_404(
+                GroupSMSCampaign,
+                pk=request.POST.get("campaign_id"),
+            )
             try:
-                recipients = get_group_sms_recipients(
-                    cleaned["scope"], cleaned.get("house")
+                decide_emergency_sms_review(
+                    campaign_id=campaign.pk,
+                    actor=request.user,
+                    outcome=request.POST.get("review_outcome", ""),
+                    note=request.POST.get("review_note", ""),
                 )
+            except (ValidationError, PermissionDenied) as error:
+                messages.error(request, _sms_error_text(error))
+            else:
+                messages.success(request, "Emergency broadcast reviewed.")
+            return redirect("core:group_sms")
+
+        if action == "emergency_send":
+            if emergency_form.is_valid():
+                cleaned = emergency_form.cleaned_data
+                try:
+                    campaign = send_emergency_sms_campaign(
+                        actor=request.user,
+                        scope=cleaned["scope"],
+                        house=cleaned.get("house"),
+                        message=cleaned["message"],
+                        reason=cleaned["reason"],
+                        form=cleaned.get("form", ""),
+                    )
+                except (ValidationError, PermissionDenied) as error:
+                    emergency_form.add_error(None, _sms_error_text(error))
+                else:
+                    messages.success(
+                        request,
+                        (
+                            f"Emergency broadcast sent to "
+                            f"{campaign.recipient_count} guardians. A different "
+                            "senior account must review it within 24 hours."
+                        ),
+                    )
+                    return redirect("core:group_sms")
+
+        elif form.is_valid():
+            cleaned = form.cleaned_data
+            scope = cleaned["scope"]
+            house = cleaned.get("house")
+            form_number = cleaned.get("form", "")
+            try:
+                recipients = get_group_sms_recipients(scope, house, form_number)
                 estimated_recipients = len(recipients)
+                recipient_group_label = describe_recipient_group(
+                    scope, form_number, house
+                )
+                if scope in (
+                    GroupSMSCampaign.Scope.FORM,
+                    GroupSMSCampaign.Scope.FORM_IN_HOUSE,
+                ):
+                    unreachable_students = count_unreachable_for_form(
+                        house
+                        if scope == GroupSMSCampaign.Scope.FORM_IN_HOUSE
+                        else None
+                    )
                 preview_recipients = [
                     (name, f"...{phone[-4:]}") for phone, name in recipients.items()
                 ]
                 if action == "submit":
                     campaign = create_group_sms_campaign(
                         actor=request.user,
-                        scope=cleaned["scope"],
-                        house=cleaned.get("house"),
+                        scope=scope,
+                        house=house,
                         message=cleaned["message"],
+                        form=form_number,
                     )
                     messages.success(
                         request,
                         f"Campaign submitted for approval ({campaign.recipient_count} recipients).",
                     )
                     return redirect("core:group_sms")
-            except ValidationError as error:
-                form.add_error(None, error)
+            except (ValidationError, PermissionDenied) as error:
+                form.add_error(None, _sms_error_text(error))
 
+    profile = get_user_profile(request.user)
     context = {
         "form": form,
+        "emergency_form": emergency_form,
+        "active_lane": "emergency" if emergency_form.is_bound else "campaign",
         "estimated_recipients": estimated_recipients,
         "preview_recipients": preview_recipients,
+        "recipient_group_label": recipient_group_label,
+        "unreachable_students": unreachable_students,
+        "sms_enabled": sms_enabled,
         "campaigns": GroupSMSCampaign.objects.select_related(
             "house", "created_by", "decided_by"
+        ).exclude(
+            status=GroupSMSCampaign.Status.EMERGENCY_SENT
         )[:30],
+        "pending_reviews": GroupSMSCampaign.objects.filter(
+            status=GroupSMSCampaign.Status.EMERGENCY_SENT,
+            reviewed_by__isnull=True,
+        ).select_related("created_by", "house"),
+        "review_deadline": timezone.now() - timezone.timedelta(hours=24),
+        "reviewed_broadcasts": GroupSMSCampaign.objects.filter(
+            status=GroupSMSCampaign.Status.EMERGENCY_SENT,
+            reviewed_by__isnull=False,
+        ).select_related("created_by", "reviewed_by", "house")[:10],
+        "review_outcomes": GroupSMSCampaign.ReviewOutcome.choices,
+        "can_approve_campaigns": request.user.is_superuser
+        or bool(profile and profile.role == StaffRole.ADMIN),
         "school_configuration": SchoolConfiguration.get_solo(),
         "active_tab": "reports",
     }
     return render(request, "core/reports/group_sms.html", context)
+
+
+@login_required
+@role_required(StaffRole.ADMIN)
+def sms_opt_out_view(request):
+    """Keep the manual opt-out register that DECISIONS.md D6 requires."""
+    form = SMSOptOutForm(request.POST or None)
+    if request.method == "POST":
+        action = request.POST.get("action", "record")
+        if action == "revoke":
+            entry = get_object_or_404(SMSOptOut, pk=request.POST.get("opt_out_id"))
+            try:
+                revoke_opt_out(phone_number=entry.phone_number, actor=request.user)
+            except ValidationError as error:
+                messages.error(request, " ".join(error.messages))
+            else:
+                messages.success(
+                    request,
+                    f"{entry.phone_number} may be texted again.",
+                )
+            return redirect("core:sms_opt_out")
+
+        if form.is_valid():
+            try:
+                entry = record_opt_out(
+                    phone_number=form.cleaned_data["phone_number"],
+                    reason=form.cleaned_data["reason"],
+                    actor=request.user,
+                )
+            except ValidationError as error:
+                form.add_error(None, error)
+            else:
+                messages.success(
+                    request,
+                    f"{entry.phone_number} added to the opt-out register.",
+                )
+                return redirect("core:sms_opt_out")
+
+    context = {
+        "form": form,
+        "entries": SMSOptOut.objects.select_related("recorded_by", "revoked_by"),
+        "active_tab": "reports",
+        "school_configuration": SchoolConfiguration.get_solo(),
+    }
+    return render(request, "core/reports/sms_opt_out.html", context)
 
 
 @login_required
@@ -4497,6 +4843,8 @@ def configuration_hub_view(request):
     academic_terms = AcademicTerm.objects.select_related("academic_year").order_by(
         "-academic_year__start_date", "-term"
     )
+    academic_years = AcademicYear.objects.order_by("-start_date")
+    active_academic_year = academic_years.filter(is_current=True).first()
     export_jobs = (
         StudentIDExport.objects.filter(requested_by=request.user).order_by(
             "-created_at"
@@ -4510,6 +4858,8 @@ def configuration_hub_view(request):
 
     context = {
         "academic_terms": academic_terms,
+        "academic_years": academic_years,
+        "active_academic_year": active_academic_year,
         "sms_enabled": SMSConfiguration.is_enabled(),
         "export_jobs": export_jobs,
         "configuration_audit": configuration_audit,
@@ -4582,6 +4932,58 @@ def set_active_term_view(request, term_id):
         messages.success(request, "Active academic term successfully updated.")
     except AcademicTerm.DoesNotExist:
         messages.error(request, "Academic term not found.")
+
+    response = HttpResponse(status=204)
+    response["HX-Redirect"] = reverse("core:configuration")
+    return response
+
+
+@login_required
+@role_required(StaffRole.ADMIN)
+@require_POST
+def set_active_year_view(request, year_id):
+    """HTMX endpoint to make an academic year the operational one."""
+    from core.services.configuration import (
+        lock_academic_term_updates,
+        set_active_year,
+    )
+
+    try:
+        with transaction.atomic():
+            lock_academic_term_updates()
+            year = AcademicYear.objects.select_for_update().get(pk=year_id)
+            previous_years = list(
+                AcademicYear.objects.select_for_update()
+                .filter(is_current=True)
+                .exclude(pk=year_id)
+            )
+            if not year.is_current:
+                set_active_year(year_id)
+                ConfigurationAuditLog.objects.create(
+                    actor=request.user,
+                    event=ConfigurationAuditLog.Event.ACTIVE_YEAR_CHANGED,
+                    description=f"Active academic year set to {year.name}.",
+                    details={
+                        "previous_years": [
+                            {
+                                "id": str(previous.pk),
+                                "name": previous.name,
+                                "start_date": previous.start_date.isoformat(),
+                                "end_date": previous.end_date.isoformat(),
+                            }
+                            for previous in previous_years
+                        ],
+                        "new_year": {
+                            "id": str(year.pk),
+                            "name": year.name,
+                            "start_date": year.start_date.isoformat(),
+                            "end_date": year.end_date.isoformat(),
+                        },
+                    },
+                )
+        messages.success(request, "Active academic year successfully updated.")
+    except AcademicYear.DoesNotExist:
+        messages.error(request, "Academic year not found.")
 
     response = HttpResponse(status=204)
     response["HX-Redirect"] = reverse("core:configuration")

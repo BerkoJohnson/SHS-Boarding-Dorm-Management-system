@@ -1,0 +1,20 @@
+{% comment %}Guardian's answer to a pending request. Consent only: staff still decide. {% endcomment %}
+{% if exeat.guardian_decision == 'rejected' %}
+<span class="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 text-[11px] font-semibold text-rose-700 inline-flex items-center gap-1"
+      title="Answered {{ exeat.guardian_decided_at|date:'H:i, d M Y' }}">
+  <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
+  Guardian rejected
+</span>
+{% elif exeat.guardian_decision == 'approved' %}
+<span class="px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1"
+      title="Answered {{ exeat.guardian_decided_at|date:'H:i, d M Y' }}">
+  <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+  Guardian approved
+</span>
+{% elif exeat.guardian_decision_token_hash %}
+<span class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 text-[11px] font-semibold text-slate-600 inline-flex items-center gap-1"
+      title="Decision link sent to {{ exeat.guardian_decision_phone }}">
+  <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+  Awaiting guardian answer
+</span>
+{% endif %}

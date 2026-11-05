@@ -765,7 +765,9 @@ def get_detailed_report(
         }
 
     if report_type == "attendance":
-        sessions = RollCallSession.objects.all().order_by("-date", "-created_at")
+        sessions = RollCallSession.objects.exclude(
+            status=RollCallSession.Status.VOIDED
+        ).order_by("-date", "-created_at")
         if house_id is not None:
             sessions = sessions.filter(house_id=house_id)
         if date_from:
@@ -2506,7 +2508,9 @@ def _staff_activity_report(house_id=None, date_from=None, date_to=None, term_id=
     if house_id is not None:
         house_masters = house_masters.filter(house_id=house_id)
 
-    roll_calls = RollCallSession.objects.all()
+    roll_calls = RollCallSession.objects.exclude(
+        status=RollCallSession.Status.VOIDED
+    )
     approvals = Exeat.objects.exclude(status=Exeat.Status.PENDING).filter(
         decided_at__isnull=False
     )

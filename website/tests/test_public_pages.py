@@ -157,6 +157,7 @@ class PublicPageTests(TestCase):
                 body = self.client.get(path).content.decode("utf-8")
                 self.assertIn(ATTRIBUTION, body)
 
+    @override_settings(PRICING_PUBLIC_ENABLED=False)
     def test_price_figures_are_absent_while_unapproved(self):
         """No figure may be published before pricing is approved."""
         response = self.client.get("/pricing/")

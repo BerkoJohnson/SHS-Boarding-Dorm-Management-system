@@ -172,6 +172,7 @@ class ContentRenderingTests(TestCase):
             self.assert_rendered(body, marker, "contact")
 
     # -------------------------------------------------------- pricing ------
+    @override_settings(PRICING_PUBLIC_ENABLED=False)
     def test_pricing_renders_structure_and_separate_charges(self):
         body = self.render("/pricing/")
 

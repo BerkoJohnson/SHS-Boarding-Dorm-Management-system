@@ -57,7 +57,13 @@ STUDENT_FILTER_ORDERING = {
 
 def _student_queryset():
     return Student.objects.select_related(
-        "programme", "house", "dormitory", "room", "class_group"
+        "programme",
+        "house",
+        "dormitory",
+        "room",
+        "class_group",
+        "guardian",
+        "secondary_guardian",
     ).annotate(
         _has_active_exeat=Exists(
             Exeat.objects.filter(student=OuterRef("pk"), is_active=True)
@@ -138,6 +144,7 @@ def student_detail_view(request, student_id):
                 "room",
                 "class_group",
                 "guardian",
+                "secondary_guardian",
             ).annotate(
                 _has_active_exeat=Exists(
                     Exeat.objects.filter(student=OuterRef("pk"), is_active=True)
@@ -165,6 +172,18 @@ def student_detail_view(request, student_id):
 @idempotent
 def update_allocation(request, student_id):
     """Move a boarding student to a room without changing their house."""
+    from core.services.calendar_guard import get_active_academic_term
+
+    try:
+        get_active_academic_term()
+    except ValidationError as error:
+        raise APIError(
+            "academic_calendar_required",
+            "Set up an active academic year and term before updating student records. "
+            f"{error.messages[0]}",
+            status=409,
+        ) from error
+
     payload = parse_json(request)
     if "dormitory_id" not in payload or "room_id" not in payload:
         raise APIError(

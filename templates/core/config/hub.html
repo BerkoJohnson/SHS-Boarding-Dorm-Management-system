@@ -108,6 +108,58 @@
 
       <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
+          <h3 class="text-sm font-bold text-slate-800">Academic Year Management</h3>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Pick the year every attendance, exeat, discipline and SMS record is filed under.
+          </p>
+        </div>
+        {% if not active_academic_year %}
+          <div class="p-4 bg-amber-50 border-b border-amber-100 text-xs text-amber-800">
+            No academic year is active, so the school is in an operational lock: roll call, exeats,
+            discipline and parent messages are all blocked until a year below is set as active.
+          </div>
+        {% endif %}
+        <div class="divide-y divide-slate-100">
+          {% for year in academic_years %}
+            <div class="p-4 flex items-center justify-between hover:bg-slate-50 transition">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-slate-800">{{ year.name }}</span>
+                  {% if year.is_current %}
+                    <span class="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold rounded-full">ACTIVE</span>
+                  {% endif %}
+                </div>
+                <div class="text-xs text-slate-500 mt-1">
+                  {{ year.start_date|date:"M d, Y" }} to {{ year.end_date|date:"M d, Y" }}
+                </div>
+              </div>
+              <div>
+                {% if not year.is_current %}
+                  <form method="post" action="{% url 'core:set_active_year' year.id %}" hx-post="{% url 'core:set_active_year' year.id %}" hx-swap="none">
+                    {% csrf_token %}
+                    <button type="submit" class="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50 transition shadow-xs">
+                      Set as Active
+                    </button>
+                  </form>
+                {% else %}
+                  <button disabled class="px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-lg opacity-50 cursor-not-allowed">
+                    Currently Active
+                  </button>
+                {% endif %}
+              </div>
+            </div>
+          {% empty %}
+            <div class="p-6 text-center text-slate-400 text-sm">
+              No academic years configured. Create one with
+              <span class="font-mono text-xs">python manage.py create_academic_year --start-date YYYY-MM-DD --end-date YYYY-MM-DD --current</span>
+              or in Django Admin.
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
           <h3 class="text-sm font-bold text-slate-800">Academic Terms Management</h3>
           <p class="text-xs text-slate-500 mt-0.5">Toggle the currently active semester or term.</p>
         </div>

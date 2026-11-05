@@ -304,10 +304,21 @@
         </a>
       {% endif %}
 
+      <!-- Guardian SMS sending (compose, approvals, emergency broadcast, review) -->
+      {% if can_send_guardian_sms %}
+      <a href="{% url 'core:group_sms' %}" class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all {% if not sms_enabled %}text-slate-600{% elif '/reports/sms-group/' in request.path %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
+        <svg class="w-4 h-4 shrink-0 {% if not sms_enabled %}text-slate-700{% elif '/reports/sms-group/' in request.path %}text-brand-400{% else %}text-slate-500 group-hover:text-slate-300{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.05-4.03 7.34-9 7.34a9.8 9.8 0 01-3.2-.53L4 21l1.35-3.16A7.05 7.05 0 013 12C3 7.95 7.03 4.66 12 4.66S21 7.95 21 12z"/>
+        </svg>
+        <span x-show="!sidebarCollapsed" class="truncate">Message Guardians</span>
+        {% if not sms_enabled %}<span x-show="!sidebarCollapsed" class="ml-auto shrink-0 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-400">SMS paused</span>{% endif %}
+      </a>
+      {% endif %}
+
       <!-- Analytics & Reports -->
       {% if can_view_reports %}
-      <a href="{% url 'core:reports' %}" class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all {% if '/reports/' in request.path %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
-        <svg class="w-4 h-4 shrink-0 {% if '/reports/' in request.path %}text-brand-400{% else %}text-slate-500 group-hover:text-slate-300{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <a href="{% url 'core:reports' %}" class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all {% if '/reports/' in request.path and '/reports/sms-group/' not in request.path %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
+        <svg class="w-4 h-4 shrink-0 {% if '/reports/' in request.path and '/reports/sms-group/' not in request.path %}text-brand-400{% else %}text-slate-500 group-hover:text-slate-300{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Reports & Stats</span>
@@ -569,7 +580,9 @@
   </div>
 
   <script nonce="{{ request.csp_nonce }}">
-    document.addEventListener('htmx:configRequest', function(evt) {
+    document.addEventListener('htmx:config:request', function(evt) {
+      const request = evt.detail?.ctx?.request;
+      if (!request || !request.headers) return;
       let csrfToken = null;
       if (document.cookie && document.cookie !== '') {
         const cookies = document.cookie.split(';');
@@ -585,7 +598,7 @@
         csrfToken = '{{ csrf_token }}';
       }
       if (csrfToken) {
-        evt.detail.headers['X-CSRFToken'] = csrfToken;
+        request.headers['X-CSRFToken'] = csrfToken;
       }
     });
   </script>

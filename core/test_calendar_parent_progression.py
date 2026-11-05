@@ -7,6 +7,7 @@ from django.core.management import call_command
 from django.test import TestCase
 from django.utils import timezone
 
+from core.forms import ExeatRequestForm
 from core.models import (
     AcademicTerm,
     AcademicYear,
@@ -93,6 +94,24 @@ class CalendarFixtureMixin:
 class OperationalCalendarGuardTests(CalendarFixtureMixin, TestCase):
     def setUp(self):
         self.create_school_fixture()
+
+    def test_exeat_form_requires_an_active_academic_year_and_term(self):
+        departure = timezone.now() + timezone.timedelta(hours=1)
+        form = ExeatRequestForm(
+            data={
+                "student": self.student.pk,
+                "exeat_type": Exeat.ExeatType.TOWN,
+                "expected_departure": departure.strftime("%Y-%m-%dT%H:%M"),
+                "expected_return": (
+                    departure + timezone.timedelta(hours=3)
+                ).strftime("%Y-%m-%dT%H:%M"),
+                "destination": "Town",
+                "reason": "Calendar setup required",
+            }
+        )
+
+        self.assertFalse(form.is_valid())
+        self.assertIn("active academic year and term", form.errors["student"][0])
 
     def test_operational_records_require_an_active_academic_year(self):
         with self.assertRaisesMessage(

@@ -459,6 +459,14 @@ SMS_HTTP_TIMEOUT = env_float("SMS_HTTP_TIMEOUT", 10)
 SMS_MAX_ATTEMPTS = env_int("SMS_MAX_ATTEMPTS", 5)
 SMS_STALE_DELIVERY_HOURS = env_int("SMS_STALE_DELIVERY_HOURS", 24)
 
+# How long an exeat decision link stays usable. A link never outlives the
+# scheduled departure, so a pass leaving in an hour is not open for two days.
+GUARDIAN_DECISION_TTL_HOURS = env_int("GUARDIAN_DECISION_TTL_HOURS", 48)
+# Attempts per device inside the window. The token is the credential here, so
+# the limit exists to slow guessing rather than to stop a determined guardian.
+GUARDIAN_DECISION_RATE_LIMIT = env_int("GUARDIAN_DECISION_RATE_LIMIT", 10)
+GUARDIAN_DECISION_RATE_WINDOW = env_int("GUARDIAN_DECISION_RATE_WINDOW", 600)
+
 # Celery / Redis
 #
 # BACKGROUND_JOBS_ENABLED is an explicit deployment switch. The Render staging

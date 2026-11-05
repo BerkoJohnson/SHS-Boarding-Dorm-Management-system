@@ -188,6 +188,15 @@ def student_detail(request, student):
                 if student.guardian
                 else None
             ),
+            "secondary_guardian": (
+                {
+                    "id": str(student.secondary_guardian.pk),
+                    "full_name": student.secondary_guardian.full_name,
+                    "phone_number": student.secondary_guardian.phone_number,
+                }
+                if student.secondary_guardian
+                else None
+            ),
             "completed_on": iso(student.completed_on),
             "public_token": str(student.public_token),
             "public_token_expires_at": iso(student.public_token_expires_at),

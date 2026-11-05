@@ -1,5 +1,6 @@
 from django.urls import path
 from . import views
+from .services.guardian_decisions import DECISION_PATH_PREFIX
 
 app_name = "core"
 
@@ -69,6 +70,11 @@ urlpatterns = [
         "verify/student/<uuid:token>/",
         views.public_student_exeat_view,
         name="public_student_exeat",
+    ),
+    path(
+        f"{DECISION_PATH_PREFIX}/<str:token>/",
+        views.guardian_exeat_decision_view,
+        name="guardian_exeat_decision",
     ),
     path(
         "students/<uuid:student_pk>/photo/",
@@ -223,12 +229,18 @@ urlpatterns = [
     ),
     path("reports/sms-usage/", views.sms_usage_view, name="sms_usage"),
     path("reports/sms-group/", views.group_sms_view, name="group_sms"),
+    path("reports/sms-opt-out/", views.sms_opt_out_view, name="sms_opt_out"),
     path("reports/config-audit/", views.config_audit_view, name="config_audit"),
     path("configuration/", views.configuration_hub_view, name="configuration"),
     path(
         "configuration/term/<uuid:term_id>/set-active/",
         views.set_active_term_view,
         name="set_active_term",
+    ),
+    path(
+        "configuration/year/<uuid:year_id>/set-active/",
+        views.set_active_year_view,
+        name="set_active_year",
     ),
     path(
         "configuration/sms/set-enabled/",

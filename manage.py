@@ -6,7 +6,14 @@ import sys
 
 def main():
     """Run administrative tasks."""
-    if not os.getenv('DJANGO_SETTINGS_MODULE'):
+    arguments = sys.argv[1:]
+    has_settings_option = any(
+        argument == "--settings" or argument.startswith("--settings=")
+        for argument in arguments
+    )
+    if "migrate_neon" in arguments and not has_settings_option:
+        os.environ["DJANGO_SETTINGS_MODULE"] = "schoolsystem.settings.production"
+    elif not os.getenv('DJANGO_SETTINGS_MODULE'):
         if os.getenv('RENDER') == 'true' or os.getenv('PORT'):
             os.environ['DJANGO_SETTINGS_MODULE'] = 'schoolsystem.settings.production'
         else:

@@ -31,6 +31,9 @@
             url: url,
             status: status,
             entryId: entryId,
+            // Stable across retries so the server can collapse replays of this
+            // exact mark into a single application.
+            idempotencyKey: crypto.randomUUID(),
             timestamp: Date.now()
         });
         saveQueue(filtered);
@@ -108,7 +111,8 @@
                     body: formData,
                     headers: {
                         "X-Requested-With": "XMLHttpRequest",
-                        "X-CSRFToken": csrfToken
+                        "X-CSRFToken": csrfToken,
+                        ...(item.idempotencyKey ? { "Idempotency-Key": item.idempotencyKey } : {})
                     }
                 });
 
@@ -126,25 +130,30 @@
         }
     }
 
-    // Intercept HTMX network failures during roll call
-    document.addEventListener("htmx:sendError", function(evt) {
-        const path = evt.detail.requestConfig.path || "";
-        if (path.includes("/operations/roll-call/entry/")) {
-            const vals = evt.detail.requestConfig.values || {};
-            const elt = evt.detail.elt;
-            const status = vals.status || (elt && (elt.value || elt.getAttribute("value")));
-            const target = evt.detail.target;
-            const entryId = target ? target.id.replace("entry-row-", "") : "";
+    // Intercept HTMX network failures during roll call. The bundled htmx build
+    // raises "htmx:error" when fetch rejects (offline, DNS, timeout) and
+    // "htmx:response:error" when the server answers with a 4xx/5xx, so only the
+    // first may be re-queued: a rejected response already reached the server.
+    document.addEventListener("htmx:error", function(evt) {
+        const ctx = evt.detail && evt.detail.ctx;
+        const request = ctx && ctx.request;
+        const path = (request && request.action) || "";
+        if (!path.includes("/operations/roll-call/entry/")) return;
 
-            if (status && entryId) {
-                enqueueMark(path, status, entryId);
-                // Optimistic UI updates
-                if (target) {
-                    target.classList.remove("bg-rose-50/30", "bg-emerald-50/30", "bg-amber-50/30", "bg-sky-50/30");
-                    if (status === "Present") target.classList.add("bg-emerald-50/30");
-                    else if (status === "Absent") target.classList.add("bg-rose-50/30");
-                    else if (status === "Infirmary") target.classList.add("bg-sky-50/30");
-                }
+        const body = request.body;
+        const status = body && typeof body.get === "function" ? body.get("status") : "";
+        const match = path.match(/\/operations\/roll-call\/entry\/([^/?#]+)/);
+        const entryId = match ? match[1] : "";
+        const target = ctx.target;
+
+        if (status && entryId) {
+            enqueueMark(path, status, entryId);
+            // Optimistic UI updates
+            if (target && target.classList) {
+                target.classList.remove("bg-rose-50/30", "bg-emerald-50/30", "bg-amber-50/30", "bg-sky-50/30");
+                if (status === "Present") target.classList.add("bg-emerald-50/30");
+                else if (status === "Absent") target.classList.add("bg-rose-50/30");
+                else if (status === "Infirmary") target.classList.add("bg-sky-50/30");
             }
         }
     });

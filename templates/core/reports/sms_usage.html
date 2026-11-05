@@ -15,6 +15,8 @@
 
   <p><a href="{% url 'core:group_sms' %}" class="text-sm font-semibold text-brand-700 hover:text-brand-900">Compose guardian group message</a></p>
 
+  <p><a href="{% url 'core:sms_opt_out' %}" class="text-sm font-semibold text-brand-700 hover:text-brand-900">SMS opt-out register</a></p>
+
   <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
     <div class="flex flex-wrap items-end gap-3">
       {% include "core/reports/partials/report_filter_bar.html" with filter_url_name="core:sms_usage" %}

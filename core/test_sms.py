@@ -392,6 +392,49 @@ class ExeatSMSTests(TestCase):
         self.assertIn("failed after 1 attempts", alert.message)
         send_sms.assert_called_once()
 
+    @override_settings(SMS_ENABLED=True, SMS_MAX_ATTEMPTS=1)
+    @patch("core.services.sms.send_sms", return_value=False)
+    @patch("core.services.sms.enqueue_sms_delivery_task")
+    def test_terminal_primary_failure_queues_second_parent_fallback(
+        self,
+        enqueue_delivery,
+        send_sms,
+    ):
+        secondary = Guardian.objects.create(
+            full_name="Guardian Two",
+            phone_number="0240000004",
+        )
+        self.student.secondary_guardian = secondary
+        self.student.save(update_fields=["secondary_guardian", "updated_at"])
+        delivery = SMSDelivery.objects.create(
+            exeat=self.exeat,
+            event_type=SMSDelivery.EventType.APPROVED,
+            recipient_name="Guardian One (Guardian)",
+            phone_number="+233240000000",
+            message="ATSEC: Dear Guardian One, leave is approved.",
+            dedupe_key=f"primary-fallback:{self.exeat.pk}",
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertFalse(send_sms_delivery_task.run(str(delivery.pk)))
+
+        delivery.refresh_from_db()
+        fallback = SMSDelivery.objects.get(fallback_for=delivery)
+        self.assertEqual(delivery.status, SMSDelivery.Status.FAILED)
+        self.assertEqual(fallback.status, SMSDelivery.Status.QUEUED)
+        self.assertEqual(fallback.phone_number, "+233240000004")
+        self.assertIn("Dear Guardian Two,", fallback.message)
+        self.assertEqual(fallback.conversation.guardian, secondary)
+        enqueue_delivery.assert_called_once_with(
+            fallback.pk,
+            tenant_schema=None,
+        )
+        send_sms.assert_called_once_with(
+            delivery.phone_number,
+            delivery.message,
+            delivery_id=str(delivery.pk),
+        )
+
     @patch("tenancy.entitlements.quota_limit", return_value=5000)
     @patch("tenancy.entitlements.sms_monthly_usage", return_value=4200)
     def test_low_monthly_quota_notifies_administrators_once(self, _usage, _limit):

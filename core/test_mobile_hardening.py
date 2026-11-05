@@ -36,6 +36,7 @@ class MobileHardeningTests(TestCase):
             name="2025/2026",
             start_date=today,
             end_date=today + timezone.timedelta(days=365),
+            is_current=True,
         )
         self.term = AcademicTerm.objects.create(
             academic_year=self.year,
@@ -158,6 +159,73 @@ class MobileHardeningTests(TestCase):
         self.assertEqual(resp2.status_code, 200)
         entry.refresh_from_db()
         self.assertEqual(entry.status, RollCallEntry.Status.INFIRMARY)
+
+    def _open_session_entry(self):
+        self.client.login(username="housemaster", password="password123")
+        session = RollCallSession.objects.create(
+            house=self.house,
+            dormitory=self.dorm,
+            date=timezone.now().date(),
+            conducted_by=self.hm_record,
+            status=RollCallSession.Status.IN_PROGRESS,
+        )
+        return RollCallEntry.objects.create(
+            session=session,
+            student=self.student,
+            status=RollCallEntry.Status.UNMARKED,
+        )
+
+    def test_replayed_offline_mark_with_same_idempotency_key_is_not_reapplied(self):
+        """A queued mark retried after the server already applied it must not overwrite newer state."""
+        entry = self._open_session_entry()
+        url = reverse("core:roll_call_update_entry", kwargs={"entry_pk": entry.id})
+
+        first = self.client.post(
+            url, {"status": "Absent"}, HTTP_IDEMPOTENCY_KEY="queued-mark-1"
+        )
+        self.assertEqual(first.status_code, 302)
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, RollCallEntry.Status.ABSENT)
+        self.assertEqual(entry.absence_follow_ups.count(), 1)
+
+        # Another staff member corrects the mark before the offline queue retries.
+        corrected = self.client.post(
+            url, {"status": "Present"}, HTTP_IDEMPOTENCY_KEY="queued-mark-2"
+        )
+        self.assertEqual(corrected.status_code, 302)
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, RollCallEntry.Status.PRESENT)
+
+        replay = self.client.post(
+            url, {"status": "Absent"}, HTTP_IDEMPOTENCY_KEY="queued-mark-1"
+        )
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, RollCallEntry.Status.PRESENT)
+        self.assertEqual(entry.absence_follow_ups.count(), 1)
+        self.assertEqual(replay["Idempotent-Replayed"], "true")
+
+    def test_mark_with_a_different_idempotency_key_is_applied(self):
+        entry = self._open_session_entry()
+        url = reverse("core:roll_call_update_entry", kwargs={"entry_pk": entry.id})
+
+        self.client.post(url, {"status": "Absent"}, HTTP_IDEMPOTENCY_KEY="mark-a")
+        response = self.client.post(
+            url, {"status": "Infirmary"}, HTTP_IDEMPOTENCY_KEY="mark-b"
+        )
+
+        entry.refresh_from_db()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(entry.status, RollCallEntry.Status.INFIRMARY)
+
+    def test_mark_without_idempotency_key_is_applied(self):
+        entry = self._open_session_entry()
+        url = reverse("core:roll_call_update_entry", kwargs={"entry_pk": entry.id})
+
+        response = self.client.post(url, {"status": "Present"})
+
+        entry.refresh_from_db()
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(entry.status, RollCallEntry.Status.PRESENT)
 
     def test_dashboard_sms_health_indicator(self):
         """Dashboard flags failed SMS deliveries within the last 24h."""

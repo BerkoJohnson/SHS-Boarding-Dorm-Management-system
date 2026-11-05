@@ -155,8 +155,11 @@
     window.setTimeout(() => toast.remove(), 4500);
   });
 
-  document.body.addEventListener("htmx:responseError", (event) => {
-    const customMessage = event.detail?.elt?.getAttribute("data-error-message");
+  document.body.addEventListener("htmx:response:error", (event) => {
+    const source = event.detail?.ctx?.sourceElement;
+    const customMessage = source && source.getAttribute
+      ? source.getAttribute("data-error-message")
+      : null;
     document.body.dispatchEvent(new CustomEvent("showToast", {
       detail: {
         level: "error",
@@ -165,7 +168,7 @@
     }));
   });
 
-  document.body.addEventListener("htmx:sendError", () => {
+  document.body.addEventListener("htmx:error", () => {
     document.body.dispatchEvent(new CustomEvent("showToast", {
       detail: {
         level: "error",

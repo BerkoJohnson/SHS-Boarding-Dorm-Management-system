@@ -102,6 +102,31 @@ When SMS is enabled:
 
 **Implementation status:** SMS is disabled in deployment. Workflow implementation is gated on worker/scheduler availability and D6 activation.
 
+The manual opt-out register exists as of 2026-11-05: `core.models.SMSOptOut` (one
+entry per phone number, with reason, who recorded it, and who restored consent),
+maintained at `/reports/sms-opt-out/` by the Headmaster role, and consulted by
+every outbound path — group campaigns resolve their recipients through it, and an
+exeat event is never queued to a listed number. Suppression is per number, not per
+guardian, so an alternate number keeps receiving messages until it is listed too.
+
+The break-glass emergency broadcast lane exists as of 2026-11-05: one Headmaster or
+Senior Housemaster account can text a guardian group immediately at
+`/reports/sms-group/` with a mandatory reason and no second approver. This is the D2
+emergency-authorization shape applied to SMS — the reason is stored on the campaign,
+written to the audit trail as an emergency override, and sent to every senior account
+as a staff notification the moment it goes out. What it does *not* skip: numbers on
+the opt-out register are still withheld and counted, the monthly quota still has to
+cover the send, a paused SMS configuration still blocks it, and a senior Housemaster
+acting alone is still refused from the ordinary campaign queue. A *different* senior
+account must record an outcome (upheld, escalated, or not justified) within 24 hours;
+the sender can never clear their own broadcast, unreviewed sends stay in an "Awaiting
+24-hour review" table until someone does, and reviewed ones stay listed on the page
+with who authorized them.
+It covers the transactional pass updates as well: the staff copy to the
+housemaster still fires, and the outbox shows no guardian row rather than a
+silently failed one. When inbound STOP handling arrives, this register becomes
+its store instead of a second source of truth.
+
 ---
 
 ## D7 — Recovery objectives
@@ -137,6 +162,29 @@ These are internal targets, not a contractual service-level agreement, until a t
 - Do not use production data for demonstrations, documentation, or testing.
 
 **Implementation status:** Policy recorded; support-access and audit controls are being implemented.
+
+---
+
+## D9 — Published pricing and the founding school
+
+**Decision:** Publish the termly model that `tenant_invoice` already bills, and hold the pilot school at its agreed flat fee for four more terms before converting it.
+
+Published tiers (per academic term, three months):
+
+| Tier | Term subscription | Per student, per month | Published ceiling |
+|---|---|---|---|
+| Starter | GH₵500 | GH₵0.50 | 500 students |
+| Standard | GH₵1,000 | GH₵0.65 | 1,500 students |
+| Premium | GH₵2,000 | GH₵0.80 | 2,500 students |
+| Enterprise | GH₵3,000 | GH₵0.60 | no cap |
+
+- The annual model (GH₵1,200 / GH₵2,400 / GH₵6,000 plus GH₵1.50 / 2.00 / 2.50 per student) is **rejected**, not deferred: `BillingCycle` supports only `termly` and `monthly`, so publishing it would advertise a period nothing invoices.
+- Rates are published; cost bases and margins are not. `website/pricing.py` holds the list, `website.tests.test_pricing` keeps internal commercial data off public pages, and `PublishedPriceListConsistencyTests` fails if the published figures drift from `TIER_RATE_DEFAULTS` or the plan quotas in `tenancy/feature_defaults.py`.
+- Guardian text messages stay a separate, per-message charge, and hosting is itemised or absorbed per agreement. No payment is taken through the website.
+- The pilot school is a **founding customer**: its flat term fee, hosting basis and message rate are frozen for four terms from 2026-11-05, then it moves to Enterprise rates with one term's written notice. In exchange it provides a named reference, permission to use its name, and termly feedback on the workflows it uses. Its terms are not published and not offered to other schools as a price list.
+- Above roughly 1,667 enrolled students, Enterprise costs less than Premium because of the per-student rates. Schools that size are quoted Enterprise, and quoting Premium to them is treated as an error.
+
+**Implementation status:** Price list and consistency tests recorded on 2026-11-05. `PRICING_PUBLIC_ENABLED` is still unset in the deployment environment, so the pricing page continues to show "Contact us for pricing" until the owner switches it on. Invoice mechanics exist (`tenant_invoice`, `tenant_subscription`); no payment gateway does.
 
 ---
 

@@ -14,6 +14,7 @@ from core.models import (
     Dormitory,
     HouseMaster,
     AcademicTerm,
+    AuditEvent,
     RollCallSession,
     RollCallEntry,
     RollCallAbsenceFollowUp,
@@ -28,6 +29,12 @@ def _require_roll_call_entitlement():
 
     if not feature_enabled("roll_call"):
         raise ValueError("This tenant's subscription does not include roll call.")
+
+
+def _reject_voided(session):
+    """A voided muster is withdrawn from view but its rows stay (DECISIONS.md D1)."""
+    if session.status == RollCallSession.Status.VOIDED:
+        raise ValueError("This roll call session was voided and can no longer change.")
 
 
 def create_roll_call_session(
@@ -201,6 +208,7 @@ def update_entry_status(
         raise ValueError(f"Invalid roll call status: {new_status}")
     with transaction.atomic():
         session = RollCallSession.objects.select_for_update().get(pk=entry.session_id)
+        _reject_voided(session)
         if session.status == RollCallSession.Status.COMPLETED:
             raise ValueError(
                 "Cannot modify attendance records in a finalized roll call session."
@@ -288,6 +296,7 @@ def complete_roll_call_session(session: RollCallSession) -> RollCallSession:
         locked_session = RollCallSession.objects.select_for_update().get(pk=session.pk)
         if locked_session.status == RollCallSession.Status.COMPLETED:
             return locked_session
+        _reject_voided(locked_session)
         if locked_session.is_expired:
             raise ValueError("This roll call session has expired.")
 
@@ -315,6 +324,48 @@ def complete_roll_call_session(session: RollCallSession) -> RollCallSession:
         return locked_session
 
 
+def void_roll_call_session(session: RollCallSession, actor=None) -> RollCallSession:
+    """
+    Withdraw a roll call session, keeping its attendance rows and leaving an audit trail.
+
+    Args:
+        session: Target RollCallSession.
+        actor: User withdrawing the session, recorded on the audit event.
+
+    Returns:
+        RollCallSession: The same session, now VOIDED, or unchanged if already voided.
+    """
+    _require_roll_call_entitlement()
+    with transaction.atomic():
+        locked_session = (
+            RollCallSession.objects.select_for_update().get(pk=session.pk)
+        )
+        if locked_session.status == RollCallSession.Status.VOIDED:
+            return locked_session
+
+        previous_status = locked_session.status
+        locked_session.status = RollCallSession.Status.VOIDED
+        locked_session.save(update_fields=["status", "updated_at"])
+        entries_retained = locked_session.entries.count()
+        AuditEvent.record(
+            actor=actor,
+            action=AuditEvent.Action.ROLL_CALL_SESSION_VOIDED,
+            target_type="RollCallSession",
+            target_id=locked_session.pk,
+            summary=(
+                f"Roll call for {locked_session.house.name} on "
+                f"{locked_session.date} was voided; "
+                f"{entries_retained} attendance records retained."
+            ),
+            before={"status": previous_status},
+            after={
+                "status": locked_session.status,
+                "entries_retained": entries_retained,
+            },
+        )
+    return locked_session
+
+
 def mark_all_present(session: RollCallSession, corrected_by) -> int:
     """
     Corrects explicitly absent entries to PRESENT without changing unmarked
@@ -335,6 +386,7 @@ def mark_all_present(session: RollCallSession, corrected_by) -> int:
         locked_session = RollCallSession.objects.select_for_update().get(pk=session.pk)
         if locked_session.status == RollCallSession.Status.COMPLETED:
             return 0
+        _reject_voided(locked_session)
         if locked_session.is_expired:
             raise ValueError("This roll call session has expired.")
 
@@ -486,6 +538,7 @@ def resolve_absence_follow_up(
         # Completed and expired records are immutable in this batch. A separate
         # audited post-closure correction workflow is required before reopening
         # either state (F-12 in the audit report).
+        _reject_voided(locked_session)
         if locked_session.status == RollCallSession.Status.COMPLETED:
             raise ValueError(
                 "Cannot resolve an absence on a completed roll call session; "

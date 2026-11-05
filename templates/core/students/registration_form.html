@@ -47,7 +47,7 @@
       <h2 class="mb-3 border-b border-slate-100 pb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Student details</h2>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {% for field in form %}
-          {% if field.name != "guardian_name" and field.name != "guardian_phone" and field.name != "guardian_alt_phone" %}
+          {% if field.name != "guardian_name" and field.name != "guardian_phone" and field.name != "guardian_alt_phone" and field.name != "secondary_guardian_name" and field.name != "secondary_guardian_phone" %}
           <div class="{% if field.name == 'full_name' or field.name == 'photo' %}sm:col-span-2{% endif %}">
             <label for="{{ field.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">{{ field.label }}{% if field.field.required %} <span class="text-rose-600">*</span>{% endif %}</label>
             {{ field }}
@@ -67,10 +67,10 @@
     </section>
 
     <section>
-      <h2 class="mb-3 border-b border-slate-100 pb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Parent / guardian (optional)</h2>
+      <h2 class="mb-3 border-b border-slate-100 pb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Parent / guardian contacts (optional)</h2>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {% for field in form %}
-          {% if field.name == "guardian_name" or field.name == "guardian_phone" or field.name == "guardian_alt_phone" %}
+          {% if field.name == "guardian_name" or field.name == "guardian_phone" or field.name == "guardian_alt_phone" or field.name == "secondary_guardian_name" or field.name == "secondary_guardian_phone" %}
           <div>
             <label for="{{ field.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">{{ field.label }}</label>
             {{ field }}
@@ -79,7 +79,7 @@
           {% endif %}
         {% endfor %}
       </div>
-      <p class="mt-2 text-[10px] text-slate-500">Enter both the guardian name and primary phone together. Phone numbers may include a leading +.</p>
+      <p class="mt-2 text-[10px] text-slate-500">Enter each parent's name and phone together. If an exeat SMS cannot be delivered to the primary parent after retries, it will be tried with the second parent. Phone numbers may include a leading +.</p>
     </section>
 
     <footer class="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">

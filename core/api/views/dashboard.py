@@ -133,7 +133,9 @@ def dashboard(request):
         and (role in ROLL_CALL_ROLES or user.is_superuser)
         and feature_enabled("roll_call")
     ):
-        sessions = RollCallSession.objects.all()
+        sessions = RollCallSession.objects.exclude(
+            status=RollCallSession.Status.VOIDED
+        )
         if house is not None:
             sessions = sessions.filter(house=house)
         in_progress = sessions.filter(status=RollCallSession.Status.IN_PROGRESS)

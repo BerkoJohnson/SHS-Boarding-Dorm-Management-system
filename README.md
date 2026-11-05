@@ -745,7 +745,7 @@ command is meant to be used — the per-command sections below do that. For a si
 
 The commands in this repository, as reported by `manage.py help`, are:
 
-- **core:** `import_roster`, `seed_synthetic_pilot`
+- **core:** `import_roster`, `seed_synthetic_pilot`, `migrate_neon`
 - **tenancy:** `add_school_domain`, `create_school_user`, `migrate_legacy_school`,
   `provision_school`, `set_school_status`, `support_access`, `tenant_backup`, `tenant_features`,
   `tenant_invoice`, `tenant_list`, `tenant_restore`, `tenant_subscription`, `tenant_usage`,
@@ -794,6 +794,20 @@ These are Django's own commands. They are always available.
 # Static files (production)
 .\.venv\Scripts\python.exe .\manage.py collectstatic --noinput --settings=schoolsystem.settings.build
 ```
+
+#### Production Neon migrations: `migrate_neon`
+
+Apply pending migrations using the production settings and Neon connection:
+
+```powershell
+.\.venv\Scripts\python.exe .\manage.py migrate_neon
+```
+
+`manage.py` selects production settings for this command unless `--settings` is explicitly supplied;
+the command refuses to run with non-production settings. In multi-school mode it migrates the
+`public` schema and then all dynamic tenant schemas; with tenancy disabled it runs the standard
+migration command. This changes the production database. Run it only from an environment securely
+configured with production credentials and the direct Neon endpoint (not a pooled endpoint).
 
 > **`makemigrations` vs `migrate`:** `makemigrations` writes new migration *files* from your model
 > changes; `migrate` applies migration files to the *database*. On a server you normally run only
@@ -1331,7 +1345,10 @@ hostname needs its own row.
 ###### `set_school_status` — activate or suspend a school
 
 Refuses to activate unless a verified domain exists, the PostgreSQL schema exists, the
-`core_schoolconfiguration` table exists and no tenant migrations are pending.
+`core_schoolconfiguration` table exists, no tenant migrations are pending, and the school has an
+active academic year with at least one active term. Configure the calendar in the inactive tenant
+before activation; student registration, roster imports, student progression and exeat requests
+also require an active year and term.
 
 | Argument | Required | Meaning |
 | :--- | :--- | :--- |
@@ -2093,7 +2110,9 @@ Step 3  provision_school            (creates schema, migrates apps, seeds config
 Step 4  add_school_domain           (optional: extra hostnames/aliases)
 Step 5  seed_synthetic_pilot        (optional: rehearsal data on a dedicated staging DB)
 Step 6  runschema createsuperuser --schema <name>
-Step 7  set_school_status --activate
+Step 7  create_academic_year        (make the year current)
+Step 8  create_academic_term        (make at least one term current)
+Step 9  set_school_status --activate
         -> School is live at https://<its-hostname>/
 ```
 
@@ -2107,7 +2126,15 @@ Step 7  set_school_status --activate
 # 6) administrator inside the schema
 .\.venv\Scripts\python.exe .\manage.py runschema createsuperuser --schema achimota_shs `
   --settings=schoolsystem.settings.production
-# 7) activate
+# 7) create the active academic year and at least one active term before student/exeat setup
+.\.venv\Scripts\python.exe .\manage.py create_academic_year --schema achimota_shs `
+  --start-date 2026-09-01 --end-date 2027-08-31 --current `
+  --settings=schoolsystem.settings.production
+.\.venv\Scripts\python.exe .\manage.py create_academic_term --schema achimota_shs `
+  --academic-year "2026/2027 Academic Year" --term 1 --level ALL `
+  --start-date 2026-09-01 --end-date 2026-12-20 --current `
+  --settings=schoolsystem.settings.production
+# 9) activate after the calendar is configured
 .\.venv\Scripts\python.exe .\manage.py set_school_status --schema achimota_shs --activate `
   --settings=schoolsystem.settings.production
 ```
@@ -2154,7 +2181,8 @@ single-school installations.
 
 - **Required:** Admission No, Index No, Full Name, Gender (`Male`/`Female`), Programme.
 - **Optional:** Date of Birth (`YYYY-MM-DD` or `DD/MM/YYYY`), Class, Residency (`Boarder`/`Day`),
-  House, Dormitory, Room, Status, Guardian Name, Guardian Phone, Guardian Alt Phone. When a
+  House, Dormitory, Room, Status, Guardian Name, Guardian Phone, Guardian Alt Phone,
+  Second Parent Name, Second Parent Contact. When a
   boarding student's Dormitory is blank, the importer automatically selects a gender-compatible
   dormitory in the chosen house. If multiple matching dormitories exist, it chooses from the
   least-occupied blocks and randomizes ties; an explicitly provided dormitory is retained and

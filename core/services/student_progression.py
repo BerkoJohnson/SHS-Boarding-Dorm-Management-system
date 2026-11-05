@@ -1,4 +1,5 @@
 from typing import Any, Optional
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
 
@@ -26,6 +27,16 @@ def promote_student_cohort(
     target_class: ClassGroup,
     actor: Any = None,
 ) -> int:
+    from core.services.calendar_guard import get_active_academic_term
+
+    try:
+        get_active_academic_term()
+    except ValidationError as error:
+        raise ValueError(
+            "Set up an active academic year and term before progressing students. "
+            f"{error.messages[0]}"
+        ) from error
+
     source_level = class_group_level(source_class)
     target_level = class_group_level(target_class)
     if source_level not in {1, 2} or target_level != source_level + 1:

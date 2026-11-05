@@ -22,6 +22,7 @@ from PIL import Image
 
 from core.forms import StudentRegistrationForm
 from core.models import (
+    AcademicTerm,
     AcademicYear,
     ClassGroup,
     Dormitory,
@@ -115,6 +116,19 @@ class StudentRegistryTests(TestCase):
             defaults={"role": StaffRole.ADMIN},
         )
         self.client.force_login(self.user)
+        self.academic_year = AcademicYear.objects.create(
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+            is_current=True,
+        )
+        self.academic_term = AcademicTerm.objects.create(
+            academic_year=self.academic_year,
+            term=AcademicTerm.TermChoice.TERM_1,
+            level=AcademicTerm.LevelChoice.ALL,
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+            is_current=True,
+        )
         self.programme = Programme.objects.create(name="General Science", code="GSCI")
         self.house = House.objects.create(name="Red House")
         self.male_dorm = Dormitory.objects.create(
@@ -446,6 +460,8 @@ class StudentRegistryTests(TestCase):
             "status": Student.EnrollmentStatus.ENROLLED,
             "guardian_name": "Akosua Mensah",
             "guardian_phone": "+233240000001",
+            "secondary_guardian_name": "Kofi Mensah",
+            "secondary_guardian_phone": "+233240000002",
         }
 
         response = self.client.post(
@@ -457,9 +473,14 @@ class StudentRegistryTests(TestCase):
         student = Student.objects.get(admission_no="ADM-001")
         self.assertEqual(student.class_group, self.class_group)
         self.assertEqual(student.guardian.full_name, "Akosua Mensah")
+        self.assertEqual(student.secondary_guardian.full_name, "Kofi Mensah")
+        self.assertEqual(
+            student.secondary_guardian.phone_number,
+            "+233240000002",
+        )
         self.assertTrue(student.photo.name.startswith("students/photos/"))
         self.assertEqual(student.photo.name.rsplit(".", 1)[-1], "jpg")
-        self.assertEqual(Guardian.objects.count(), 1)
+        self.assertEqual(Guardian.objects.count(), 2)
 
     def test_registration_form_limits_dependent_querysets_to_selected_parents(self):
         other_programme = Programme.objects.create(name="General Arts", code="GART")
@@ -855,6 +876,29 @@ class StudentRegistryTests(TestCase):
         self.assertEqual(female_student.dormitory, self.female_dorm)
         self.assertEqual(male_student.residency, Student.ResidencyStatus.BOARDING)
 
+    def test_roster_import_requires_an_active_term(self):
+        self.academic_term.is_current = False
+        self.academic_term.save(update_fields=["is_current", "updated_at"])
+        uploaded_file = self._csv_upload(
+            [
+                [
+                    "ADM-NO-TERM",
+                    "IDX-NO-TERM",
+                    "Student No Term",
+                    "Male",
+                    "GSCI",
+                    "Red House",
+                    "1A1",
+                ]
+            ]
+        )
+
+        imported, errors = import_student_roster(uploaded_file)
+
+        self.assertEqual(imported, 0)
+        self.assertEqual(Student.objects.count(), 0)
+        self.assertTrue(any("active academic year and term" in error for error in errors))
+
     def test_validation_preview_uses_import_validation_without_creating_records(self):
         uploaded_file = self._csv_upload(
             [
@@ -994,6 +1038,14 @@ class StudentRegistryTests(TestCase):
             end_date=date(2027, 8, 31),
             is_current=True,
         )
+        AcademicTerm.objects.create(
+            academic_year=current_year,
+            term=AcademicTerm.TermChoice.TERM_1,
+            level=AcademicTerm.LevelChoice.ALL,
+            start_date=date(2026, 9, 1),
+            end_date=date(2026, 12, 31),
+            is_current=True,
+        )
         class_group = ClassGroup.objects.create(
             name="3A1",
             programme=self.programme,
@@ -1068,6 +1120,73 @@ class StudentRegistryTests(TestCase):
         self.assertIsNotNone(students[0].guardian_id)
         self.assertEqual(students[0].guardian_id, students[1].guardian_id)
         self.assertEqual(Guardian.objects.filter(phone_number=guardian_phone).count(), 1)
+
+    def test_roster_import_reuses_both_parents_for_siblings(self):
+        uploaded_file = self._csv_upload(
+            [
+                [
+                    "ADM-SIBLING-1",
+                    "IDX-SIBLING-1",
+                    "Sibling One",
+                    "Male",
+                    "GSCI",
+                    "Red House",
+                    "1A1",
+                    "Mother One",
+                    "+233240000101",
+                    "Father One",
+                    "+233240000102",
+                ],
+                [
+                    "ADM-SIBLING-2",
+                    "IDX-SIBLING-2",
+                    "Sibling Two",
+                    "Male",
+                    "GSCI",
+                    "Red House",
+                    "1A1",
+                    "Mother One",
+                    "+233240000101",
+                    "Father One",
+                    "+233240000102",
+                ],
+            ],
+            headers=[
+                "Admission No.",
+                "Index Number",
+                "Full Name",
+                "Gender",
+                "Programme",
+                "House",
+                "Class",
+                "Guardian Name",
+                "Guardian Phone",
+                "Second Parent Name",
+                "Second Parent Contact",
+            ],
+        )
+
+        imported, errors = import_student_roster(uploaded_file)
+
+        self.assertEqual((imported, errors), (2, []))
+        siblings = list(
+            Student.objects.filter(admission_no__startswith="ADM-SIBLING-").order_by(
+                "admission_no"
+            )
+        )
+        self.assertEqual(siblings[0].guardian_id, siblings[1].guardian_id)
+        self.assertEqual(
+            siblings[0].secondary_guardian_id,
+            siblings[1].secondary_guardian_id,
+        )
+        self.assertNotEqual(
+            siblings[0].guardian_id,
+            siblings[0].secondary_guardian_id,
+        )
+        self.assertEqual(Guardian.objects.filter(phone_number__in=[
+            "+233240000101",
+            "+233240000102",
+        ]).count(), 2)
 
     def test_roster_validation_avoids_guardian_full_clean_queries(self):
         uploaded_file = self._csv_upload(

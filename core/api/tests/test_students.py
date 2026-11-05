@@ -1,6 +1,6 @@
 import json
 import tempfile
-from datetime import timedelta
+from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
 
@@ -21,6 +21,8 @@ from core.api.tests.factories import (
     token_from,
 )
 from core.models import (
+    AcademicTerm,
+    AcademicYear,
     AuditEvent,
     ClassGroup,
     Dormitory,
@@ -35,6 +37,19 @@ class StudentAccessTests(TestCase):
     def setUp(self):
         cache.clear()
         create_school()
+        year = AcademicYear.objects.create(
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+            is_current=True,
+        )
+        AcademicTerm.objects.create(
+            academic_year=year,
+            term=AcademicTerm.TermChoice.TERM_1,
+            level=AcademicTerm.LevelChoice.ALL,
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+            is_current=True,
+        )
         self.house_a = create_house("House A")
         self.house_b = create_house("House B")
         self.programme = Programme.objects.create(name="General Science")
@@ -115,6 +130,12 @@ class StudentAccessTests(TestCase):
         self.assertEqual(response.status_code, 404)
 
     def test_admin_can_view_detail_with_guardian(self):
+        second_guardian = create_guardian(
+            "Second Parent",
+            "+233200000223",
+        )
+        self.student_a1.secondary_guardian = second_guardian
+        self.student_a1.save(update_fields=["secondary_guardian", "updated_at"])
         token = self._token("admin")
         response = self.client.get(
             f"/api/v1/students/{self.student_a1.pk}/", **auth(token)
@@ -123,6 +144,14 @@ class StudentAccessTests(TestCase):
         data = response.json()["data"]
         self.assertEqual(data["full_name"], "Kofi Mensah")
         self.assertEqual(data["guardian"]["full_name"], "Test Guardian")
+        self.assertEqual(
+            data["secondary_guardian"]["full_name"],
+            "Second Parent",
+        )
+        self.assertEqual(
+            data["secondary_guardian"]["phone_number"],
+            "+233200000223",
+        )
         self.assertEqual(data["house"]["name"], "House A")
         self.assertIn("recent_exeats", data)
         self.assertTrue(data["photo_url"] is None)
@@ -167,6 +196,27 @@ class StudentAccessTests(TestCase):
                 metadata__source="mobile_student_allocation",
             ).count(),
             1,
+        )
+
+    def test_student_allocation_requires_an_active_calendar(self):
+        AcademicTerm.objects.update(is_current=False)
+        response = self.client.post(
+            f"/api/v1/students/{self.student_a1.pk}/allocation/",
+            data=json.dumps(
+                {
+                    "dormitory_id": str(self.dormitory.pk),
+                    "room_id": str(self.room.pk),
+                }
+            ),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {self._token('admin')}",
+            HTTP_IDEMPOTENCY_KEY="allocation-without-calendar",
+        )
+
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()["error"]["code"],
+            "academic_calendar_required",
         )
 
     def test_allocation_options_exclude_guardian_data_and_are_admin_only(self):

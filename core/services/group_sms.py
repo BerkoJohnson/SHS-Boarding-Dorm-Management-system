@@ -1,8 +1,11 @@
 """Approval and dispatch workflow for guardian group SMS campaigns."""
 
+import logging
+
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.urls import reverse
 from django.utils import timezone
 from django_pgschemas.schema import get_current_schema
 
@@ -11,8 +14,10 @@ from core.models import (
     GroupSMSCampaign,
     SMSConfiguration,
     SMSDelivery,
+    StaffNotification,
     StaffRole,
     Student,
+    UserProfile,
     get_user_profile,
 )
 from core.services.sms import (
@@ -20,7 +25,10 @@ from core.services.sms import (
     normalize_phone_number,
     sms_segment_count,
 )
+from core.services.sms_optout import opted_out_numbers
 from tenancy.entitlements import quota_guard, sms_quota_allows
+
+logger = logging.getLogger(__name__)
 
 
 def _require_sms_administrator(actor):
@@ -31,22 +39,51 @@ def _require_sms_administrator(actor):
         )
 
 
-def get_group_sms_recipients(scope, house=None):
+FORM_SCOPES = (GroupSMSCampaign.Scope.FORM, GroupSMSCampaign.Scope.FORM_IN_HOUSE)
+
+
+def describe_recipient_group(scope, form="", house=None):
+    """Name the recipient group the way a guardian would expect to read it."""
+    form = (form or "").strip()
+    house_name = getattr(house, "name", None)
+    if scope == GroupSMSCampaign.Scope.FORM:
+        return f"Form {form} (all houses)" if form else "One form (all houses)"
+    if scope == GroupSMSCampaign.Scope.FORM_IN_HOUSE:
+        return f"Form {form}, {house_name or 'one house'}"
+    if scope == GroupSMSCampaign.Scope.HOUSE:
+        return f"{house_name or 'One house'} boarders"
+    return "All boarders"
+
+
+def get_group_sms_recipients_with_holdbacks(scope, house=None, form=None):
+    """Return (recipients, numbers withheld by the opt-out register).
+
+    An emergency broadcast has to state how many guardians it did not reach, so
+    the school knows whom to phone instead.
+    """
+    if scope not in GroupSMSCampaign.Scope.values:
+        raise ValidationError("Choose a valid recipient group.")
+    form = (form or "").strip()
     students = Student.objects.filter(
         status__in=(
             Student.EnrollmentStatus.ENROLLED,
             Student.EnrollmentStatus.APPROVED,
             Student.EnrollmentStatus.IN_PROGRESS,
         ),
-        residency=Student.ResidencyStatus.BOARDING,
         guardian__isnull=False,
     ).select_related("guardian")
-    if scope == GroupSMSCampaign.Scope.HOUSE:
+    if scope in FORM_SCOPES:
+        # A form is a teaching group, so it reaches day guardians as well as
+        # boarding ones; the class name's first character is the form.
+        if not form:
+            raise ValidationError("Choose a form for this recipient group.")
+        students = students.filter(class_group__name__startswith=form)
+    else:
+        students = students.filter(residency=Student.ResidencyStatus.BOARDING)
+    if scope in (GroupSMSCampaign.Scope.HOUSE, GroupSMSCampaign.Scope.FORM_IN_HOUSE):
         if not house:
             raise ValidationError("Choose a house for this recipient group.")
         students = students.filter(house=house)
-    elif scope != GroupSMSCampaign.Scope.ALL_BOARDERS:
-        raise ValidationError("Choose a valid recipient group.")
 
     recipients = {}
     for student in students.order_by("full_name"):
@@ -62,16 +99,50 @@ def get_group_sms_recipients(scope, house=None):
         raise ValidationError(
             "This recipient group has no valid guardian phone numbers."
         )
-    return recipients
+    withheld = opted_out_numbers(recipients)
+    recipients = {
+        phone: name for phone, name in recipients.items() if phone not in withheld
+    }
+    if not recipients:
+        raise ValidationError(
+            "Every guardian in this recipient group has opted out of SMS."
+        )
+    return recipients, withheld
+
+
+def get_group_sms_recipients(scope, house=None, form=None):
+    return get_group_sms_recipients_with_holdbacks(scope, house, form)[0]
+
+
+def count_unreachable_for_form(house=None):
+    """Active students with a guardian but no class group, so no form send reaches them.
+
+    A form notice looks complete once it reports a guardian count, so the
+    preview has to name who is missing from it.
+    """
+    students = Student.objects.filter(
+        status__in=(
+            Student.EnrollmentStatus.ENROLLED,
+            Student.EnrollmentStatus.APPROVED,
+            Student.EnrollmentStatus.IN_PROGRESS,
+        ),
+        guardian__isnull=False,
+        class_group__isnull=True,
+    )
+    if house:
+        students = students.filter(house=house)
+    return students.count()
 
 
 @transaction.atomic
-def create_group_sms_campaign(*, actor, scope, house, message):
+def create_group_sms_campaign(*, actor, scope, house, message, form=""):
     _require_sms_administrator(actor)
-    recipients = get_group_sms_recipients(scope, house)
+    form = (form or "").strip()
+    recipients = get_group_sms_recipients(scope, house, form)
     campaign = GroupSMSCampaign.objects.create(
         scope=scope,
         house=house,
+        form=form if scope in FORM_SCOPES else "",
         message=message,
         recipient_count=len(recipients),
         created_by=actor,
@@ -90,6 +161,7 @@ def create_group_sms_campaign(*, actor, scope, house, message):
             "scope": campaign.scope,
             "recipient_count": campaign.recipient_count,
             "house_id": str(campaign.house_id) if campaign.house_id else None,
+            "form": campaign.form or None,
         },
         metadata={"source": "group_sms_campaign"},
     )
@@ -136,7 +208,9 @@ def decide_group_sms_campaign(*, campaign_id, actor, approve, decision_note=""):
     if not SMSConfiguration.is_enabled():
         raise ValidationError("SMS dispatch is disabled for this school.")
 
-    recipients = get_group_sms_recipients(campaign.scope, campaign.house)
+    recipients = get_group_sms_recipients(
+        campaign.scope, campaign.house, campaign.form
+    )
     schema = get_current_schema()
     tenant_schema = getattr(schema, "schema_name", None) if schema else None
     if settings.TENANCY_ENABLED and (not tenant_schema or tenant_schema == "public"):
@@ -195,4 +269,210 @@ def decide_group_sms_campaign(*, campaign_id, actor, approve, decision_note=""):
                 delivery_id, tenant_schema=schema_name
             )
         )
+    return campaign
+
+
+def _require_emergency_authority(actor):
+    """The break-glass lane follows the D2 override rule, not the ADMIN-only one."""
+    if actor.is_superuser:
+        return
+    profile = get_user_profile(actor)
+    if profile and (profile.is_admin or profile.is_senior_housemaster):
+        return
+    raise PermissionDenied(
+        "Only the Headmaster account or a Senior Housemaster may send an "
+        "emergency guardian broadcast."
+    )
+
+
+def _notify_senior_staff(campaign, *, actor, withheld_count):
+    """An emergency send is only safe while senior staff can see it instantly."""
+    try:
+        seen = set()
+        recipients = []
+        for profile in UserProfile.objects.filter(
+            user__is_active=True
+        ).select_related("user"):
+            if not (profile.is_admin or profile.is_senior_housemaster):
+                continue
+            if profile.user_id in seen:
+                continue
+            seen.add(profile.user_id)
+            recipients.append(profile.user)
+
+        if not recipients:
+            return
+
+        withheld_note = (
+            f" ({withheld_count} guardians are on the opt-out register and were "
+            "not sent)"
+            if withheld_count
+            else ""
+        )
+        sender_name = actor.get_full_name() or actor.get_username()
+        StaffNotification.objects.bulk_create(
+            [
+                StaffNotification(
+                    user=user,
+                    kind=StaffNotification.Kind.EMERGENCY_BROADCAST,
+                    title=(
+                        f"Emergency broadcast sent - {campaign.recipient_count} guardians"
+                    ),
+                    message=(
+                        f"{sender_name} sent an emergency guardian broadcast to "
+                        f"{campaign.recipient_count} guardians{withheld_note}. "
+                        f"Reason: {campaign.emergency_reason}. A second senior "
+                        "account must review it within 24 hours."
+                    ),
+                    url=reverse("core:group_sms"),
+                )
+                for user in recipients
+            ]
+        )
+    except Exception:
+        logger.exception(
+            "Could not notify senior staff about emergency SMS campaign %s",
+            campaign.pk,
+        )
+
+
+@transaction.atomic
+def send_emergency_sms_campaign(*, actor, scope, house, message, reason, form=""):
+    """Send to guardians now and be reviewed within 24 hours.
+
+    This is the break-glass route for an incident that cannot wait for a second
+    approver. It still resolves recipients through the opt-out register and still
+    spends from the monthly quota; what it skips is the second-person approval,
+    which is replaced by a mandatory reason and a review by a different senior
+    account.
+    """
+    _require_emergency_authority(actor)
+    reason = (reason or "").strip()
+    if not reason:
+        raise ValidationError(
+            "Record the emergency reason this broadcast could not wait for."
+        )
+    if not SMSConfiguration.is_enabled():
+        raise ValidationError("SMS dispatch is disabled for this school.")
+
+    form = (form or "").strip()
+    recipients, withheld = get_group_sms_recipients_with_holdbacks(scope, house, form)
+
+    schema = get_current_schema()
+    tenant_schema = getattr(schema, "schema_name", None) if schema else None
+    if settings.TENANCY_ENABLED and (not tenant_schema or tenant_schema == "public"):
+        raise ValidationError(
+            "Emergency broadcasts must be sent inside a school tenant."
+        )
+
+    campaign = None
+    with quota_guard("max_sms_monthly", schema_name=tenant_schema):
+        reserved_segments = len(recipients) * sms_segment_count(message)
+        if not sms_quota_allows(reserved_segments, schema_name=tenant_schema):
+            raise ValidationError(
+                "The current monthly SMS quota cannot cover this recipient group."
+            )
+        campaign = GroupSMSCampaign.objects.create(
+            scope=scope,
+            house=house,
+            form=form if scope in FORM_SCOPES else "",
+            message=message,
+            status=GroupSMSCampaign.Status.EMERGENCY_SENT,
+            emergency_reason=reason[:240],
+            recipient_count=len(recipients),
+            created_by=actor,
+        )
+        deliveries = [
+            SMSDelivery(
+                campaign=campaign,
+                event_type=SMSDelivery.EventType.GROUP,
+                recipient_name=name,
+                phone_number=phone,
+                message=message,
+                dedupe_key=f"group:{campaign.pk}:{phone}",
+            )
+            for phone, name in recipients.items()
+        ]
+        SMSDelivery.objects.bulk_create(deliveries)
+
+    AuditEvent.record(
+        actor=actor,
+        action=AuditEvent.Action.EMERGENCY_OVERRIDE,
+        summary=(
+            f"Sent an emergency guardian broadcast to {campaign.recipient_count} "
+            "guardians."
+        ),
+        target_type="GroupSMSCampaign",
+        target_id=campaign.pk,
+        after={
+            "status": campaign.status,
+            "scope": campaign.scope,
+            "recipient_count": campaign.recipient_count,
+            "opted_out_withheld": len(withheld),
+            "reason": campaign.emergency_reason,
+        },
+        metadata={"source": "emergency_sms_broadcast"},
+    )
+    _notify_senior_staff(campaign, actor=actor, withheld_count=len(withheld))
+
+    from core.services.sms_alerts import notify_sms_quota_low
+
+    notify_sms_quota_low()
+    for delivery in deliveries:
+        transaction.on_commit(
+            lambda did=delivery.pk, schema_name=tenant_schema: enqueue_sms_delivery_task(
+                did, tenant_schema=schema_name
+            )
+        )
+    return campaign
+
+
+@transaction.atomic
+def decide_emergency_sms_review(*, campaign_id, actor, outcome, note=""):
+    """Record the second-person verdict on a break-glass broadcast."""
+    _require_emergency_authority(actor)
+    campaign = GroupSMSCampaign.objects.select_for_update().get(pk=campaign_id)
+    if campaign.status != GroupSMSCampaign.Status.EMERGENCY_SENT:
+        raise ValidationError("Only an emergency broadcast is reviewed here.")
+    if campaign.created_by_id == actor.pk:
+        raise ValidationError(
+            "A different senior account must review this emergency broadcast."
+        )
+    if outcome not in GroupSMSCampaign.ReviewOutcome.values:
+        raise ValidationError("Choose an outcome for this review.")
+    note = (note or "").strip()
+    if outcome != GroupSMSCampaign.ReviewOutcome.UPHELD and not note:
+        raise ValidationError(
+            "Record the reason for escalating or rejecting this broadcast."
+        )
+
+    campaign.reviewed_by = actor
+    campaign.reviewed_at = timezone.now()
+    campaign.review_outcome = outcome
+    campaign.review_note = note[:240]
+    campaign.save(
+        update_fields=(
+            "reviewed_by",
+            "reviewed_at",
+            "review_outcome",
+            "review_note",
+            "updated_at",
+        )
+    )
+    AuditEvent.record(
+        actor=actor,
+        action=AuditEvent.Action.ADMIN_EDIT,
+        summary=(
+            "Reviewed an emergency guardian broadcast: "
+            f"{campaign.get_review_outcome_display()}."
+        ),
+        target_type="GroupSMSCampaign",
+        target_id=campaign.pk,
+        before={"reviewed_by": None},
+        after={
+            "reviewed_by": actor.pk,
+            "review_outcome": campaign.review_outcome,
+        },
+        metadata={"source": "emergency_sms_review"},
+    )
     return campaign

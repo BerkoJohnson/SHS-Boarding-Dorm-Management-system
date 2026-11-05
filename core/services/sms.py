@@ -19,6 +19,7 @@ from core.models import (
     SMSDelivery,
     SchoolConfiguration,
 )
+from core.services.sms_optout import opted_out_numbers
 from tenancy.entitlements import quota_guard, sms_quota_allows
 
 logger = logging.getLogger(__name__)
@@ -127,7 +128,11 @@ def _guardian_recipients(exeat: Exeat) -> list[tuple[str, str, str]]:
     return recipients
 
 
-def _conversation_for_exeat(exeat: Exeat) -> ParentConversation | None:
+def _conversation_for_exeat(
+    exeat: Exeat,
+    *,
+    guardian=None,
+) -> ParentConversation | None:
     """Return the guardian SMS thread for an exeat, creating it when needed.
 
     All guardian messages about one exeat share a single conversation, while
@@ -136,7 +141,7 @@ def _conversation_for_exeat(exeat: Exeat) -> ParentConversation | None:
     rather than blocking an operational notification.
     """
 
-    guardian = exeat.student.guardian if exeat.student_id else None
+    guardian = guardian or (exeat.student.guardian if exeat.student_id else None)
     if guardian is None:
         return None
 
@@ -182,6 +187,7 @@ def build_exeat_event_message(
     event_type: str,
     *,
     audience: str = GUARDIAN_AUDIENCE,
+    decision_link: str = "",
 ) -> str:
     if audience == GUARDIAN_AUDIENCE:
         guardian_name = (
@@ -216,9 +222,14 @@ def build_exeat_event_message(
             ),
         }
         try:
-            return guardian_messages[event_type]
+            message = guardian_messages[event_type]
         except KeyError as error:
             raise ValueError(f"Unsupported exeat SMS event: {event_type}") from error
+        # Only the request-for-approval message asks the guardian to act, and
+        # only the guardian copy carries the link; staff copies stay plain.
+        if event_type == SMSDelivery.EventType.REQUESTED and decision_link:
+            message = f"{message}\nApprove or reject: {decision_link}"
+        return message
 
     event_messages = {
         SMSDelivery.EventType.REQUESTED: "Exeat request submitted",
@@ -251,9 +262,15 @@ def get_exeat_sms_targets(
     recipients = _guardian_recipients(exeat)
     recipients.extend(_housemaster_recipients(exeat))
 
+    withheld = opted_out_numbers(
+        phone_number for _name, phone_number, _audience in recipients
+    )
+
     deduped: list[tuple[str, str, str]] = []
     seen_numbers = set()
     for name, number, audience in recipients:
+        if number in withheld:
+            continue
         if number not in seen_numbers:
             seen_numbers.add(number)
             deduped.append((name, number, audience))
@@ -265,6 +282,7 @@ def enqueue_exeat_event_sms(
     event_type: str,
     *,
     occurrence_key: str = "",
+    decision_link: str = "",
 ) -> list[SMSDelivery]:
     if not SMSConfiguration.is_enabled():
         return []
@@ -291,7 +309,9 @@ def enqueue_exeat_event_sms(
                 existing.save(update_fields=["conversation", "updated_at"])
             deliveries.append(existing)
             continue
-        message = build_exeat_event_message(exeat, event_type, audience=audience)
+        message = build_exeat_event_message(
+            exeat, event_type, audience=audience, decision_link=decision_link
+        )
         with transaction.atomic():
             # Serialize the monthly-SMS check with the row that consumes budget.
             with quota_guard("max_sms_monthly", schema_name=tenant_schema):
@@ -333,6 +353,106 @@ def enqueue_exeat_event_sms(
 
         notify_sms_quota_low()
     return deliveries
+
+
+def enqueue_secondary_guardian_fallback(delivery: SMSDelivery) -> SMSDelivery | None:
+    """Queue the second parent's exeat notice after primary delivery fails."""
+
+    if delivery.fallback_for_id or not delivery.exeat_id:
+        return None
+    if delivery.event_type not in SMSDelivery.EventType.values:
+        return None
+
+    exeat = (
+        Exeat.objects.select_related(
+            "student__guardian",
+            "student__secondary_guardian",
+        )
+        .filter(pk=delivery.exeat_id)
+        .first()
+    )
+    if exeat is None:
+        return None
+
+    primary = exeat.student.guardian
+    secondary = exeat.student.secondary_guardian
+    if primary is None or secondary is None:
+        return None
+    primary_phone = normalize_phone_number(primary.phone_number)
+    secondary_phone = normalize_phone_number(secondary.phone_number)
+    if (
+        not primary_phone
+        or not secondary_phone
+        or delivery.phone_number != primary_phone
+        or secondary_phone == primary_phone
+    ):
+        return None
+    if secondary_phone in opted_out_numbers([secondary_phone]):
+        logger.info(
+            "SMS fallback for exeat %s was suppressed because the second parent "
+            "has opted out",
+            exeat.pk,
+        )
+        return None
+    if not SMSConfiguration.is_enabled():
+        return None
+
+    existing = SMSDelivery.objects.filter(fallback_for=delivery).first()
+    if existing is not None:
+        return existing if existing.status != SMSDelivery.Status.FAILED else None
+
+    primary_name = (primary.full_name or "Guardian").strip() or "Guardian"
+    secondary_name = (secondary.full_name or "Guardian").strip() or "Guardian"
+    message = delivery.message.replace(
+        f"Dear {primary_name},",
+        f"Dear {secondary_name},",
+        1,
+    )
+    conversation = _conversation_for_exeat(exeat, guardian=secondary)
+    tenant_schema = None
+    if settings.TENANCY_ENABLED:
+        schema = get_current_schema()
+        tenant_schema = getattr(schema, "schema_name", None) if schema else None
+        if not tenant_schema or tenant_schema == "public":
+            raise RuntimeError("SMS fallbacks must be queued inside a school tenant.")
+
+    dedupe_key = f"fallback:{delivery.pk}"
+    with transaction.atomic():
+        with quota_guard("max_sms_monthly", schema_name=tenant_schema):
+            if not sms_quota_allows(
+                sms_segment_count(message),
+                schema_name=tenant_schema,
+            ):
+                logger.warning(
+                    "SMS fallback for exeat %s was not queued because the tenant "
+                    "monthly SMS limit was reached",
+                    exeat.pk,
+                )
+                return None
+            fallback, created = SMSDelivery.objects.get_or_create(
+                dedupe_key=dedupe_key,
+                defaults={
+                    "exeat": exeat,
+                    "conversation": conversation,
+                    "fallback_for": delivery,
+                    "event_type": delivery.event_type,
+                    "recipient_name": f"{secondary.full_name} (Second parent)",
+                    "phone_number": secondary_phone,
+                    "message": message,
+                    "status": SMSDelivery.Status.QUEUED,
+                },
+            )
+    if created:
+        transaction.on_commit(
+            lambda delivery_id=fallback.pk, schema=tenant_schema: enqueue_sms_delivery_task(
+                delivery_id,
+                tenant_schema=schema,
+            )
+        )
+        from core.services.sms_alerts import notify_sms_quota_low
+
+        notify_sms_quota_low()
+    return fallback
 
 
 def enqueue_sms_delivery_task(delivery_id: str, *, tenant_schema=None) -> None:

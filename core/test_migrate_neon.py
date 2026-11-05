@@ -1,0 +1,114 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+from django.conf import settings
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import SimpleTestCase, override_settings
+
+
+class MigrateNeonCommandTests(SimpleTestCase):
+    def test_manage_py_defaults_migrate_neon_to_production_settings(self):
+        environment = os.environ.copy()
+        environment["DJANGO_SETTINGS_MODULE"] = "schoolsystem.settings.development"
+        environment["PGSSLMODE"] = "invalid"
+        manage_py = Path(__file__).resolve().parents[1] / "manage.py"
+        result = subprocess.run(
+            [sys.executable, str(manage_py), "migrate_neon", "--help"],
+            cwd=manage_py.parent,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Production requires PGSSLMODE", result.stderr)
+
+    def test_manage_py_respects_explicit_settings_option(self):
+        environment = os.environ.copy()
+        environment["DJANGO_SETTINGS_MODULE"] = "schoolsystem.settings.production"
+        environment["PGSSLMODE"] = "invalid"
+        manage_py = Path(__file__).resolve().parents[1] / "manage.py"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(manage_py),
+                "migrate_neon",
+                "--settings=schoolsystem.settings.development",
+                "--help",
+            ],
+            cwd=manage_py.parent,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_refuses_non_production_settings(self):
+        with (
+            patch.dict(
+                os.environ,
+                {"DJANGO_SETTINGS_MODULE": "schoolsystem.settings.development"},
+            ),
+            override_settings(DATABASE_PROFILE="neon"),
+        ):
+            with self.assertRaisesMessage(
+                CommandError, "--settings=schoolsystem.settings.production"
+            ):
+                call_command("migrate_neon")
+
+    def test_refuses_neon_pooler_host(self):
+        with (
+            patch.dict(
+                os.environ,
+                {"DJANGO_SETTINGS_MODULE": "schoolsystem.settings.production"},
+            ),
+            override_settings(DATABASE_PROFILE="neon"),
+            patch.dict(
+                settings.DATABASES["default"],
+                {"HOST": "ep-example-pooler.neon.tech"},
+            ),
+            patch("core.management.commands.migrate_neon.call_command") as migrate,
+        ):
+            with self.assertRaisesMessage(CommandError, "direct Neon endpoint"):
+                call_command("migrate_neon")
+
+        migrate.assert_not_called()
+
+    def test_migrates_public_and_dynamic_schemas_in_tenancy_mode(self):
+        with (
+            patch.dict(
+                os.environ,
+                {"DJANGO_SETTINGS_MODULE": "schoolsystem.settings.production"},
+            ),
+            override_settings(DATABASE_PROFILE="neon", TENANCY_ENABLED=True),
+            patch("core.management.commands.migrate_neon.call_command") as migrate,
+        ):
+            call_command("migrate_neon")
+
+        self.assertEqual(
+            migrate.call_args_list,
+            [
+                (("migrate",), {"schemas": ["public"]}),
+                (("migrate",), {"dynamic_schemas": True}),
+            ],
+        )
+
+    def test_uses_standard_migrate_without_tenancy(self):
+        with (
+            patch.dict(
+                os.environ,
+                {"DJANGO_SETTINGS_MODULE": "schoolsystem.settings.production"},
+            ),
+            override_settings(DATABASE_PROFILE="neon", TENANCY_ENABLED=False),
+            patch("core.management.commands.migrate_neon.call_command") as migrate,
+        ):
+            call_command("migrate_neon")
+
+        migrate.assert_called_once_with("migrate")

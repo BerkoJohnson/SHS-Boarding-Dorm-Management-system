@@ -446,7 +446,11 @@ class ExeatCreateViewTests(TestCase):
         """GET /exeats/new/ renders the exeat creation form successfully."""
         response = self.client.get('/exeats/new/')
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b'Issue Official Exeat Pass', response.content)
+        self.assertContains(response, 'New Exeat Request')
+        self.assertContains(response, 'The assigned Housemaster/Housemistress or Senior Housemaster/mistress')
+        self.assertContains(response, 'Submit for approval')
+        self.assertNotContains(response, 'Save & Issue Pass')
+        self.assertNotContains(response, 'Request Routing & Status')
         self.assertContains(response, 'hx-trigger="input changed delay:250ms"')
 
     def test_student_search_autocomplete(self):
@@ -2169,7 +2173,26 @@ class RollCallAndGateTests(TestCase):
             timezone.timedelta(hours=1),
         )
 
-    def test_only_owner_or_admin_can_delete_a_roll_call(self):
+    def test_roll_call_creation_shows_validation_error_when_no_term_is_active(self):
+        self.client.force_login(self.user_hm)
+        self.term.is_current = False
+        self.term.save(update_fields=['is_current'])
+
+        response = self.client.post(
+            '/operations/roll-call/new/',
+            {'house': str(self.house.pk), 'session_type': RollCallSession.SessionType.EVENING},
+        )
+
+        self.assertRedirects(
+            response,
+            '/operations/roll-call/',
+            fetch_redirect_response=False,
+        )
+        self.assertFalse(RollCallSession.objects.exists())
+        response = self.client.get(response.url)
+        self.assertContains(response, 'no active Academic Term was found')
+
+    def test_only_owner_or_admin_can_void_a_roll_call(self):
         session = create_roll_call_session(
             house=self.house,
             conducted_by=self.hm,
@@ -2202,7 +2225,9 @@ class RollCallAndGateTests(TestCase):
             reverse('core:roll_call_delete', args=[session.pk])
         )
         self.assertRedirects(owner_response, reverse('core:roll_call_sessions'))
-        self.assertFalse(RollCallSession.objects.filter(pk=session.pk).exists())
+        session.refresh_from_db()
+        self.assertEqual(session.status, RollCallSession.Status.VOIDED)
+        self.assertTrue(session.entries.exists())
 
         other_session = create_roll_call_session(
             house=self.house,
@@ -2222,7 +2247,9 @@ class RollCallAndGateTests(TestCase):
             reverse('core:roll_call_delete', args=[other_session.pk])
         )
         self.assertRedirects(admin_response, reverse('core:roll_call_sessions'))
-        self.assertFalse(RollCallSession.objects.filter(pk=other_session.pk).exists())
+        other_session.refresh_from_db()
+        self.assertEqual(other_session.status, RollCallSession.Status.VOIDED)
+        self.assertTrue(other_session.entries.exists())
 
     def test_unassigned_owner_cannot_delete_roll_call_or_read_notification(self):
         unassigned_user = User.objects.create_user(
@@ -3398,6 +3425,36 @@ class HouseScopedAccessTests(TestCase):
         self.assertEqual(self.client.get('/reports/').status_code, 302)
         self.assertEqual(self.client.get('/reports/print/').status_code, 302)
         self.assertFalse(self.client.get('/').context['can_view_reports'])
+
+    def test_guardian_sms_nav_entry_matches_the_page_role_gate(self):
+        """Only roles that can actually open the compose page get the sidebar link.
+
+        A link that silently bounces a Housemaster back to the dashboard is worse
+        than no link, so the nav entry follows role_required on the view itself.
+        """
+        senior = User.objects.create_user(username='sms_nav_senior', password='password123')
+        senior_profile = get_user_profile(senior)
+        senior_profile.role = StaffRole.SENIOR_HOUSEMASTER
+        senior_profile.save(update_fields=['role'])
+        headmaster = User.objects.create_user(
+            username='sms_nav_headmaster', password='password123'
+        )
+        headmaster_profile = get_user_profile(headmaster)
+        headmaster_profile.role = StaffRole.ADMIN
+        headmaster_profile.save(update_fields=['role'])
+
+        for user in (headmaster, senior):
+            self.client.force_login(user)
+            response = self.client.get('/', follow=True)
+            self.assertTrue(response.context['can_send_guardian_sms'])
+            self.assertContains(response, 'Message Guardians')
+            self.assertContains(response, 'href="/reports/sms-group/"')
+
+        for user in (self.hm_user, self.gate_user, self.tutor_user):
+            self.client.force_login(user)
+            response = self.client.get('/', follow=True)
+            self.assertFalse(response.context['can_send_guardian_sms'])
+            self.assertNotContains(response, 'Message Guardians')
 
     def test_housemaster_reports_and_printable_output_stay_in_assigned_house(self):
         for student, suffix in ((self.student_a, 'A'), (self.student_b, 'B')):

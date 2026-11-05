@@ -85,7 +85,7 @@ def send_sms_delivery_task(
     tenant_schema: str | None = None,
 ) -> bool:
     from core.models import SMSConfiguration, SMSDelivery
-    from core.services.sms import send_sms
+    from core.services.sms import enqueue_secondary_guardian_fallback, send_sms
 
     delivery_pk = _as_uuid(delivery_id)
     if delivery_pk is None:
@@ -175,9 +175,11 @@ def send_sms_delivery_task(
         delivery_id,
         delivery.attempts,
     )
-    from core.services.sms_alerts import notify_sms_delivery_failed
+    fallback = enqueue_secondary_guardian_fallback(delivery)
+    if fallback is None:
+        from core.services.sms_alerts import notify_sms_delivery_failed
 
-    notify_sms_delivery_failed(delivery)
+        notify_sms_delivery_failed(delivery)
     return False
 
 

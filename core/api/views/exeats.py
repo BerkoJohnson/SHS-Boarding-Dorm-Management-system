@@ -53,6 +53,11 @@ from core.services.exeat_workflow import (
     decide_exeat_review,
     reschedule_exeat,
 )
+from core.services.guardian_decisions import (
+    GUARDIAN_REJECTION_WARNING,
+    guardian_rejected,
+    issue_decision_link_for_request,
+)
 from core.services.late_returns import open_late_return_incident
 from core.services.sms import enqueue_exeat_event_sms
 
@@ -320,7 +325,12 @@ def _create_exeat(request):
         exeat.save()
     except DjangoValidationError:
         raise
-    enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.REQUESTED)
+    guardian_link = issue_decision_link_for_request(exeat, request)
+    enqueue_exeat_event_sms(
+        exeat,
+        SMSDelivery.EventType.REQUESTED,
+        decision_link=guardian_link.url if guardian_link else "",
+    )
     return success(request, _detail_payload(exeat), status=201)
 
 
@@ -345,6 +355,11 @@ def approve_exeat(request, exeat_id):
             "Only the student's Housemaster, the Senior Housemaster, or an "
             "administrator can approve this pass.",
             code="approval_forbidden",
+        )
+    if guardian_rejected(exeat):
+        raise Conflict(
+            GUARDIAN_REJECTION_WARNING,
+            code="guardian_rejected",
         )
 
     remarks = str(payload.get("approval_remarks") or "").strip()

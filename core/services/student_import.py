@@ -71,6 +71,16 @@ COLUMN_ALIASES = {
     "parentcontact": "guardian_phone",
     "guardianaltphone": "guardian_alt_phone",
     "parentaltcontact": "guardian_alt_phone",
+    "secondaryguardianname": "secondary_guardian_name",
+    "secondguardianname": "secondary_guardian_name",
+    "secondparentname": "secondary_guardian_name",
+    "guardian2name": "secondary_guardian_name",
+    "secondaryguardianphone": "secondary_guardian_phone",
+    "secondaryguardiancontact": "secondary_guardian_phone",
+    "secondguardianphone": "secondary_guardian_phone",
+    "secondparentphone": "secondary_guardian_phone",
+    "secondparentcontact": "secondary_guardian_phone",
+    "guardian2phone": "secondary_guardian_phone",
 }
 
 
@@ -80,6 +90,8 @@ class StagedStudent:
     guardian_name: str
     guardian_phone: str
     guardian_alt_phone: str
+    secondary_guardian_name: str
+    secondary_guardian_phone: str
     location: str
 
 
@@ -409,9 +421,10 @@ def validate_student_roster(uploaded_file, progress_callback=None):
     seen_admission_numbers = set()
     seen_index_numbers = set()
     roster_guardian_phones = {
-        row.get("guardian_phone", "").strip()
+        row.get(field, "").strip()
         for _, _, row in parsed_rows
-        if row.get("guardian_phone", "").strip()
+        for field in ("guardian_phone", "secondary_guardian_phone")
+        if row.get(field, "").strip()
     }
     guardians_by_phone = {}
     for guardian in Guardian.objects.filter(
@@ -598,53 +611,75 @@ def validate_student_roster(uploaded_file, progress_callback=None):
         guardian_name = row.get("guardian_name", "").strip()
         guardian_phone = row.get("guardian_phone", "").strip()
         guardian_alt_phone = row.get("guardian_alt_phone", "").strip()
-        if bool(guardian_name) != bool(guardian_phone):
+        secondary_guardian_name = row.get("secondary_guardian_name", "").strip()
+        secondary_guardian_phone = row.get("secondary_guardian_phone", "").strip()
+        if secondary_guardian_phone and not guardian_phone:
             errors.append(
-                f"{location}: guardian name and primary phone must be provided together."
+                f"{location}: provide the primary guardian before adding a second parent."
             )
         if guardian_alt_phone and not guardian_phone:
             errors.append(
                 f"{location}: provide the guardian primary phone before an alternative phone."
             )
         guardian = None
-        if guardian_phone:
+        secondary_guardian = None
+        for label, name, phone, alt_phone in (
+            ("guardian", guardian_name, guardian_phone, guardian_alt_phone),
+            (
+                "second parent/guardian",
+                secondary_guardian_name,
+                secondary_guardian_phone,
+                "",
+            ),
+        ):
+            if bool(name) != bool(phone):
+                errors.append(
+                    f"{location}: {label} name and phone must be provided together."
+                )
+            if not phone:
+                continue
             try:
                 candidate = Guardian(
-                    full_name=guardian_name,
-                    phone_number=guardian_phone,
-                    alt_phone_number=guardian_alt_phone or None,
+                    full_name=name,
+                    phone_number=phone,
+                    alt_phone_number=alt_phone or None,
                 )
                 candidate.clean_fields()
             except ValidationError as error:
                 errors.extend(
-                    f"{location}: guardian {field}: {message}"
+                    f"{location}: {label} {field}: {message}"
                     for field, messages in error.message_dict.items()
                     for message in messages
                 )
-            existing_guardians = guardians_by_phone.get(guardian_phone, [])
-            if existing_guardians:
-                matching_guardians = [
-                    item
-                    for item in existing_guardians
-                    if item.full_name.casefold() == guardian_name.casefold()
-                ]
-                if not matching_guardians:
-                    errors.append(
-                        f"{location}: guardian phone is already linked to another name."
-                    )
-                else:
-                    guardian = matching_guardians[0]
+            matching_guardians = [
+                item
+                for item in guardians_by_phone.get(phone, [])
+                if item.full_name.casefold() == name.casefold()
+            ]
+            if matching_guardians:
+                resolved_guardian = matching_guardians[0]
+            elif guardians_by_phone.get(phone):
+                errors.append(
+                    f"{location}: {label} phone is already linked to another name."
+                )
+                resolved_guardian = None
             else:
-                staged_guardian_name = staged_guardian_names.get(guardian_phone)
+                staged_guardian_name = staged_guardian_names.get(phone)
                 if (
                     staged_guardian_name
-                    and staged_guardian_name.casefold() != guardian_name.casefold()
+                    and staged_guardian_name.casefold() != name.casefold()
                 ):
                     errors.append(
-                        f"{location}: guardian phone is used with different names in the file."
+                        f"{location}: {label} phone is used with different names in the file."
                     )
                 else:
-                    staged_guardian_names[guardian_phone] = guardian_name
+                    staged_guardian_names[phone] = name
+                resolved_guardian = None
+
+            if label == "guardian":
+                guardian = resolved_guardian
+            else:
+                secondary_guardian = resolved_guardian
 
         student = Student(
             admission_no=admission_no,
@@ -658,6 +693,7 @@ def validate_student_roster(uploaded_file, progress_callback=None):
             room=room,
             class_group=class_group,
             guardian=guardian,
+            secondary_guardian=secondary_guardian,
             residency=residency,
             status=status,
         )
@@ -741,6 +777,8 @@ def validate_student_roster(uploaded_file, progress_callback=None):
                 guardian_name=guardian_name,
                 guardian_phone=guardian_phone,
                 guardian_alt_phone=guardian_alt_phone,
+                secondary_guardian_name=secondary_guardian_name,
+                secondary_guardian_phone=secondary_guardian_phone,
                 location=location,
             )
         )
@@ -981,6 +1019,15 @@ def commit_student_roster(validation, progress_callback=None):
         return 0, validation.errors
     if not validation.staged:
         return 0, ["The roster file contains no student rows."]
+    from core.services.calendar_guard import get_active_academic_term
+
+    try:
+        get_active_academic_term()
+    except ValidationError as error:
+        return 0, [
+            "Set up an active academic year and term before importing student "
+            f"records. {error.messages[0]}"
+        ]
 
     staged = validation.staged
     guardians_by_phone = validation.guardians_by_phone
@@ -1026,23 +1073,33 @@ def commit_student_roster(validation, progress_callback=None):
                     for guardian in matching_guardians
                 }
                 created_guardians = {}
-                for item in staged:
-                    if item.guardian_phone:
-                        guardian_key = (
-                            item.guardian_phone,
-                            item.guardian_name.casefold(),
+
+                def get_or_create_guardian(name, phone, alt_phone=None):
+                    if not phone:
+                        return None
+                    guardian_key = (phone, name.casefold())
+                    guardian = known_guardians.get(guardian_key)
+                    if guardian is None:
+                        guardian = created_guardians.get(guardian_key)
+                    if guardian is None:
+                        guardian = Guardian(
+                            full_name=name,
+                            phone_number=phone,
+                            alt_phone_number=alt_phone or None,
                         )
-                        guardian = known_guardians.get(guardian_key)
-                        if guardian is None:
-                            guardian = created_guardians.get(item.guardian_phone)
-                        if guardian is None:
-                            guardian = Guardian(
-                                full_name=item.guardian_name,
-                                phone_number=item.guardian_phone,
-                                alt_phone_number=item.guardian_alt_phone or None,
-                            )
-                            created_guardians[item.guardian_phone] = guardian
-                        item.student.guardian = guardian
+                        created_guardians[guardian_key] = guardian
+                    return guardian
+
+                for item in staged:
+                    item.student.guardian = get_or_create_guardian(
+                        item.guardian_name,
+                        item.guardian_phone,
+                        item.guardian_alt_phone,
+                    )
+                    item.student.secondary_guardian = get_or_create_guardian(
+                        item.secondary_guardian_name,
+                        item.secondary_guardian_phone,
+                    )
 
                 new_guardians = list(created_guardians.values())
                 if new_guardians:

@@ -24,6 +24,25 @@ MAX_STUDENT_PHOTO_SIZE = 5 * 1024 * 1024
 MAX_STUDENT_PHOTO_PIXELS = 25_000_000
 ROLL_CALL_SESSION_TIMEOUT = timedelta(hours=1)
 
+REFERENCE_ATTEMPTS = 8
+
+
+def _reference_token():
+    """Random tail for generated institutional references (48 bits of entropy)."""
+    return secrets.token_hex(6).upper()
+
+
+def _unique_reference(model, field_name, prefix):
+    """Return a dated reference that no existing row already holds."""
+    date_str = timezone.now().strftime("%Y%m%d")
+    for _ in range(REFERENCE_ATTEMPTS):
+        candidate = f"{prefix}-{date_str}-{_reference_token()}"
+        if not model.objects.filter(**{field_name: candidate}).exists():
+            return candidate
+    raise ValidationError(
+        {field_name: "Could not generate a unique reference. Please retry."}
+    )
+
 
 def tenant_upload_path(directory, filename):
     if settings.TENANCY_ENABLED:
@@ -945,6 +964,14 @@ class Student(BaseModel):
         blank=True,
         related_name="dependents",
     )
+    secondary_guardian = models.ForeignKey(
+        Guardian,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="secondary_dependents",
+        help_text="Optional second parent or guardian contacted if the primary cannot be reached.",
+    )
 
     residency = models.CharField(
         max_length=10, choices=ResidencyStatus.choices, default=ResidencyStatus.BOARDING
@@ -1355,6 +1382,10 @@ class Exeat(BaseModel):
         REJECTED = "Rejected", "Rejected"
         CANCELLED = "Cancelled", "Cancelled"
 
+    class GuardianDecision(models.TextChoices):
+        APPROVED = "approved", "Guardian approved"
+        REJECTED = "rejected", "Guardian rejected"
+
     exeat_number = models.CharField(
         max_length=30,
         unique=True,
@@ -1431,6 +1462,43 @@ class Exeat(BaseModel):
     )
     approval_remarks = models.TextField(
         blank=True, null=True, help_text="Housemaster's notes or conditions."
+    )
+    guardian_decision = models.CharField(
+        max_length=10,
+        choices=GuardianDecision.choices,
+        default="",
+        blank=True,
+        help_text=(
+            "The guardian's answer to this pending request. Consent only — it "
+            "does not approve or reject the pass itself."
+        ),
+    )
+    guardian_decided_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the guardian answered the decision link.",
+    )
+    guardian_decision_phone = models.CharField(
+        max_length=17,
+        blank=True,
+        default="",
+        help_text="Guardian number the decision link was addressed to.",
+    )
+    guardian_decision_token_hash = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text=(
+            "SHA-256 of the one-time decision link token. Cleared when the "
+            "guardian answers or the link is reissued, so a forwarded link "
+            "cannot be replayed."
+        ),
+    )
+    guardian_decision_expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="The decision link stops working at this time.",
     )
     is_active = models.BooleanField(
         default=False,
@@ -1644,9 +1712,7 @@ class Exeat(BaseModel):
     def save(self, *args, **kwargs):
         # 1. Auto-generate unique Exeat Pass Number on creation
         if not self.exeat_number:
-            timestamp_str = timezone.now().strftime("%Y%m%d")
-            random_uuid = str(self.id)[:8].upper()
-            self.exeat_number = f"EXT-{timestamp_str}-{random_uuid}"
+            self.exeat_number = _unique_reference(Exeat, "exeat_number", "EXT")
 
         # 2. Record the decision time once. Reports must not use updated_at,
         # which moves whenever an unrelated field is edited later (F-20).
@@ -2335,9 +2401,11 @@ class StaffNotification(BaseModel):
     class Kind(models.TextChoices):
         LATE_RETURN = "late_return", "Late return"
         EXEAT_REVIEW = "exeat_review", "Exeat review"
+        GUARDIAN_DECISION = "guardian_decision", "Guardian decision"
         ROLL_CALL_CORRECTION = "roll_call_correction", "Roll-call correction"
         DISPUTE = "dispute", "Dispute"
         SMS_ALERT = "sms_alert", "SMS delivery alert"
+        EMERGENCY_BROADCAST = "emergency_broadcast", "Emergency guardian broadcast"
         GENERAL = "general", "General"
 
     user = models.ForeignKey(
@@ -2361,17 +2429,62 @@ class StaffNotification(BaseModel):
         return f"{self.title} for {self.user}"
 
 
+class SMSOptOut(BaseModel):
+    """A phone number the school must not text.
+
+    DECISIONS.md D6 requires this register before SMS may be sent. Inbound STOP
+    handling is not implemented, so a guardian's request is recorded by whichever
+    member of staff received it; withdrawing it later keeps the row for audit.
+    """
+
+    phone_number = models.CharField(max_length=17, unique=True)
+    reason = models.CharField(max_length=240)
+    active = models.BooleanField(default=True, db_index=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="recorded_sms_opt_outs",
+    )
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoked_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="revoked_sms_opt_outs",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "SMS Opt-Out"
+        verbose_name_plural = "SMS Opt-Outs"
+
+    def __str__(self):
+        state = "opted out" if self.active else "consent restored"
+        return f"{self.phone_number} ({state})"
+
+
 class GroupSMSCampaign(BaseModel):
     """Audited approval record for a guardian group message."""
 
     class Scope(models.TextChoices):
         ALL_BOARDERS = "all_boarders", "All active boarders"
         HOUSE = "house", "Boarders in one house"
+        FORM = "form", "All students in one form"
+        FORM_IN_HOUSE = "form_house", "One form in one house"
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending approval"
         APPROVED = "approved", "Approved and queued"
         REJECTED = "rejected", "Rejected"
+        EMERGENCY_SENT = "emergency_sent", "Sent under emergency authorization"
+
+    class ReviewOutcome(models.TextChoices):
+        UPHELD = "upheld", "Upheld - the broadcast was justified"
+        ESCALATED = "escalated", "Escalated for further action"
+        REJECTED = "rejected", "Not justified - follow-up required"
 
     scope = models.CharField(max_length=20, choices=Scope.choices)
     house = models.ForeignKey(
@@ -2380,6 +2493,11 @@ class GroupSMSCampaign(BaseModel):
         null=True,
         blank=True,
         related_name="sms_campaigns",
+    )
+    form = models.CharField(
+        max_length=1,
+        blank=True,
+        help_text="Form number, taken from the first character of the class names.",
     )
     message = models.CharField(max_length=500)
     status = models.CharField(
@@ -2391,6 +2509,23 @@ class GroupSMSCampaign(BaseModel):
     recipient_count = models.PositiveIntegerField(default=0)
     decision_note = models.CharField(max_length=240, blank=True)
     decided_at = models.DateTimeField(null=True, blank=True)
+    emergency_reason = models.CharField(
+        max_length=240,
+        blank=True,
+        help_text="Why an emergency broadcast could not wait for a second approver.",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reviewed_sms_campaigns",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    review_outcome = models.CharField(
+        max_length=20, choices=ReviewOutcome.choices, blank=True
+    )
+    review_note = models.CharField(max_length=240, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.PROTECT,
@@ -2452,6 +2587,14 @@ class SMSDelivery(BaseModel):
         blank=True,
         related_name="sms_messages",
         help_text="Parent conversation thread this SMS belongs to.",
+    )
+    fallback_for = models.OneToOneField(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="fallback_delivery",
+        help_text="Original delivery that failed before this guardian fallback was sent.",
     )
     event_type = models.CharField(max_length=30, choices=EventType.choices)
     recipient_name = models.CharField(max_length=150, blank=True)
@@ -2557,6 +2700,7 @@ class ConfigurationAuditLog(models.Model):
 
     class Event(models.TextChoices):
         ACTIVE_TERM_CHANGED = "active_term_changed", "Active academic term changed"
+        ACTIVE_YEAR_CHANGED = "active_year_changed", "Active academic year changed"
         ACADEMIC_TERM_CHANGED = "academic_term_changed", "Academic term updated"
         SMS_STATE_CHANGED = "sms_state_changed", "SMS notification state changed"
         SCHOOL_IDENTITY_CHANGED = "school_identity_changed", "School identity changed"
@@ -2738,6 +2882,10 @@ class AuditEvent(models.Model):
         ROLL_CALL_CORRECTION_DECIDED = (
             "roll_call_correction_decided",
             "Roll-call correction decided",
+        )
+        ROLL_CALL_SESSION_VOIDED = (
+            "roll_call_session_voided",
+            "Roll-call session voided",
         )
         DORMITORY_CAPACITY_EXCEPTION = (
             "dormitory_capacity_exception",
@@ -3068,6 +3216,7 @@ class RollCallSession(BaseModel):
         IN_PROGRESS = "In Progress", "In Progress"
         COMPLETED = "Completed", "Completed"
         EXPIRED = "Expired", "Expired - unfinished (records retained)"
+        VOIDED = "Voided", "Voided - withdrawn (attendance records retained)"
 
     house = models.ForeignKey(
         House,
@@ -3633,8 +3782,7 @@ class DisputeCase(BaseModel):
 
     def save(self, *args, **kwargs):
         if not self.reference:
-            timestamp = timezone.now().strftime("%Y%m%d")
-            self.reference = f"DSP-{timestamp}-{str(self.id)[:8].upper()}"
+            self.reference = _unique_reference(DisputeCase, "reference", "DSP")
         self.full_clean()
         super().save(*args, **kwargs)
 
@@ -4126,7 +4274,7 @@ def get_exeat_queue_stats(scoped_pending_qs, user):
     stats["rejected_today"] = today_by_me.filter(status=Exeat.Status.REJECTED).count()
 
     # --- Overdue currently-out (cross queue context for approvers) ---
-    stats["overdue_returns"] = (
+    overdue_returns_qs = (
         Exeat.objects.filter(
             status=Exeat.Status.APPROVED,
             expected_return__lte=now,
@@ -4141,28 +4289,25 @@ def get_exeat_queue_stats(scoped_pending_qs, user):
                 reconciliation__actual_return__isnull=True,
             )
         )
-        .filter(
-            # For regular Housemasters scope overdue to their own house, not global
-            student__house_id__in=(
-                list(
-                    set(
-                        e.student.house_id
-                        for e in scoped_pending_qs.select_related("student__house")
-                        if e.student and e.student.house_id
-                    )
-                )
-                if not (
-                    user.is_superuser
-                    or (
-                        getattr(get_user_profile(user), "role", None)
-                        in (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
-                    )
-                )
-                else _Q(pk__isnull=False)
-            )  # admin/senior: unrestricted
-        )
-        .count()
     )
+    # For regular Housemasters scope overdue to their own house, not global
+    if not (
+        user.is_superuser
+        or (
+            getattr(get_user_profile(user), "role", None)
+            in (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+        )
+    ):
+        overdue_returns_qs = overdue_returns_qs.filter(
+            student__house_id__in=list(
+                set(
+                    e.student.house_id
+                    for e in scoped_pending_qs.select_related("student__house")
+                    if e.student and e.student.house_id
+                )
+            )
+        )
+    stats["overdue_returns"] = overdue_returns_qs.count()
 
     # --- Per-house breakdown (for the queue-jump chip bar) ---
     house_totals = list(

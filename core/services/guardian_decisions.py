@@ -1,0 +1,249 @@
+"""Guardian web consent for a pending exeat request.
+
+The REQUESTED SMS carries a single-use link so a guardian can answer without an
+inbound-SMS gateway. Only the digest of the token is stored, which keeps a leaked
+database from being used to answer on a guardian's behalf, and the digest is
+cleared the moment the link is used so a forwarded link cannot be replayed.
+
+Answering records consent. It never changes ``Exeat.status``: the pass stays
+Pending until a Housemaster decides through the normal approval route.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import secrets
+from collections import namedtuple
+from datetime import timedelta
+
+from django.conf import settings
+from django.urls import reverse
+from django.utils import timezone
+
+from core.models import Exeat, StaffNotification, UserProfile
+from core.services.sms import normalize_phone_number
+
+logger = logging.getLogger(__name__)
+
+# Referenced by the URLconf so the link shape has a single source of truth.
+DECISION_PATH_PREFIX = "gd"
+
+TOKEN_BYTES = 16
+
+# States a decision link can be in when someone opens it. The page needs to say
+# why a link no longer works, and a bare 404 tells a guardian nothing.
+LINK_LIVE = "live"
+LINK_ANSWERED = "answered"
+LINK_CLOSED = "closed"
+LINK_EXPIRED = "expired"
+LINK_UNKNOWN = "unknown"
+
+GuardianDecisionLink = namedtuple("GuardianDecisionLink", ["token", "url"])
+
+
+class GuardianDecisionError(Exception):
+    """Raised when a decision link is used outside its single-use window."""
+
+
+GUARDIAN_REJECTION_WARNING = (
+    "The guardian rejected this request, so it cannot be approved as it stands. "
+    "Clear it with the guardian, or use the emergency override to record why the "
+    "departure still has to go ahead."
+)
+
+
+def guardian_rejected(exeat) -> bool:
+    """True when the guardian answered "no", which blocks the ordinary approval."""
+
+    return exeat.guardian_decision == Exeat.GuardianDecision.REJECTED
+
+
+def _digest(raw_token):
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def _guardian_phone(exeat):
+    guardian = getattr(exeat.student, "guardian", None) if exeat.student_id else None
+    return normalize_phone_number(getattr(guardian, "phone_number", ""))
+
+
+def issue_decision_link(exeat, *, origin, ttl_hours=None):
+    """Store a fresh single-use token for ``exeat`` and return its public link.
+
+    Returns ``None`` when the request has already departed, because a link that
+    expires before it can be used only confuses the guardian.
+    """
+
+    now = timezone.now()
+    if ttl_hours is None:
+        ttl_hours = getattr(settings, "GUARDIAN_DECISION_TTL_HOURS", 48)
+    expires_at = min(now + timedelta(hours=ttl_hours), exeat.expected_departure)
+    if expires_at <= now:
+        return None
+
+    raw_token = secrets.token_urlsafe(TOKEN_BYTES)
+    exeat.guardian_decision_token_hash = _digest(raw_token)
+    exeat.guardian_decision_expires_at = expires_at
+    exeat.guardian_decision_phone = _guardian_phone(exeat)
+    exeat.save(
+        update_fields=[
+            "guardian_decision_token_hash",
+            "guardian_decision_expires_at",
+            "guardian_decision_phone",
+            "updated_at",
+        ]
+    )
+    return GuardianDecisionLink(
+        token=raw_token,
+        url=f"{origin.rstrip('/')}/{DECISION_PATH_PREFIX}/{raw_token}/",
+    )
+
+
+def issue_decision_link_for_request(exeat, request):
+    """Issue the link on the host the staff member actually used.
+
+    A guardian has to land on the school's own hostname, never the marketing
+    domain, and a student with no guardian number has nobody to answer.
+    """
+
+    if not _guardian_phone(exeat):
+        return None
+    origin = request.build_absolute_uri("/").rstrip("/")
+    return issue_decision_link(exeat, origin=origin)
+
+
+def resolve_decision_link(raw_token):
+    """Return the exeat a live token belongs to, or ``None``."""
+
+    if not raw_token:
+        return None
+    return (
+        Exeat.objects.filter(
+            guardian_decision_token_hash=_digest(raw_token),
+            guardian_decision_expires_at__gt=timezone.now(),
+            status=Exeat.Status.PENDING,
+            guardian_decision="",
+        )
+        .first()
+    )
+
+
+def decision_link_status(raw_token):
+    """Classify a token so the page can explain itself instead of 404ing."""
+
+    exeat = (
+        Exeat.objects.filter(guardian_decision_token_hash=_digest(raw_token)).first()
+    )
+    if exeat is None:
+        return LINK_UNKNOWN
+    if exeat.guardian_decision:
+        return LINK_ANSWERED
+    if exeat.status != Exeat.Status.PENDING:
+        return LINK_CLOSED
+    if (
+        exeat.guardian_decision_expires_at
+        and timezone.now() >= exeat.guardian_decision_expires_at
+    ):
+        return LINK_EXPIRED
+    return LINK_LIVE
+
+
+def record_guardian_decision(exeat, decision, *, phone_number=None):
+    """Store the guardian's answer and close the link."""
+
+    if decision not in Exeat.GuardianDecision.values:
+        raise GuardianDecisionError("Choose approve or reject.")
+    if exeat.status != Exeat.Status.PENDING:
+        raise GuardianDecisionError(
+            "This request has already been decided by the school."
+        )
+    if not exeat.guardian_decision_token_hash:
+        raise GuardianDecisionError("This approval link is no longer valid.")
+    if exeat.guardian_decision:
+        raise GuardianDecisionError("This request has already been answered.")
+    if exeat.guardian_decision_expires_at and (
+        timezone.now() >= exeat.guardian_decision_expires_at
+    ):
+        raise GuardianDecisionError("This approval link has expired.")
+
+    exeat.guardian_decision = decision
+    exeat.guardian_decided_at = timezone.now()
+    if phone_number:
+        exeat.guardian_decision_phone = phone_number
+    exeat.guardian_decision_expires_at = None
+    exeat.save(
+        update_fields=[
+            "guardian_decision",
+            "guardian_decided_at",
+            "guardian_decision_phone",
+            "guardian_decision_expires_at",
+            "updated_at",
+        ]
+    )
+    _notify_staff_of_guardian_decision(exeat, decision)
+    return exeat
+
+
+def _notify_staff_of_guardian_decision(exeat, decision):
+    """Alert house staff that a guardian has answered a pending exeat.
+
+    Best-effort on purpose: the guardian's answer is the record that matters, and
+    it arrives over a link they can only use once. A broken bell is logged, never
+    allowed to fail the answer itself.
+    """
+    try:
+        decision_word = {
+            Exeat.GuardianDecision.APPROVED: "approved",
+            Exeat.GuardianDecision.REJECTED: "rejected",
+        }.get(decision, "answered")
+
+        house_id = exeat.student.house_id if exeat.student_id else None
+
+        # Housemasters of the student's house are the primary audience;
+        # admins and senior housemasters always see it too.
+        profiles = UserProfile.objects.filter(user__is_active=True).select_related(
+            "user", "user__housemaster"
+        )
+
+        # De-duplicate while preserving order.
+        seen = set()
+        unique_users = []
+        for profile in profiles:
+            housemaster = getattr(profile.user, "housemaster", None)
+            is_house_hm = bool(house_id and housemaster and housemaster.house_id == house_id)
+            if not (
+                profile.is_senior_housemaster or profile.is_admin or is_house_hm
+            ):
+                continue
+            user = profile.user
+            if user.pk not in seen:
+                seen.add(user.pk)
+                unique_users.append(user)
+
+        if not unique_users:
+            return
+
+        url = reverse("core:exeat_detail", args=[exeat.pk])
+        StaffNotification.objects.bulk_create(
+            [
+                StaffNotification(
+                    user=user,
+                    kind=StaffNotification.Kind.GUARDIAN_DECISION,
+                    title=f"Guardian {decision_word} — {exeat.exeat_number}",
+                    message=(
+                        f"The guardian of {exeat.student.full_name} {decision_word} "
+                        f"exeat {exeat.exeat_number} ({exeat.reason}). "
+                        f"Departure: {exeat.expected_departure:%d %b %H:%M}."
+                    ),
+                    url=url,
+                )
+                for user in unique_users
+            ]
+        )
+    except Exception:
+        logger.warning(
+            "Could not notify staff about the guardian decision on exeat %s",
+            exeat.pk,
+            exc_info=True,
+        )

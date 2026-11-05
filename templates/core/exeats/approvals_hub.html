@@ -317,6 +317,7 @@
             </form>
 
             <div class="ml-auto flex items-center gap-2">
+              {% include "core/exeats/partials/guardian_answer.html" %}
               {% if exeat.student.guardian and exeat.student.guardian.phone_number %}
               <a href="tel:{{ exeat.student.guardian.phone_number }}"
                  class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1 transition"

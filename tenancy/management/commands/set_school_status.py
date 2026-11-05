@@ -1,5 +1,6 @@
 from django.apps import AppConfig
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
@@ -25,6 +26,19 @@ def _pending_tenant_migrations(tenant):
             for migration, backwards in executor.migration_plan(targets)
             if not backwards and migration.app_label in tenant_app_labels
         ]
+
+
+def _require_active_calendar(tenant):
+    from core.services.calendar_guard import get_active_academic_term
+
+    try:
+        with tenant:
+            get_active_academic_term()
+    except ValidationError as error:
+        raise CommandError(
+            "Set up an active academic year and term before activating "
+            f"this school. {error.messages[0]}"
+        ) from error
 
 
 class Command(BaseCommand):
@@ -94,6 +108,8 @@ class Command(BaseCommand):
                     f"migrations: {migration_list}. Run 'migrate "
                     f"--schema={tenant.schema_name}' before activating."
                 )
+
+            _require_active_calendar(tenant)
 
         tenant.is_active = options["activate"]
         tenant.save(update_fields=["is_active"])

@@ -35,6 +35,7 @@
           <div><dt class="text-xs font-semibold uppercase text-slate-500">House / dormitory</dt><dd class="mt-0.5 text-slate-800">{{ exeat.student.house.name|default:"Unassigned" }} · {{ exeat.student.dormitory.name|default:"Not allocated" }}</dd></div>
           <div><dt class="text-xs font-semibold uppercase text-slate-500">Class</dt><dd class="mt-0.5 text-slate-800">{{ exeat.student.class_group.name|default:"—" }}</dd></div>
           <div><dt class="text-xs font-semibold uppercase text-slate-500">Guardian</dt><dd class="mt-0.5 text-slate-800">{{ exeat.student.guardian.full_name|default:"Not recorded" }}{% if exeat.student.guardian.phone_number %} · <span class="font-mono">{{ exeat.student.guardian.phone_number }}</span>{% endif %}</dd></div>
+          <div><dt class="text-xs font-semibold uppercase text-slate-500">Guardian answer</dt><dd class="mt-0.5 text-slate-800">{% include "core/exeats/partials/guardian_answer.html" %}{% if not exeat.guardian_decision and not exeat.guardian_decision_token_hash %}—{% endif %}</dd></div>
         </dl>
       </div>
 

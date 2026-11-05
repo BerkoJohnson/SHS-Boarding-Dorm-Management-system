@@ -12,8 +12,8 @@ Rules this module exists to enforce
    in ``tenancy.TenantSubscription`` and are *not* read here. See
    ``website.tests.test_pricing`` for the guard tests that enforce this.
 
-Why no figures yet
-------------------
+Why these figures
+-----------------
 The implemented commercial model is termly, and its rates live in
 ``tenancy/management/commands/tenant_subscription.py`` (``PLAN_PRESETS``):
 
@@ -23,21 +23,29 @@ The implemented commercial model is termly, and its rates live in
     Enterprise    GH₵3,000 per term + GH₵0.60 per student per month
     Pilot         GH₵2,500 flat per term (pilot agreement only)
 
+``APPROVED_PRICE_LIST`` below repeats the four publicly offered tiers, and
+``website.tests.test_pricing.PublishedPriceListConsistencyTests`` fails if the
+two ever disagree, so a quote from the site is a bill the platform can produce.
+Pilot terms stay unpublished: they are individually agreed, and
+``COMMERCIAL_STRUCTURE`` says so without quoting the amount.
+
 A separate annual model (GH₵1,200 / GH₵2,400 / GH₵6,000 plus GH₵1.50 / 2.00 /
-2.50 per student per month) was discussed but is not implemented, and
-``BillingCycle`` supports only ``termly`` and ``monthly``. The two cannot both
-be published, so neither is published.
+2.50 per student per month) was discussed and rejected: ``BillingCycle``
+supports only ``termly`` and ``monthly``, so publishing it would advertise a
+billing period nothing invoices.
 
 Approving pricing
 -----------------
 1. Decide the approved model and confirm it with the finance owner.
-2. Populate ``APPROVED_PRICE_LIST`` and ``BILLING_EXPLANATION`` below.
+2. Populate ``APPROVED_PRICE_LIST`` and ``BILLING_EXPLANATION`` below (done).
 3. Set ``PRICING_PUBLIC_ENABLED=true`` in the environment.
 4. Run ``python manage.py test website`` and confirm the guard tests still
    pass.
 
 Until step 3 happens the pricing page shows "Contact us for pricing" with the
 Request a Demo call to action, and no figure is rendered anywhere on the site.
+The guard tests pin that fallback state explicitly, so switching the flag on in
+``.env`` publishes the site without breaking the suite.
 """
 from __future__ import annotations
 
@@ -49,7 +57,7 @@ from django.conf import settings
 PRICING_STATUS_AWAITING_APPROVAL = "awaiting_approval"
 
 # --- Approved price list ----------------------------------------------------
-# Populate only after the commercial model is signed off. Expected shape:
+# The four publicly offered tiers. Shape kept for reference:
 #
 #   APPROVED_PRICE_LIST = (
 #       {
@@ -62,11 +70,88 @@ PRICING_STATUS_AWAITING_APPROVAL = "awaiting_approval"
 #           "excludes": ("Cloud hosting", "SMS message charges"),
 #       },
 #   )
-APPROVED_PRICE_LIST: tuple[dict, ...] = ()
+APPROVED_PRICE_LIST: tuple[dict, ...] = (
+    {
+        "name": "Starter",
+        "tier_note": "For one boarding house that only needs roll call.",
+        "base_fee": "GH₵500 per term",
+        "per_student": "GH₵0.50 per student per month",
+        "limits": "Up to 500 students, 10 staff, 10 dormitories",
+        "includes": ("Roll call", "Roster import"),
+        "excludes": (
+            "Exeats and gate logging",
+            "Student ID cards",
+            "Guardian text messages",
+            "Advanced reports",
+        ),
+    },
+    {
+        "name": "Standard",
+        "tier_note": "The usual plan for a single senior high school.",
+        "base_fee": "GH₵1,000 per term",
+        "per_student": "GH₵0.65 per student per month",
+        "limits": "Up to 1,500 students, 40 staff, 5,000 messages per month",
+        "includes": (
+            "Roll call",
+            "Exeats and gate logging",
+            "Student ID cards",
+            "Guardian text messages",
+            "Roster import",
+            "Priority support",
+        ),
+        "excludes": ("Advanced reports"),
+    },
+    {
+        "name": "Premium",
+        "tier_note": "Adds the reporting pack for masters and matrons.",
+        "base_fee": "GH₵2,000 per term",
+        "per_student": "GH₵0.80 per student per month",
+        "limits": "Up to 2,500 students, 75 staff, 15,000 messages per month",
+        "includes": (
+            "Roll call",
+            "Exeats and gate logging",
+            "Student ID cards",
+            "Guardian text messages",
+            "Roster import",
+            "Advanced reports",
+            "Priority support",
+        ),
+        "excludes": (),
+    },
+    {
+        "name": "Enterprise",
+        "tier_note": "For a school larger than Premium, or several at once.",
+        "base_fee": "GH₵3,000 per term",
+        "per_student": "GH₵0.60 per student per month",
+        "limits": "No student cap, no staff cap, no monthly message cap",
+        "includes": (
+            "Roll call",
+            "Exeats and gate logging",
+            "Student ID cards",
+            "Guardian text messages",
+            "Roster import",
+            "Advanced reports",
+            "Priority support",
+        ),
+        "excludes": (),
+    },
+)
 
 # Shown beneath the price list once published, to explain the calculation, what
 # is included, and what is billed separately.
-BILLING_EXPLANATION = ""
+BILLING_EXPLANATION = (
+    "Every plan is billed per academic term: the term subscription plus the "
+    "monthly rate for the students on your system. The student count is the "
+    "number of enrolled students when the invoice is raised, so a term is "
+    "charged on the school as it stands at that point. Cloud hosting is either "
+    "shown on your invoice as its own line or absorbed into your agreement, "
+    "depending on what is agreed. Guardian text messages are never bundled: "
+    "you are charged for the messages actually sent, and each plan carries a "
+    "monthly message quota. A school that turns the messaging feature off pays "
+    "nothing for messages. A published rate is a list price, not an invoice: "
+    "your own figures come from the agreement we sign with your school, and "
+    "they do not change without notice before the next term."
+)
 
 PUBLIC_DISCLAIMER = (
     "Pricing depends on the size of your boarding house and the features you "

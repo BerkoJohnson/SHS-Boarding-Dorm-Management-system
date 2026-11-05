@@ -3,11 +3,12 @@ Context processor supplying top command bar notifications and authenticated user
 """
 from typing import Dict, Any, List
 from django.db import DatabaseError
+from django.urls import reverse
 from django.utils import timezone
 from django.db.models import Q
 from core.models import (
     Exeat, ExeatReconciliation, DisciplinaryRecord, SchoolConfiguration,
-    StaffRole,
+    SMSConfiguration, StaffNotification, StaffRole,
     get_user_profile, get_approvable_pending_for_user,
 )
 from core.permissions import (
@@ -68,6 +69,19 @@ def get_school_configuration_safe() -> SchoolConfiguration:
         return SchoolConfiguration()
 
 
+def sms_dispatch_enabled_safe() -> bool:
+    """Whether guardian SMS may be composed right now.
+
+    Same reasoning as ``get_school_configuration_safe``: the public schema has
+    no ``core_*`` tables, so a nav render there degrades to "paused" instead of
+    a 500.
+    """
+    try:
+        return SMSConfiguration.is_enabled()
+    except DatabaseError:
+        return False
+
+
 def _guest_context(school_configuration: SchoolConfiguration) -> Dict[str, Any]:
     """Return the context shape used for a visitor with no staff session."""
     return {
@@ -93,6 +107,8 @@ def _guest_context(school_configuration: SchoolConfiguration) -> Dict[str, Any]:
         "can_view_conduct": False,
         "can_view_exeats": False,
         "can_view_reports": False,
+        "can_send_guardian_sms": False,
+        "sms_enabled": False,
         "can_view_config": False,
         "can_view_config_audit": False,
         "can_manage_students": False,
@@ -270,9 +286,31 @@ def header_context(request) -> Dict[str, Any]:
             "subtitle": notification.message,
             "time_ago": "Needs attention",
             "url": "/operations/roll-call/",
-            "notification_id": notification.pk,
+            "read_url": reverse(
+                "core:roll_call_notification_read", args=[notification.pk]
+            ),
             "badge_color": "amber",
             "icon": "clock",
+        })
+
+    # Persisted alerts (a guardian answering a pass, a dispute, a late return)
+    # are the same feed the mobile app reads, so the web bell shows them too.
+    unread_staff_notifications = StaffNotification.objects.filter(
+        user=user, read_at__isnull=True
+    ).order_by("-created_at")
+    for notification in unread_staff_notifications[:3]:
+        notifications.append({
+            "category": "staff_alert",
+            "category_label": notification.get_kind_display(),
+            "title": notification.title,
+            "subtitle": notification.message,
+            "time_ago": timezone.localtime(notification.created_at).strftime(
+                "%d %b, %H:%M"
+            ),
+            "url": notification.url or reverse("core:notifications"),
+            "read_url": reverse("core:notification_read", args=[notification.pk]),
+            "badge_color": "sky",
+            "icon": "bell",
         })
 
     total_notifications = (
@@ -281,6 +319,7 @@ def header_context(request) -> Dict[str, Any]:
         + pending_count
         + critical_count
         + unread_roll_call_notifications.count()
+        + unread_staff_notifications.count()
     )
 
     # 4. User identity and Housemaster profile resolution
@@ -334,6 +373,10 @@ def header_context(request) -> Dict[str, Any]:
         or (has_house_scope and role in EXEAT_ROLES)
     )
     can_view_reports = is_super or (has_house_scope and role in REPORT_ROLES)
+    # Mirrors role_required on the guardian SMS page, so the sidebar never offers
+    # a link that bounces the account back to its dashboard.
+    can_send_guardian_sms = is_super or role in ADMIN_ROLES
+    sms_enabled = sms_dispatch_enabled_safe()
     can_view_config = is_super or role == StaffRole.ADMIN
     can_view_config_audit = is_super or role in ADMIN_ROLES
     can_manage_students = is_super or role in STUDENT_MANAGEMENT_ROLES
@@ -386,6 +429,8 @@ def header_context(request) -> Dict[str, Any]:
         "can_view_conduct": can_view_conduct,
         "can_view_exeats": can_view_exeats,
         "can_view_reports": can_view_reports,
+        "can_send_guardian_sms": can_send_guardian_sms,
+        "sms_enabled": sms_enabled,
         "can_view_config": can_view_config,
         "can_view_config_audit": can_view_config_audit,
         "can_manage_students": can_manage_students,

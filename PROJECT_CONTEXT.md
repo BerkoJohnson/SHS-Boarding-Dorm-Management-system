@@ -1,0 +1,95 @@
+# Project context
+
+Persistent orientation for future coding sessions. Keep this concise and factual:
+record durable project conventions, file ownership/behavior, decisions, and verified
+commands. Before exploring a related task, check this file and `git status`; reread
+only where the code changed, an anchor is stale, or the task needs new evidence.
+Do not use this as a second task plan or copy unrelated task details into it.
+
+**Last updated:** 2026-11-05
+
+## Repository
+
+- Django application for SHS boarding and dorm management. PostgreSQL is required;
+  schools may be isolated in separate tenant schemas.
+- Main application code is in `core/`; tenancy and platform code in `tenancy/`;
+  Django settings in `schoolsystem/`; server-rendered UI in `templates/`; frontend
+  assets in `static/`.
+- UI uses Django templates, Tailwind CSS, HTMX and Alpine.js where already present.
+- Read `README.md` for developer setup and the project map. `task_plan.md` currently
+  tracks Guardian SMS work; keep unrelated task notes out of it.
+
+## Working-tree and test cautions
+
+- The working tree is shared and has unrelated uncommitted changes. Check status
+  before edits, keep changes scoped, and never revert or overwrite others' work.
+- PostgreSQL test databases may be shared by concurrent sessions. Follow the
+  isolation guidance in `task_plan.md` §6–7 before running database tests. The
+  `shs_scratch5_settings` module referenced during the exeat test attempt was not
+  available in this checkout; do not assume it exists.
+- Run the narrowest relevant tests. For exeat create UI coverage, the selector is
+  `core.tests.ExeatCreateViewTests` with `schoolsystem.settings.test`; isolate the
+  test database before running it where other sessions may be active.
+
+## Neon production migrations
+
+| File | Existing responsibility / preserve |
+|---|---|
+| `manage.py` | Defaults `migrate_neon` to production settings unless `--settings` is explicitly provided; other command defaults are unchanged. |
+| `core/management/commands/migrate_neon.py` | Production-only migration entry point; requires production settings and the Neon profile, rejects pooled Neon hosts, and runs public plus dynamic tenant migrations when tenancy is enabled. |
+| `core/test_migrate_neon.py` | Tests settings selection and command guards/tenancy dispatch; migrations are mocked and subprocess checks use `--help`, so tests do not connect to Neon. |
+
+**Verified 2026-11-05:** `.\.venv\Scripts\python.exe .\manage.py test core.test_migrate_neon --settings=schoolsystem.settings.test --noinput` passed (6 tests). `manage.py migrate_neon --help` loads the production defaults without connecting to Neon.
+
+## Exeat request workflow
+
+| File | Existing responsibility / preserve |
+|---|---|
+| `templates/core/exeats/create.html` | Create-request form, student search/selection, leave details and approval messaging. UI simplified on 2026-11-05 to one column and one “Submit for approval” action. |
+| `core/views.py` — `exeat_create_view` | Saves a submitted request as pending, sends request notification, and does not create gate movement at submission. |
+| `core/forms.py` — `ExeatRequestForm` | Request fields, boarding-student validation, date-order validation, and server-side coercion to pending. |
+| `core/tests.py` — `ExeatCreateViewTests` | Create-page, student search, valid pending submission, and day-student rejection integration coverage. UI assertions updated with the 2026-11-05 simplification. |
+| `core/views.py` — `exeat_action_view` | Approval transition; gate movement is created after approval, not when a request is submitted. |
+
+**Workflow invariant:** staff submit requests; the assigned Housemaster/Housemistress
+or Senior Housemaster/mistress can approve or reject. A submitted request is not a
+valid gate pass; approval is required before gate processing. Do not simplify the UI
+by changing authorization, approval, status, notification, or gate-movement behavior.
+
+**Verified 2026-11-05:** `ExeatCreateViewTests` passed (16 tests) against a unique,
+isolated test database. `git diff --check` passed for `templates/core/exeats/create.html`
+and `core/tests.py`.
+
+## Roll-call session voiding (retention, DECISIONS.md D1)
+
+| File | Existing responsibility / preserve |
+|---|---|
+| `core/models.py` — `RollCallSession.Status` | `In Progress` / `Completed` / `Expired` / `Voided`. `Voided` is a *status*, not a flag, on purpose: the two partial unique constraints are conditioned on `status="In Progress"`, so voiding releases the house/dormitory/date/type slot and a fresh muster can start for it. Report and list filters keyed on an explicit status need no change. |
+| `core/services/roll_call.py` — `void_roll_call_session(session, actor)` | Locks the row, sets `Voided`, writes one `AuditEvent` (`roll_call_session_voided`, before/after status + retained entry count). Idempotent: a second call adds no audit row. Never deletes. |
+| `core/services/roll_call.py` — `_reject_voided` | Called by `update_entry_status`, `complete_roll_call_session`, `mark_all_present`, `resolve_absence_follow_up` so a voided muster cannot be edited or resurrected into reports. Corrections already refuse it (they require `Completed`/`Expired`). |
+| `core/views.py` — `roll_call_delete_session_view` | URL name `core:roll_call_delete` is unchanged (templates + tests reference it) but the action now voids. Ownership/admin scoping is unchanged. |
+| Voided exclusion points | `core/views.py` `roll_call_sessions_view` (`sessions_qs` also drives `current_session`, so `?session_id=` cannot reopen a voided muster; `pending_follow_ups_qs` excludes voided sessions' follow-ups so the panel offers no unresolvable work), `core/api/views/roll_call.py` `_session_queryset`, `core/api/views/dashboard.py`, `core/services/reports.py` attendance roster + staff-activity. Any new `RollCallSession.objects.all()` surface must exclude `Voided` explicitly. `reconcile_gate_departure_with_roll_calls` needs nothing — it already filters `status="In Progress"`. |
+| `core/test_roll_call_session_void.py` | 10 tests: records retained, audit event, hidden from list, slot freed, marks/finalize/absence-resolution rejected, follow-up hidden from the pending panel, excluded from the attendance report, non-owner still 404s. |
+| `core/migrations/0051_alter_auditevent_action_alter_rollcallsession_status.py` | Choices-only; `sqlmigrate` reports `-- (no-op)`, so no schema change and no tenant-schema dependency. |
+
+**Verified 2026-11-05** on the shared tree with a private test DB: `core.test_roll_call_session_void`
++ `core.tests.RollCallAndGateTests` → `Ran 41 tests — FAILED (failures=3)`; the 3 are the recorded
+pre-existing template failures (corrections sidebar link, gate duty banner, `hx-trigger` regex).
+`core.test_advanced_reports core.test_audit_batch1 core.test_audit_batch2` → `Ran 78 — errors=18`,
+byte-identical to the same run at detached HEAD `0d3dcc9`, so not caused by this change.
+`core.test_full_p1 core.test_mobile_hardening core.test_student_records core.test_calendar_parent_progression
+core.test_exeat_decision_lock core.test_exeat_approvals_hub_roles core.test_academic_year_activation
+core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clean.
+
+## Frontend event contract (shipped htmx build)
+
+- `static/js/htmx.min.js` (custom build, 36,716 bytes) emits colon-namespaced events only —
+  `htmx:error` (fetch rejected → `{ctx}`, so offline may be re-queued), `htmx:response:error`
+  (status ≥ 400 → `{ctx}`, already reached the server, must not be re-queued),
+  `htmx:config:request` (`{ctx.request.headers}` for the CSRF hook). The camelCase names
+  (`htmx:sendError`, `htmx:responseError`, `htmx:configRequest`) never fire.
+- `core/test_htmx_event_contract.py` derives the emitted names from the bundle at test time,
+  so the assertion follows a future htmx upgrade instead of a hardcoded list.
+- `npm run test:js` must name the file (`node --test static/js/roll_call_offline.test.mjs`);
+  on this Windows/Node 24 pair both the quoted glob and the directory argument silently
+  report `tests 0`.

@@ -205,6 +205,19 @@ class StudentAdmin(admin.ModelAdmin):
                     if choice[0] != Student.EnrollmentStatus.COMPLETED
                 ]
 
+        def clean(self):
+            cleaned_data = super().clean()
+            from core.services.calendar_guard import get_active_academic_term
+
+            try:
+                get_active_academic_term()
+            except ValidationError as error:
+                raise ValidationError(
+                    "Set up an active academic year and term before creating or "
+                    f"updating student records. {error.messages[0]}"
+                ) from error
+            return cleaned_data
+
     form = StudentForm
     list_display = (
         "admission_no",
