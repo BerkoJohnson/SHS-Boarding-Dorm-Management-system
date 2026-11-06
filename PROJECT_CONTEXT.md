@@ -6,7 +6,7 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-05
+**Last updated:** 2026-11-06
 
 ## Repository
 
@@ -93,3 +93,22 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
 - `npm run test:js` must name the file (`node --test static/js/roll_call_offline.test.mjs`);
   on this Windows/Node 24 pair both the quoted glob and the directory argument silently
   report `tests 0`.
+
+## Configuration hub
+
+- `templates/core/config/hub.html` organizes admin controls into Academic Management,
+  System Settings, and Advanced Actions tabs. The existing academic year/term POST and
+  HTMX actions, SMS state form, student ID export, staff-only admin links, and recent
+  configuration audit history remain in place.
+- The tab widget uses ARIA tab/panel relationships, arrow/Home/End keyboard navigation,
+  and responsive horizontal scrolling on narrow screens.
+- Focused coverage: `core.test_sms.SMSConfigurationViewTests`,
+  `core.test_academic_year_activation.AcademicYearActivationTests`, and
+  `core.test_auth_configuration`. Run with isolated scratch settings per §6–7 to avoid
+  the shared test database.
+- **Verified 2026-11-06:** those selectors passed (23 tests); the inline tab script passed
+  a JavaScript syntax check; `git diff --check` passed for the hub template and SMS tests.
+- A follow-up regression asserts academic year/term headings are confined to the academic
+  panel and the system panel starts hidden with both the `hidden` attribute and utility.
+  The focused `test_configuration_hub_groups_controls_into_accessible_tabs` passed after
+  this guard was added (1 test, 2026-11-06).

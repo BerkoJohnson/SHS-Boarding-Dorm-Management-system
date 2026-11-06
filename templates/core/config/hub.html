@@ -6,82 +6,131 @@
 <div class="space-y-6">
   <div>
     <h1 class="text-2xl font-bold text-slate-900">System Configuration</h1>
-    <p class="text-sm text-slate-500 mt-1">Manage academic terms, default settings, and system-wide lists.</p>
+    <p class="mt-1 text-sm text-slate-500">Manage academic records, system settings, and administrative actions.</p>
   </div>
 
-  <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-    <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
-      <h3 class="text-sm font-bold text-slate-800">Student ID Export</h3>
-      <p class="text-xs text-slate-500 mt-0.5">Export all enrolled students' front and back cards as high-quality PNG or JPEG files.</p>
+  <div>
+    <div class="overflow-x-auto border-b border-slate-200 bg-slate-50">
+      <div role="tablist" aria-label="Configuration sections" class="flex min-w-max gap-2 px-4 sm:px-6">
+        <button id="configuration-tab-academic" type="button" role="tab" aria-selected="true"
+          aria-controls="configuration-panel-academic" tabindex="0" data-configuration-tab
+          class="-mb-px min-h-11 border-b-2 border-emerald-500 px-3 py-3 text-sm font-semibold text-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 sm:px-4">
+          Academic Management
+        </button>
+        <button id="configuration-tab-system" type="button" role="tab" aria-selected="false"
+          aria-controls="configuration-panel-system" tabindex="-1" data-configuration-tab
+          class="-mb-px min-h-11 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 sm:px-4">
+          System Settings
+        </button>
+        <button id="configuration-tab-advanced" type="button" role="tab" aria-selected="false"
+          aria-controls="configuration-panel-advanced" tabindex="-1" data-configuration-tab
+          class="-mb-px min-h-11 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 sm:px-4">
+          Advanced Actions
+        </button>
+      </div>
     </div>
-    <div class="p-5">
-      <form method="post" action="{% url 'core:student_id_export_create' %}" class="space-y-4">
-        {% csrf_token %}
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div>
-            <label for="layout" class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">Layout</label>
-            <select id="layout" name="layout" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
-              {% for option in id_export_layouts %}
-                <option value="{{ option.value }}" {% if option.value == 'crest' %}selected{% endif %}>{{ option.label }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div>
-            <label for="image_format" class="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1">Format</label>
-            <select id="image_format" name="image_format" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
-              {% for option in id_export_formats %}
-                <option value="{{ option.value }}" {% if option.value == 'PNG' %}selected{% endif %}>{{ option.label }}</option>
-              {% endfor %}
-            </select>
-          </div>
-        </div>
-        <div class="flex items-center justify-between gap-3">
-          <p class="text-xs text-slate-500">The archive is created in the background and stays available for download for 7 days.</p>
-          <button type="submit" class="px-4 py-2 bg-emerald-600 border border-emerald-600 text-white text-xs font-semibold rounded-lg hover:bg-emerald-700 transition">
-            Queue Export
-          </button>
-        </div>
-      </form>
-      {% if export_jobs %}
-        <div class="mt-5 border-t border-slate-100 pt-4">
-          <h4 class="text-[11px] font-bold uppercase tracking-wide text-slate-600 mb-2">Recent exports</h4>
-          <div class="space-y-2">
-            {% for export in export_jobs %}
-              <div class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                <div>
-                  <p class="text-sm font-semibold text-slate-800">{{ export.layout|title }} · {{ export.image_format }}</p>
-                  <p class="text-[11px] text-slate-500">{{ export.status }} · {{ export.processed_students }}/{{ export.total_students }} students</p>
-                </div>
-                {% if export.status == 'Completed' %}
-                  <a href="{% url 'core:student_id_export_download' export.id %}" class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-semibold hover:bg-slate-800 transition">Download ZIP</a>
-                {% else %}
-                  <span class="px-2.5 py-1.5 rounded-lg bg-slate-200 text-slate-600 text-[11px] font-semibold">In progress</span>
-                {% endif %}
-              </div>
-            {% endfor %}
-          </div>
-        </div>
-      {% endif %}
-    </div>
-  </div>
 
-  <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-    
-    <!-- Active Academic Term Settings -->
-    <div class="lg:col-span-2 space-y-4">
+    <section id="configuration-panel-academic" role="tabpanel" aria-labelledby="configuration-tab-academic" tabindex="0" class="mt-6 grid gap-6 lg:grid-cols-2">
       <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between">
+        <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
+          <h2 class="text-sm font-bold text-slate-800">Academic Year Management</h2>
+          <p class="mt-0.5 text-xs text-slate-500">Pick the year every attendance, exeat, discipline and SMS record is filed under.</p>
+        </div>
+        {% if not active_academic_year %}
+          <div class="p-4 border-b border-amber-100 bg-amber-50 text-xs text-amber-800">
+            No academic year is active, so the school is in an operational lock: roll call, exeats,
+            discipline and parent messages are all blocked until a year below is set as active.
+          </div>
+        {% endif %}
+        <div class="divide-y divide-slate-100">
+          {% for year in academic_years %}
+            <div class="flex items-center justify-between gap-4 p-4 hover:bg-slate-50">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-slate-800">{{ year.name }}</span>
+                  {% if year.is_current %}
+                    <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">ACTIVE</span>
+                  {% endif %}
+                </div>
+                <div class="mt-1 text-xs text-slate-500">{{ year.start_date|date:"M d, Y" }} to {{ year.end_date|date:"M d, Y" }}</div>
+              </div>
+              {% if not year.is_current %}
+                <form method="post" action="{% url 'core:set_active_year' year.id %}" hx-post="{% url 'core:set_active_year' year.id %}" hx-swap="none">
+                  {% csrf_token %}
+                  <button type="submit" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    Set as Active
+                  </button>
+                </form>
+              {% else %}
+                <button type="button" disabled class="cursor-not-allowed rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 opacity-70">
+                  Currently Active
+                </button>
+              {% endif %}
+            </div>
+          {% empty %}
+            <div class="p-6 text-center text-sm text-slate-500">
+              No academic years configured. Create one with
+              <span class="font-mono text-xs">python manage.py create_academic_year --start-date YYYY-MM-DD --end-date YYYY-MM-DD --current</span>
+              or in Django Admin.
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
+          <h2 class="text-sm font-bold text-slate-800">Academic Terms Management</h2>
+          <p class="mt-0.5 text-xs text-slate-500">Toggle the currently active semester or term.</p>
+        </div>
+        <div class="divide-y divide-slate-100">
+          {% for term in academic_terms %}
+            <div class="flex items-center justify-between gap-4 p-4 hover:bg-slate-50">
+              <div>
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-slate-800">{{ term.academic_year.name }}</span>
+                  <span class="text-sm text-slate-600">- {{ term.get_term_display }}</span>
+                  {% if term.is_current %}
+                    <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">ACTIVE</span>
+                  {% endif %}
+                </div>
+                <div class="mt-1 text-xs text-slate-500">
+                  {{ term.start_date|date:"M d, Y" }} to {{ term.end_date|date:"M d, Y" }} · {{ term.get_level_display }}
+                </div>
+              </div>
+              {% if not term.is_current %}
+                <form method="post" action="{% url 'core:set_active_term' term.id %}" hx-post="{% url 'core:set_active_term' term.id %}" hx-swap="none">
+                  {% csrf_token %}
+                  <button type="submit" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+                    Set as Active
+                  </button>
+                </form>
+              {% else %}
+                <button type="button" disabled class="cursor-not-allowed rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 opacity-70">
+                  Currently Active
+                </button>
+              {% endif %}
+            </div>
+          {% empty %}
+            <div class="p-6 text-center text-sm text-slate-500">No academic terms configured. Add them via Django Admin.</div>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+
+    <section id="configuration-panel-system" role="tabpanel" aria-labelledby="configuration-tab-system" tabindex="0" hidden class="hidden mt-6 space-y-6">
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="flex items-center justify-between gap-4 border-b border-slate-100 bg-slate-50 px-5 py-4">
           <div>
-            <h3 class="text-sm font-bold text-slate-800">SMS Notifications</h3>
-            <p class="text-xs text-slate-500 mt-0.5">Control exeat updates and overdue reminders sent to guardians and housemasters.</p>
+            <h2 class="text-sm font-bold text-slate-800">SMS Notifications</h2>
+            <p class="mt-0.5 text-xs text-slate-500">Control exeat updates and overdue reminders sent to guardians and housemasters.</p>
           </div>
           {% if sms_enabled %}
-            <span class="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold rounded-full">ENABLED</span>
+            <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">ENABLED</span>
           {% else %}
-            <span class="px-2 py-0.5 bg-slate-200 text-slate-600 text-[10px] font-bold rounded-full">DISABLED</span>
+            <span class="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">DISABLED</span>
           {% endif %}
         </div>
-        <div class="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div class="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
           <p class="text-xs text-slate-600">
             {% if sms_enabled %}
               SMS notifications are active. Turning them off pauses new alerts and queued message delivery.
@@ -93,184 +142,185 @@
             {% csrf_token %}
             {% if sms_enabled %}
               <input type="hidden" name="enabled" value="false">
-              <button type="submit" class="px-3 py-1.5 bg-white border border-rose-300 text-rose-700 text-xs font-semibold rounded-lg hover:bg-rose-50 transition">
-                Disable SMS
-              </button>
+              <button type="submit" class="rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50">Disable SMS</button>
             {% else %}
               <input type="hidden" name="enabled" value="true">
-              <button type="submit" class="px-3 py-1.5 bg-emerald-600 border border-emerald-600 text-white text-xs font-semibold rounded-lg hover:bg-emerald-700 transition">
-                Enable SMS
-              </button>
+              <button type="submit" class="rounded-lg border border-emerald-600 bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Enable SMS</button>
             {% endif %}
           </form>
         </div>
       </div>
 
-      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
-          <h3 class="text-sm font-bold text-slate-800">Academic Year Management</h3>
-          <p class="text-xs text-slate-500 mt-0.5">
-            Pick the year every attendance, exeat, discipline and SMS record is filed under.
-          </p>
+      {% if can_view_config and request.user.is_staff %}
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
+            <h2 class="text-sm font-bold text-slate-800">Operational Settings</h2>
+            <p class="mt-0.5 text-xs text-slate-500">Manage operational escalation and response settings.</p>
+          </div>
+          <div class="p-4">
+            <a href="{% url 'core:operational_settings' %}" class="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
+              Open Operational Escalation Settings
+            </a>
+          </div>
         </div>
-        {% if not active_academic_year %}
-          <div class="p-4 bg-amber-50 border-b border-amber-100 text-xs text-amber-800">
-            No academic year is active, so the school is in an operational lock: roll call, exeats,
-            discipline and parent messages are all blocked until a year below is set as active.
+      {% endif %}
+    </section>
+
+    <section id="configuration-panel-advanced" role="tabpanel" aria-labelledby="configuration-tab-advanced" tabindex="0" hidden class="hidden mt-6 space-y-6">
+      <div class="grid gap-6 lg:grid-cols-2">
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
+            <h2 class="text-sm font-bold text-slate-800">Student ID Export</h2>
+            <p class="mt-0.5 text-xs text-slate-500">Export all enrolled students' front and back cards as high-quality PNG or JPEG files.</p>
+          </div>
+          <div class="p-5">
+            <form method="post" action="{% url 'core:student_id_export_create' %}" class="space-y-4">
+              {% csrf_token %}
+              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label for="layout" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Layout</label>
+                  <select id="layout" name="layout" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
+                    {% for option in id_export_layouts %}
+                      <option value="{{ option.value }}" {% if option.value == 'crest' %}selected{% endif %}>{{ option.label }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+                <div>
+                  <label for="image_format" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Format</label>
+                  <select id="image_format" name="image_format" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
+                    {% for option in id_export_formats %}
+                      <option value="{{ option.value }}" {% if option.value == 'PNG' %}selected{% endif %}>{{ option.label }}</option>
+                    {% endfor %}
+                  </select>
+                </div>
+              </div>
+              <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p class="text-xs text-slate-500">The archive is created in the background and stays available for download for 7 days.</p>
+                <button type="submit" class="min-h-10 rounded-lg border border-emerald-600 bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Queue Export</button>
+              </div>
+            </form>
+            {% if export_jobs %}
+              <div class="mt-5 border-t border-slate-100 pt-4">
+                <h3 class="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-600">Recent exports</h3>
+                <div class="space-y-2">
+                  {% for export in export_jobs %}
+                    <div class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                      <div>
+                        <p class="text-sm font-semibold text-slate-800">{{ export.layout|title }} · {{ export.image_format }}</p>
+                        <p class="text-[11px] text-slate-500">{{ export.status }} · {{ export.processed_students }}/{{ export.total_students }} students</p>
+                      </div>
+                      {% if export.status == 'Completed' %}
+                        <a href="{% url 'core:student_id_export_download' export.id %}" class="rounded-lg bg-slate-900 px-2.5 py-2 text-[11px] font-semibold text-white hover:bg-slate-800">Download ZIP</a>
+                      {% else %}
+                        <span class="rounded-lg bg-slate-200 px-2.5 py-2 text-[11px] font-semibold text-slate-600">In progress</span>
+                      {% endif %}
+                    </div>
+                  {% endfor %}
+                </div>
+              </div>
+            {% endif %}
+          </div>
+        </div>
+
+        {% if can_view_config and request.user.is_staff %}
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
+              <h2 class="text-sm font-bold text-slate-800">Quick Admin Links</h2>
+              <p class="mt-0.5 text-xs text-slate-500">Open administrative and database controls in a separate tab.</p>
+            </div>
+            <div class="space-y-1 p-2">
+              <a href="{% url 'admin:core_schoolconfiguration_changelist' %}" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">School Branding &amp; Contact <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
+              <a href="/admin/core/house/" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Manage Houses <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
+              <a href="/admin/core/dormitory/" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Manage Dormitories <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
+              <a href="/admin/core/student/" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Manage Students Registry <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
+              <a href="/admin/core/housemaster/" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Manage Housemasters <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
+              <a href="/admin/core/academicterm/" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Manage Academic Calendar <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
+              <a href="{% url 'admin:core_configurationauditlog_changelist' %}" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Configuration Audit Log <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
+            </div>
           </div>
         {% endif %}
-        <div class="divide-y divide-slate-100">
-          {% for year in academic_years %}
-            <div class="p-4 flex items-center justify-between hover:bg-slate-50 transition">
-              <div>
-                <div class="flex items-center gap-2">
-                  <span class="font-bold text-slate-800">{{ year.name }}</span>
-                  {% if year.is_current %}
-                    <span class="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold rounded-full">ACTIVE</span>
-                  {% endif %}
-                </div>
-                <div class="text-xs text-slate-500 mt-1">
-                  {{ year.start_date|date:"M d, Y" }} to {{ year.end_date|date:"M d, Y" }}
-                </div>
-              </div>
-              <div>
-                {% if not year.is_current %}
-                  <form method="post" action="{% url 'core:set_active_year' year.id %}" hx-post="{% url 'core:set_active_year' year.id %}" hx-swap="none">
-                    {% csrf_token %}
-                    <button type="submit" class="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50 transition shadow-xs">
-                      Set as Active
-                    </button>
-                  </form>
-                {% else %}
-                  <button disabled class="px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-lg opacity-50 cursor-not-allowed">
-                    Currently Active
-                  </button>
-                {% endif %}
-              </div>
-            </div>
-          {% empty %}
-            <div class="p-6 text-center text-slate-400 text-sm">
-              No academic years configured. Create one with
-              <span class="font-mono text-xs">python manage.py create_academic_year --start-date YYYY-MM-DD --end-date YYYY-MM-DD --current</span>
-              or in Django Admin.
-            </div>
-          {% endfor %}
-        </div>
       </div>
 
       <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
-          <h3 class="text-sm font-bold text-slate-800">Academic Terms Management</h3>
-          <p class="text-xs text-slate-500 mt-0.5">Toggle the currently active semester or term.</p>
+        <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
+          <h2 class="text-sm font-bold text-slate-800">Recent Configuration Changes</h2>
+          <p class="mt-0.5 text-xs text-slate-500">The latest changes to school identity, staff roles, active terms, and SMS settings.</p>
         </div>
         <div class="divide-y divide-slate-100">
-          {% for term in academic_terms %}
-            <div class="p-4 flex items-center justify-between hover:bg-slate-50 transition">
+          {% for audit_event in configuration_audit %}
+            <div class="flex flex-col gap-1 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <div class="flex items-center gap-2">
-                  <span class="font-bold text-slate-800">{{ term.academic_year.name }}</span>
-                  <span class="text-sm text-slate-600">- {{ term.get_term_display }}</span>
-                  {% if term.is_current %}
-                    <span class="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold rounded-full">ACTIVE</span>
-                  {% endif %}
-                </div>
-                <div class="text-xs text-slate-500 mt-1">
-                  {{ term.start_date|date:"M d, Y" }} to {{ term.end_date|date:"M d, Y" }} · {{ term.get_level_display }}
-                </div>
+                <p class="text-sm font-semibold text-slate-800">{{ audit_event.description }}</p>
+                <p class="text-xs text-slate-500">
+                  {{ audit_event.actor.get_full_name|default:audit_event.actor.username|default:"Former user" }}
+                  · {{ audit_event.get_event_display }}
+                </p>
               </div>
-              
-              <div>
-                {% if not term.is_current %}
-                  <form method="post" action="{% url 'core:set_active_term' term.id %}" hx-post="{% url 'core:set_active_term' term.id %}" hx-swap="none">
-                    {% csrf_token %}
-                    <button type="submit" class="px-3 py-1.5 bg-white border border-slate-300 text-slate-700 text-xs font-semibold rounded-lg hover:bg-slate-50 transition shadow-xs">
-                      Set as Active
-                    </button>
-                  </form>
-                {% else %}
-                  <button disabled class="px-3 py-1.5 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-semibold rounded-lg opacity-50 cursor-not-allowed">
-                    Currently Active
-                  </button>
-                {% endif %}
-              </div>
+              <time class="text-xs text-slate-500" datetime="{{ audit_event.created_at|date:'c' }}">{{ audit_event.created_at|date:"M d, Y H:i" }}</time>
             </div>
           {% empty %}
-            <div class="p-6 text-center text-slate-400 text-sm">
-              No academic terms configured. Add them via Django Admin.
-            </div>
+            <p class="px-5 py-4 text-sm text-slate-500">No configuration changes have been recorded yet.</p>
           {% endfor %}
         </div>
       </div>
-    </div>
-
-    <!-- Quick Admin Links -->
-    {% if can_view_config and request.user.is_staff %}
-    <div class="space-y-4">
-      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
-          <h3 class="text-sm font-bold text-slate-800">Quick Links (System Controls)</h3>
-          <p class="text-[11px] text-slate-500 mt-0.5">Deep links to operational and database controls.</p>
-        </div>
-        <div class="p-2 space-y-1">
-          <a href="{% url 'core:operational_settings' %}" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-50 text-slate-700 text-sm transition font-medium">
-            <svg class="w-4 h-4 text-brand-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"></path></svg>
-            Operational Escalation Settings
-          </a>
-          <a href="{% url 'admin:core_schoolconfiguration_changelist' %}" target="_blank" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-50 text-slate-700 text-sm transition">
-            <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v18m9-9H3"></path></svg>
-            School Branding & Contact
-          </a>
-          <a href="/admin/core/house/" target="_blank" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-50 text-slate-700 text-sm transition">
-            <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
-            Manage Houses
-          </a>
-          <a href="/admin/core/dormitory/" target="_blank" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-50 text-slate-700 text-sm transition">
-            <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
-            Manage Dormitories
-          </a>
-          <a href="/admin/core/student/" target="_blank" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-50 text-slate-700 text-sm transition">
-            <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path></svg>
-            Manage Students Registry
-          </a>
-          <a href="/admin/core/housemaster/" target="_blank" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-50 text-slate-700 text-sm transition">
-            <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2"></path></svg>
-            Manage Housemasters
-          </a>
-          <a href="/admin/core/academicterm/" target="_blank" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-50 text-slate-700 text-sm transition">
-            <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
-            Manage Academic Calendar
-          </a>
-          <a href="{% url 'admin:core_configurationauditlog_changelist' %}" target="_blank" class="flex items-center gap-2 p-2 rounded-lg hover:bg-slate-50 text-slate-700 text-sm transition">
-            <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2m-4-2v4m0 0l-2-2m2 2l2-2m-6 9h8m-8 4h8"></path></svg>
-            Configuration Audit Log
-          </a>
-        </div>
-      </div>
-    </div>
-    {% endif %}
-  </div>
-
-  <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-    <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
-      <h3 class="text-sm font-bold text-slate-800">Recent Configuration Changes</h3>
-      <p class="text-xs text-slate-500 mt-0.5">The latest changes to school identity, staff roles, active terms, and SMS settings.</p>
-    </div>
-    <div class="divide-y divide-slate-100">
-      {% for audit_event in configuration_audit %}
-        <div class="px-5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-          <div>
-            <p class="text-sm font-semibold text-slate-800">{{ audit_event.description }}</p>
-            <p class="text-xs text-slate-500">
-              {{ audit_event.actor.get_full_name|default:audit_event.actor.username|default:"Former user" }}
-              · {{ audit_event.get_event_display }}
-            </p>
-          </div>
-          <time class="text-xs text-slate-500" datetime="{{ audit_event.created_at|date:'c' }}">{{ audit_event.created_at|date:"M d, Y H:i" }}</time>
-        </div>
-      {% empty %}
-        <p class="px-5 py-4 text-sm text-slate-500">No configuration changes have been recorded yet.</p>
-      {% endfor %}
-    </div>
+    </section>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script nonce="{{ request.csp_nonce }}">
+  (() => {
+    const tabs = Array.from(document.querySelectorAll("[data-configuration-tab]"));
+
+    if (tabs.length === 0) {
+      return;
+    }
+
+    const activateTab = (tab, moveFocus = false) => {
+      tabs.forEach((candidate) => {
+        const selected = candidate === tab;
+        const panel = document.getElementById(candidate.getAttribute("aria-controls"));
+
+        candidate.setAttribute("aria-selected", String(selected));
+        candidate.tabIndex = selected ? 0 : -1;
+        candidate.classList.toggle("border-emerald-500", selected);
+        candidate.classList.toggle("text-emerald-700", selected);
+        candidate.classList.toggle("font-semibold", selected);
+        candidate.classList.toggle("border-transparent", !selected);
+        candidate.classList.toggle("text-slate-600", !selected);
+        candidate.classList.toggle("font-medium", !selected);
+        if (panel) {
+          panel.hidden = !selected;
+          panel.classList.toggle("hidden", !selected);
+        }
+      });
+
+      if (moveFocus) {
+        tab.focus();
+      }
+    };
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => activateTab(tab));
+      tab.addEventListener("keydown", (event) => {
+        let nextIndex;
+        if (event.key === "ArrowRight") {
+          nextIndex = (index + 1) % tabs.length;
+        } else if (event.key === "ArrowLeft") {
+          nextIndex = (index - 1 + tabs.length) % tabs.length;
+        } else if (event.key === "Home") {
+          nextIndex = 0;
+        } else if (event.key === "End") {
+          nextIndex = tabs.length - 1;
+        } else {
+          return;
+        }
+
+        event.preventDefault();
+        activateTab(tabs[nextIndex], true);
+      });
+    });
+  })();
+</script>
 {% endblock %}

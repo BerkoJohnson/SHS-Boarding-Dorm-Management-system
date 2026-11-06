@@ -590,6 +590,50 @@ class SMSConfigurationViewTests(TestCase):
         self.assertTrue(response.context["sms_enabled"])
         self.assertContains(response, "Disable SMS")
 
+    def test_configuration_hub_groups_controls_into_accessible_tabs(self):
+        self.client.force_login(self.admin_user)
+
+        response = self.client.get(reverse("core:configuration"))
+
+        self.assertEqual(response.status_code, 200)
+        html = response.content.decode()
+        self.assertIn('id="configuration-tab-academic"', html)
+        self.assertIn('id="configuration-tab-system"', html)
+        self.assertIn('id="configuration-tab-advanced"', html)
+        self.assertContains(
+            response,
+            'id="configuration-panel-academic" role="tabpanel"',
+        )
+        self.assertContains(
+            response,
+            'id="configuration-panel-system" role="tabpanel" '
+            'aria-labelledby="configuration-tab-system" tabindex="0" hidden '
+            'class="hidden',
+        )
+        self.assertContains(
+            response,
+            'id="configuration-panel-advanced" role="tabpanel" '
+            'aria-labelledby="configuration-tab-advanced" tabindex="0" hidden '
+            'class="hidden',
+        )
+        self.assertContains(response, 'aria-label="Configuration sections"')
+        self.assertContains(response, 'data-configuration-tab')
+        self.assertContains(response, "ArrowRight")
+        self.assertContains(response, "ArrowLeft")
+        self.assertContains(response, "Student ID Export")
+        self.assertContains(response, "Operational Escalation Settings")
+        academic_panel = html.split(
+            '<section id="configuration-panel-academic"', maxsplit=1
+        )[1].split("</section>", maxsplit=1)[0]
+        system_panel = html.split(
+            '<section id="configuration-panel-system"', maxsplit=1
+        )[1].split("</section>", maxsplit=1)[0]
+        self.assertIn("Academic Year Management", academic_panel)
+        self.assertIn("Academic Terms Management", academic_panel)
+        self.assertNotIn("Academic Year Management", system_panel)
+        self.assertNotIn("Academic Terms Management", system_panel)
+        self.assertIn("SMS Notifications", system_panel)
+
     def test_admin_can_preview_group_sms_without_creating_campaign(self):
         house = House.objects.create(name="Group SMS Preview House")
         dormitory = Dormitory.objects.create(
