@@ -67,4 +67,3 @@ def reset_connections_and_schema_on_task_postrun(**kwargs):
         except ImportError:
             pass
     close_old_connections()
-

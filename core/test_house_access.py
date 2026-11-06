@@ -2,7 +2,16 @@ from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
 
-from core.models import Dormitory, House, HouseMaster, StaffRole, UserProfile
+from core.models import (
+    ClassGroup,
+    Dormitory,
+    House,
+    HouseMaster,
+    Programme,
+    StaffRole,
+    Student,
+    UserProfile,
+)
 
 
 User = get_user_model()
@@ -66,6 +75,34 @@ class HouseOverviewAccessTests(TestCase):
                 response = self.client.get(reverse("core:house_list"))
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, "Northfield House")
+
+    def test_house_overview_counts_boarders_by_form(self):
+        programme = Programme.objects.create(name="Housing Science", code="HS")
+        for form_number in (1, 2, 3):
+            class_group = ClassGroup.objects.create(
+                name=f"{form_number}A1",
+                programme=programme,
+            )
+            Student.objects.create(
+                admission_no=f"HOUSING-{form_number}",
+                index_number=f"HOUSING-IDX-{form_number}",
+                full_name=f"Housing Student {form_number}",
+                gender=Student.Gender.MALE,
+                programme=programme,
+                class_group=class_group,
+                residency=Student.ResidencyStatus.BOARDING,
+                house=self.house,
+                dormitory=self.house.dormitories.get(),
+            )
+        self.client.force_login(self.admin_user)
+
+        response = self.client.get(reverse("core:house_list"))
+
+        self.assertEqual(response.status_code, 200)
+        dormitory = response.context["houses"][0].dormitories.all()[0]
+        self.assertEqual(dormitory.form1_count, 1)
+        self.assertEqual(dormitory.form2_count, 1)
+        self.assertEqual(dormitory.form3_count, 1)
 
     def test_other_staff_roles_cannot_open_house_overview(self):
         for user in (

@@ -167,16 +167,27 @@
   <!-- ========================================================== -->
   <!-- CARD GRID — approval-optimized (wrap for HTMX swaps)       -->
   <!-- ========================================================== -->
-  <div id="approvals-card-grid-wrapper" class="space-y-3">
+  <form method="post" action="{% url 'core:exeat_bulk_approve' %}">
+    {% csrf_token %}
+    <div class="flex items-center gap-2 mb-3">
+      <button type="submit" class="inline-flex min-h-10 items-center px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs">Bulk Approve Selected</button>
+    </div>
+    <div id="approvals-card-grid-wrapper" class="space-y-3">
+    {% if exeats %}
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
+      {% for exeat in exeats %}
+        <div x-data="{ openReject{{ forloop.counter }}: false }"
+             class="bg-white border border-slate-200/90 rounded-xl shadow-xs overflow-hidden flex flex-col">
 
-  {% if exeats %}
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3">
-    {% for exeat in exeats %}
-      <div x-data="{ openReject{{ forloop.counter }}: false }"
-           class="bg-white border border-slate-200/90 rounded-xl shadow-xs overflow-hidden flex flex-col">
+          <div class="px-4 py-2 bg-slate-50 border-b border-slate-100 flex items-center gap-2">
+            <label class="inline-flex items-center gap-2 text-[10px] font-bold text-slate-500 uppercase">
+              <input type="checkbox" name="exeat_ids" value="{{ exeat.id }}" class="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500">
+              Select for bulk approval
+            </label>
+          </div>
 
-        <!-- Card header: student profile row + SLA-age badge -->
-        <div class="p-4 pb-3 border-b border-slate-100 flex items-start gap-3 bg-gradient-to-b from-amber-50/40 to-white">
+          <!-- Card header: student profile row + SLA-age badge -->
+          <div class="p-4 pb-3 border-b border-slate-100 flex items-start gap-3 bg-gradient-to-b from-amber-50/40 to-white">
           <div class="relative">
             <div class="w-11 h-11 rounded-xl bg-gradient-to-br from-slate-500 to-slate-700
                 text-white font-extrabold flex items-center justify-center text-sm shadow-sm">
@@ -197,6 +208,12 @@
                   </span>
                   {% if exeat.student.dormitory %}· Block {{ exeat.student.dormitory.name }}{% endif %}
                   {% if exeat.student.class_group %}· {{ exeat.student.class_group.name }}{% endif %}
+                  {% if exeat.is_high_risk %}
+                    <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-rose-100 text-rose-800 uppercase tracking-wide">⚠️ High Risk</span>
+                  {% endif %}
+                  {% if exeat.has_placement_gap %}
+                    <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-100 text-amber-800 uppercase tracking-wide">📌 Placement Gap</span>
+                  {% endif %}
                 </div>
               </div>
               <!-- SLA age chip -->
@@ -371,33 +388,31 @@
       </div>
     {% endfor %}
     </div>
-
-  {% else %}
-    <!-- Empty state: nothing pending for this user -->
-    <div class="bg-white border border-dashed border-slate-300 rounded-xl p-8 sm:p-10 text-center">
-      <div class="w-14 h-14 mx-auto rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center mb-3 border border-emerald-200">
-        <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-        </svg>
+    {% else %}
+      <div class="bg-white border border-dashed border-slate-300 rounded-xl p-8 sm:p-10 text-center">
+        <div class="w-14 h-14 mx-auto rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center mb-3 border border-emerald-200">
+          <svg class="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
+          </svg>
+        </div>
+        <h3 class="font-extrabold text-slate-900 tracking-tight">Desk is clear — great job!</h3>
+        <p class="text-xs text-slate-500 mt-1 max-w-md mx-auto">
+          No pending sign-offs in your jurisdiction right now.
+          {% if query or selected_house %}(Try clearing filters above.){% endif %}
+        </p>
+        <div class="mt-4 flex items-center justify-center gap-2 flex-wrap">
+          <a href="{% url 'core:exeat_approvals' %}"
+             class="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-medium transition shadow-2xs">
+            Clear all filters
+          </a>
+          <a href="{% url 'core:exeat_list' %}"
+             class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-semibold transition shadow-xs">
+            Go to full Exeat Register →
+          </a>
+        </div>
       </div>
-      <h3 class="font-extrabold text-slate-900 tracking-tight">Desk is clear — great job!</h3>
-      <p class="text-xs text-slate-500 mt-1 max-w-md mx-auto">
-        No pending sign-offs in your jurisdiction right now.
-        {% if query or selected_house %}(Try clearing filters above.){% endif %}
-      </p>
-      <div class="mt-4 flex items-center justify-center gap-2 flex-wrap">
-        <a href="{% url 'core:exeat_approvals' %}"
-           class="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-medium transition shadow-2xs">
-          Clear all filters
-        </a>
-        <a href="{% url 'core:exeat_list' %}"
-           class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-semibold transition shadow-xs">
-          Go to full Exeat Register →
-        </a>
-      </div>
-    </div>
-  {% endif %}
-
+    {% endif %}
   </div><!-- /#approvals-card-grid-wrapper -->
+  </form>
 </div>
 {% endblock %}

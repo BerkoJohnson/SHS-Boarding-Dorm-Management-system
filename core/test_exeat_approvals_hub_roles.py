@@ -5,8 +5,11 @@ Regression under test: ``get_exeat_queue_stats`` passed a ``Q`` object into
 which PostgreSQL rejects, so the hub 500ed for exactly the accounts that run it.
 """
 
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from core.models import (
@@ -18,6 +21,7 @@ from core.models import (
     House,
     HouseMaster,
     Programme,
+    SMSDelivery,
     StaffRole,
     Student,
     get_user_profile,
@@ -125,6 +129,15 @@ class ApprovalsHubApproverRoleTests(ApprovalsHubFixture, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, self.exeat.exeat_number)
 
+    def test_approvals_hub_shows_its_empty_state(self):
+        self.exeat.delete()
+        self.log_in("hub_empty_state_admin", StaffRole.ADMIN)
+
+        response = self.client.get("/exeats/pending-approvals/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Desk is clear")
+
 
 class ApprovalsHubOverdueScopingTests(ApprovalsHubFixture, TestCase):
     """The overdue-returns card keeps school-wide authority, house masters see their own."""
@@ -181,3 +194,61 @@ class ApprovalsHubOverdueScopingTests(ApprovalsHubFixture, TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["stats"]["overdue_returns"], 1)
+
+
+class ExeatBulkApproveTests(ApprovalsHubFixture, TestCase):
+    @patch("core.views.enqueue_exeat_event_sms")
+    def test_bulk_approval_records_approver_and_creates_gate_movement(self, enqueue_sms):
+        user = self.log_in("bulk_approver", StaffRole.HOUSEMASTER, house=self.house)
+
+        response = self.client.post(
+            reverse("core:exeat_bulk_approve"),
+            {"exeat_ids": [str(self.exeat.pk)]},
+        )
+
+        self.assertRedirects(response, reverse("core:exeat_approvals"))
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.APPROVED)
+        self.assertEqual(self.exeat.approved_by.user, user)
+        self.assertEqual(self.exeat.approved_by_user, user)
+        self.assertTrue(ExeatMovement.objects.filter(exeat=self.exeat).exists())
+        enqueue_sms.assert_called_once_with(
+            self.exeat,
+            SMSDelivery.EventType.APPROVED,
+        )
+
+    def test_bulk_approval_skips_emergency_requests(self):
+        self.exeat.exeat_type = Exeat.ExeatType.EMERGENCY
+        self.exeat.save(update_fields=["exeat_type"])
+        self.log_in("bulk_emergency_approver", StaffRole.HOUSEMASTER, house=self.house)
+
+        response = self.client.post(
+            reverse("core:exeat_bulk_approve"),
+            {"exeat_ids": [str(self.exeat.pk)]},
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.PENDING)
+        self.assertContains(response, "emergency request(s) were skipped")
+
+    def test_bulk_approval_respects_guardian_rejection(self):
+        self.exeat.guardian_decision = Exeat.GuardianDecision.REJECTED
+        self.exeat.save(update_fields=["guardian_decision"])
+        self.log_in(
+            "bulk_guardian_rejection",
+            StaffRole.HOUSEMASTER,
+            house=self.house,
+        )
+
+        response = self.client.post(
+            reverse("core:exeat_bulk_approve"),
+            {"exeat_ids": [str(self.exeat.pk)]},
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.PENDING)
+        self.assertContains(response, "guardian rejected them")

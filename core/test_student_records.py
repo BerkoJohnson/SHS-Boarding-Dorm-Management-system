@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from django.urls import reverse
@@ -96,6 +98,18 @@ class StudentRecordViewTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.context["student"], self.student)
                 self.assertContains(response, "View full record")
+
+    @patch("core.views.feature_enabled", return_value=False)
+    def test_student_record_hides_id_card_action_when_feature_is_disabled(self, _enabled):
+        self.client.force_login(self.admin)
+
+        response = self.client.get(
+            reverse("core:student_record", args=[self.student.pk])
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["student_id_cards_enabled"])
+        self.assertNotContains(response, "Print ID Card")
 
     def test_housemaster_cannot_open_student_from_another_house(self):
         self.client.force_login(self.housemaster)

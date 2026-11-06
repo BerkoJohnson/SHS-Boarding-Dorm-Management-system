@@ -274,6 +274,16 @@ class StudentRegistryTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, student.full_name)
 
+    @patch("core.views.feature_enabled", return_value=False)
+    def test_registry_hides_id_card_action_when_feature_is_disabled(self, _enabled):
+        self.create_boarding_student("NO-ID-CARD-001")
+
+        response = self.client.get(reverse("core:student_registry"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["student_id_cards_enabled"])
+        self.assertNotContains(response, ">ID Card</a>")
+
     def test_registry_search_requires_two_characters_and_returns_htmx_partial(self):
         student = self.create_boarding_student("HTMX-001", full_name="Htmx Student")
 

@@ -33,7 +33,7 @@ from django.contrib.auth import logout
 from django.contrib import messages
 from django.views.decorators.cache import never_cache
 from django.utils.http import url_has_allowed_host_and_scheme
-from tenancy.entitlements import tenant_feature_required
+from tenancy.entitlements import feature_enabled, tenant_feature_required
 from .models import (
     Student,
     Exeat,
@@ -665,6 +665,88 @@ def exeat_list_view(request):
 @login_required
 @role_required(*EXEAT_APPROVAL_ROLES)
 @tenant_feature_required("exeat_gate")
+@require_POST
+def exeat_bulk_approve_view(request):
+    """
+    Handle batch approval for multiple pending exeat requests.
+    Only routine (non-Emergency) requests that pass jurisdiction checks are approved.
+    """
+    exeat_ids = request.POST.getlist("exeat_ids")
+    if not exeat_ids:
+        messages.info(request, "No requests selected for bulk approval.")
+        return redirect("core:exeat_approvals")
+
+    count = 0
+    errors = 0
+    skipped_emergency = 0
+    skipped_guardian_rejection = 0
+
+    for exeat_id in exeat_ids:
+        try:
+            with transaction.atomic():
+                exeat = (
+                    get_approvable_pending_for_user(request.user)
+                    .select_for_update(of=("self",))
+                    .filter(pk=exeat_id)
+                    .select_related("student", "student__house", "approved_by")
+                    .first()
+                )
+                if exeat is None:
+                    continue
+                if exeat.exeat_type == Exeat.ExeatType.EMERGENCY:
+                    skipped_emergency += 1
+                    continue
+                if guardian_rejected(exeat):
+                    skipped_guardian_rejection += 1
+                    continue
+
+                if not exeat.approved_by or not (
+                    exeat.approved_by.house_id
+                    == (exeat.student.house_id if exeat.student else None)
+                    or exeat.approved_by.is_senior_housemaster
+                ):
+                    current_hm = getattr(request.user, "housemaster", None)
+                    if current_hm is None:
+                        current_hm = HouseMaster.objects.filter(
+                            Q(staff_id__iexact=request.user.username)
+                            | Q(full_name__icontains=request.user.username)
+                        ).first()
+
+                    student_house_id = exeat.student.house_id if exeat.student else None
+                    if current_hm is not None and (
+                        current_hm.is_senior_housemaster
+                        or current_hm.house_id == student_house_id
+                    ):
+                        exeat.approved_by = current_hm
+
+                exeat.approved_by_user = request.user
+                exeat.status = Exeat.Status.APPROVED
+                exeat.save()
+                ExeatMovement.objects.get_or_create(exeat=exeat)
+                enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.APPROVED)
+                count += 1
+        except (ValidationError, IntegrityError):
+            errors += 1
+
+    msg = f"Successfully approved {count} exeat request(s)."
+    if skipped_emergency:
+        msg += f" {skipped_emergency} emergency request(s) were skipped (require individual review)."
+    if skipped_guardian_rejection:
+        msg += f" {skipped_guardian_rejection} request(s) were not approved because the guardian rejected them."
+    if errors:
+        msg += f" {errors} request(s) could not be approved because validation failed or an active pass already exists."
+
+    if count > 0:
+        messages.success(request, msg)
+    else:
+        messages.warning(request, msg)
+
+    return redirect("core:exeat_approvals")
+
+
+@login_required
+@role_required(*EXEAT_APPROVAL_ROLES)
+@tenant_feature_required("exeat_gate")
 def exeat_approvals_hub_view(request):
     """
     Phase 4.1: Dedicated PENDING APPROVALS HUB view (optimized workflow surface
@@ -732,6 +814,12 @@ def exeat_approvals_hub_view(request):
     # tackle the longest-waiting queue items first.)
     exeats = exeats.order_by("created_at")
 
+    now = timezone.now()
+    for exeat in exeats:
+        # High risk: departure scheduled in the past or within 2 hours
+        exeat.is_high_risk = exeat.expected_departure <= now or (exeat.expected_departure - now).total_seconds() < 7200
+        exeat.has_placement_gap = not exeat.student.house_id or not exeat.student.dormitory_id
+
     # Step 5: Hub header stats (run aggregations against filtered queue so
     # the KPI cards reflect the current subset the user is looking at)
     stats = get_exeat_queue_stats(exeats, request.user)
@@ -792,6 +880,30 @@ def house_list_view(request):
             filter=Q(
                 boarders__residency=boarding,
                 boarders__status__in=active_statuses,
+            ),
+        ),
+        form1_count=Count(
+            "boarders",
+            filter=Q(
+                boarders__residency=boarding,
+                boarders__status__in=active_statuses,
+                boarders__class_group__name__istartswith="1",
+            ),
+        ),
+        form2_count=Count(
+            "boarders",
+            filter=Q(
+                boarders__residency=boarding,
+                boarders__status__in=active_statuses,
+                boarders__class_group__name__istartswith="2",
+            ),
+        ),
+        form3_count=Count(
+            "boarders",
+            filter=Q(
+                boarders__residency=boarding,
+                boarders__status__in=active_statuses,
+                boarders__class_group__name__istartswith="3",
             ),
         ),
         unassigned_room_boarders=Count(
@@ -1056,6 +1168,7 @@ def student_registry_view(request):
         ),
         "search_too_short": 0 < len(query) < 2,
         "active_filters_count": sum(bool(value) for value in filter_values.values()),
+        "student_id_cards_enabled": feature_enabled("student_id_cards"),
     }
     template = (
         "core/students/partials/registry_table.html"
@@ -1389,6 +1502,7 @@ def student_record_view(request, student_pk):
             entry__student=student,
             status=RollCallAbsenceFollowUp.Status.PENDING,
         ).count(),
+        "student_id_cards_enabled": feature_enabled("student_id_cards"),
     }
     return render(request, "core/students/record.html", context)
 

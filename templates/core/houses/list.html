@@ -146,6 +146,11 @@
                         <div class="flex items-start justify-between gap-2">
                           <div>
                             <p class="text-sm font-semibold text-slate-800">{{ dorm.name }}</p>
+                            <div class="flex gap-1.5 mt-0.5">
+                              <span class="text-[10px] px-1 rounded bg-slate-100 text-slate-600 font-medium">F1: {{ dorm.form1_count }}</span>
+                              <span class="text-[10px] px-1 rounded bg-slate-100 text-slate-600 font-medium">F2: {{ dorm.form2_count }}</span>
+                              <span class="text-[10px] px-1 rounded bg-slate-100 text-slate-600 font-medium">F3: {{ dorm.form3_count }}</span>
+                            </div>
                             <p class="text-xs text-slate-500">{{ dorm.get_gender_display }}</p>
                           </div>
                           <span class="shrink-0 text-xs font-semibold {% if dorm.is_over_capacity %}text-rose-700{% elif dorm.occupancy_rate >= 90 %}text-amber-700{% else %}text-slate-600{% endif %}">{{ dorm.boarder_count }} / {{ dorm.authorized_capacity }}</span>

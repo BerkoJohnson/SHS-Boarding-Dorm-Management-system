@@ -21,6 +21,11 @@ urlpatterns = [
         name="exeat_review",
     ),
     path(
+        "exeats/bulk-approve/",
+        views.exeat_bulk_approve_view,
+        name="exeat_bulk_approve",
+    ),
+    path(
         "exeats/<uuid:pk>/action/<str:action>/",
         views.exeat_action_view,
         name="exeat_action",

@@ -112,3 +112,19 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   panel and the system panel starts hidden with both the `hidden` attribute and utility.
   The focused `test_configuration_hub_groups_controls_into_accessible_tabs` passed after
   this guard was added (1 test, 2026-11-06).
+
+## Exeat approvals and student administration
+
+- `core:exeat_bulk_approve` approves only currently pending requests in the user's
+  approvable queryset. It refuses general emergencies and guardian-rejected requests,
+  records the named actor/signatory, creates the gate movement, and queues the approval
+  SMS; individual approval remains the source for its state-machine guards.
+- `core/management/commands/retry_stuck_sms.py` is a manual, tenant-scoped outbox retry
+  command with dry-run and age options. Preserve `CELERY_BEAT_SCHEDULE` in settings;
+  `schoolsystem/celery.py` should not replace it.
+- Student ID links are rendered from `feature_enabled("student_id_cards")`, not a tenant
+  model attribute. House dormitory form counts use boarding students in active statuses.
+- **Verified 2026-11-06:** 112 tests passed across
+  `core.test_exeat_approvals_hub_roles`, `core.test_retry_stuck_sms`,
+  `core.test_guardian_exeat_decision`, `core.test_student_records`,
+  `core.test_student_registry`, and `core.test_house_access`; `manage.py check` was clean.
