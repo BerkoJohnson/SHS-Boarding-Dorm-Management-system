@@ -762,6 +762,28 @@ class ExeatCreateViewTests(TestCase):
         self.assertContains(detail, 'Movement Reconciliation')
         self.assertContains(detail, 'Student confirmed they did not leave campus.')
 
+    def test_reconciliation_form_disables_and_clears_times_for_unused_pass(self):
+        self.user.is_superuser = True
+        self.user.save(update_fields=['is_superuser'])
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.boarder,
+            exeat_type=Exeat.ExeatType.TOWN,
+            expected_departure=now - timezone.timedelta(hours=3),
+            expected_return=now - timezone.timedelta(hours=1),
+            destination='Town',
+            reason='Errand',
+            status=Exeat.Status.APPROVED,
+            approved_by=self.housemaster,
+        )
+
+        response = self.client.get(f'/exeats/{exeat.pk}/reconcile/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "outcome: 'unused'")
+        self.assertContains(response, 'clearUnusedTimes()')
+        self.assertEqual(response.content.count(b":disabled="), 2)
+
     def test_reconciled_student_out_can_be_logged_back_in_without_fake_departure(self):
         self.user.is_superuser = True
         self.user.save(update_fields=['is_superuser'])

@@ -16,7 +16,10 @@
         </p>
     </div>
 
-    <form method="post" class="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+    <form method="post"
+          x-data="{ outcome: '{{ form.outcome.value|default:'unused'|escapejs }}', clearUnusedTimes() { if (this.outcome === 'unused') { this.$refs.departure.value = ''; this.$refs.returnTime.value = ''; } } }"
+          x-init="$nextTick(() => clearUnusedTimes())"
+          class="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
         {% csrf_token %}
         {% if form.non_field_errors %}
         <div class="rounded-lg bg-rose-50 border border-rose-200 p-3 text-sm text-rose-800">

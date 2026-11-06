@@ -405,19 +405,25 @@ class ExeatReconciliationForm(forms.ModelForm):
         widgets = {
             "outcome": forms.Select(
                 attrs={
-                    "class": "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    "class": "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm",
+                    "x-model": "outcome",
+                    "@change": "clearUnusedTimes()",
                 }
             ),
             "actual_departure": forms.DateTimeInput(
                 attrs={
                     "type": "datetime-local",
                     "class": "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm",
+                    "x-ref": "departure",
+                    ":disabled": "outcome === 'unused'",
                 }
             ),
             "actual_return": forms.DateTimeInput(
                 attrs={
                     "type": "datetime-local",
                     "class": "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm",
+                    "x-ref": "returnTime",
+                    ":disabled": "outcome === 'unused'",
                 }
             ),
             "reason": forms.Textarea(
