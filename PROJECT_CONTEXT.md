@@ -205,3 +205,56 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   `core.test_exeat_approvals_hub_roles`, `core.test_retry_stuck_sms`,
   `core.test_guardian_exeat_decision`, `core.test_student_records`,
   `core.test_student_registry`, and `core.test_house_access`; `manage.py check` was clean.
+
+## Student promotion preview and confirmation
+
+- `templates/core/students/promotion.html` presents the cohort summary and accessible
+  roster table. `StudentPromotionForm` rejects completed academic years and incompatible
+  target programmes before a preview can be confirmed.
+- `student_promotion_view` signs a 20-minute preview token bound to the acting user,
+  academic year, source/target classes, and a digest of enrolled student IDs.
+  `promote_student_cohort` checks that digest against the locked cohort before writing
+  progression records; a changed cohort must be previewed again.
+- Focused coverage: `core.test_student_progression.StudentProgressionTests` promotion
+  preview/confirmation, invalid token, roster changes, programme/year validation,
+  SHS-level rules, completion year, and role access.
+- **Verified 2026-11-06:** all 8 focused promotion tests passed against an isolated
+  PostgreSQL test database; Python compilation, `manage.py check`, and `git diff --check`
+  passed.
+
+## Roll-call bulk present action
+
+- `core/services/roll_call.py` `mark_all_present` marks unmarked entries and eligible
+  absent entries present. It preserves excused statuses and unresolved gate
+  discrepancies; absent-related conduct corrections continue through
+  `update_entry_status`.
+- The web action and API both use this shared service. The web action wording and
+  success message describe the eligible statuses.
+- Focused coverage: the web regression in `core.tests.RollCallAndGateTests` and API
+  coverage in `core.api.tests.test_roll_call`. Run them with
+  `manage.py test core.tests.RollCallAndGateTests.test_roll_call_mark_all_present_marks_unmarked_and_preserves_exeat core.api.tests.test_roll_call --settings=<isolated settings> --noinput`,
+  using a unique test database as described in §6.
+- **Verified 2026-11-06:** 13 roll-call API tests and the web bulk-action regression
+  passed against a uniquely named isolated PostgreSQL test database; Django system
+  checks passed.
+
+## Application UI build and guardian broadcast confirmation
+
+- The application stylesheet is built from `tailwind.config.js` and
+  `static/src/input.css` into `static/css/output.css` with `npm run build` (Tailwind
+  3.4.19). The public website uses its separate `tailwind.site.config.js` and
+  `static/src/site.css`; do not rebuild that output for application-template changes.
+- Keep template utility names and missing brand shades represented in the v3 config
+  before rebuilding. Four focusable list links use the supported
+  `focus-visible:outline` styling; the unsupported `outline-inset` token was removed.
+- `templates/core/reports/group_sms.html` confirms an emergency broadcast before its
+  POST. Server-side authorization, quota, opt-out, and review safeguards remain in
+  `group_sms_view` and `core/services/group_sms.py`.
+- `templates/base.html` declares `title`, `extra_head`, `content`, and `extra_scripts`,
+  but not `page_title`. App templates retain their own visible headings and should
+  override `title` for document titles.
+- Icons are inline SVG; this repository has no SVG sprite or sprite generator.
+- **Verified 2026-11-06:** `npm run build` emitted the identified shadow, spacing,
+  blur, scale, width, brand, and focus-outline rules. The isolated
+  `EmergencyBroadcastPageTests.test_a_senior_housemaster_can_open_the_broadcast_page`
+  passed; `git diff --check` passed.

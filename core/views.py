@@ -26,6 +26,7 @@ from django.db.models import BooleanField, Count, F, Prefetch, Q, Sum, Value
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.core import signing
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth import views as auth_views
 from django.views.decorators.csrf import ensure_csrf_cookie
@@ -124,7 +125,10 @@ from .permissions import (
     get_house_scope,
     get_gate_house_scope,
 )
-from .services.student_progression import promote_student_cohort
+from .services.student_progression import (
+    promote_student_cohort,
+    student_cohort_digest,
+)
 from .services.roll_call import (
     create_roll_call_session,
     update_entry_status,
@@ -1244,15 +1248,44 @@ def student_registration_view(request, student_pk=None):
 @role_required(*STUDENT_MANAGEMENT_ROLES)
 def student_promotion_view(request):
     current_year = AcademicYear.objects.filter(is_current=True).first()
+    preview_token = ""
     if request.method == "POST":
         form = StudentPromotionForm(request.POST)
         if form.is_valid():
             try:
+                preview = signing.loads(
+                    request.POST.get("preview_token", ""),
+                    salt="core.student_promotion_preview",
+                    max_age=20 * 60,
+                )
+                expected_cohort_digest = (
+                    preview.get("cohort_digest") if isinstance(preview, dict) else None
+                )
+                if (
+                    not isinstance(preview, dict)
+                    or preview.get("academic_year")
+                    != str(form.cleaned_data["academic_year"].pk)
+                    or preview.get("source_class")
+                    != str(form.cleaned_data["source_class"].pk)
+                    or preview.get("target_class")
+                    != str(form.cleaned_data["target_class"].pk)
+                    or preview.get("user") != str(request.user.pk)
+                    or not isinstance(expected_cohort_digest, str)
+                ):
+                    raise ValueError(
+                        "This preview is invalid or expired. Review a new preview before promoting."
+                    )
                 promoted_count = promote_student_cohort(
                     academic_year=form.cleaned_data["academic_year"],
                     source_class=form.cleaned_data["source_class"],
                     target_class=form.cleaned_data["target_class"],
                     actor=request.user,
+                    expected_cohort_digest=expected_cohort_digest,
+                )
+            except signing.BadSignature:
+                form.add_error(
+                    None,
+                    "This preview is invalid or expired. Review a new preview before promoting.",
                 )
             except ValueError as error:
                 form.add_error(None, str(error))
@@ -1283,6 +1316,16 @@ def student_promotion_view(request):
             .select_related("programme", "house")
             .order_by("full_name", "admission_no")
         )
+        preview_token = signing.dumps(
+            {
+                "academic_year": str(form.cleaned_data["academic_year"].pk),
+                "source_class": str(form.cleaned_data["source_class"].pk),
+                "target_class": str(form.cleaned_data["target_class"].pk),
+                "cohort_digest": student_cohort_digest(preview_students),
+                "user": str(request.user.pk),
+            },
+            salt="core.student_promotion_preview",
+        )
     return render(
         request,
         "core/students/promotion.html",
@@ -1290,6 +1333,7 @@ def student_promotion_view(request):
             "form": form,
             "preview_students": preview_students,
             "preview_ready": preview_ready,
+            "preview_token": preview_token,
         },
     )
 
@@ -3692,7 +3736,7 @@ def roll_call_complete_session_view(request, session_pk):
 @role_required(*ROLL_CALL_ROLES)
 @tenant_feature_required("roll_call")
 def roll_call_mark_all_present_view(request, session_pk):
-    """Bulk action corrects explicitly absent students to PRESENT."""
+    """Bulk action marks unmarked and eligible absent students PRESENT."""
     session = get_object_or_404(
         filter_queryset_by_house(
             request.user, RollCallSession.objects.all(), "house_id"
@@ -3710,8 +3754,8 @@ def roll_call_mark_all_present_view(request, session_pk):
         return redirect(f"{reverse('core:roll_call_sessions')}?session_id={session.id}")
     messages.success(
         request,
-        f"Marked {count} eligible absent students present. Unmarked students, excused "
-        "statuses, and unresolved gate discrepancies were left unchanged; any linked "
+        f"Marked {count} unmarked or eligible absent students present. Excused "
+        "statuses and unresolved gate discrepancies were left unchanged; any linked "
         "conduct records were retained and marked corrected.",
     )
     return redirect(f"{reverse('core:roll_call_sessions')}?session_id={session.id}")

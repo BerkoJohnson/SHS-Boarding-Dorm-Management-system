@@ -36,3 +36,26 @@ def create_active_calendar(
         is_current=True,
     )
     return academic_year, academic_term
+
+
+def ensure_active_calendar(**kwargs):
+    """Return the active year/term pair, creating one only when none exists.
+
+    Saving an operational record (exeat, attendance, discipline, parent
+    communication) resolves the active calendar through
+    ``core.services.calendar_guard``, so every school fixture needs one. A test
+    that builds its own dated calendar *before* calling a shared factory keeps
+    it: this returns the existing pair instead of adding a second one, which
+    would otherwise change year/term listings and deactivate the fixture the
+    test still references.
+    """
+
+    active_year = AcademicYear.objects.filter(is_current=True).first()
+    if active_year is not None:
+        active_term = AcademicTerm.objects.filter(
+            academic_year=active_year,
+            is_current=True,
+        ).first()
+        if active_term is not None:
+            return active_year, active_term
+    return create_active_calendar(**kwargs)

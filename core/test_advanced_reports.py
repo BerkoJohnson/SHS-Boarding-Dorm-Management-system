@@ -46,6 +46,7 @@ class AdvancedReportsTests(TestCase):
         cls.academic_year = AcademicYear.objects.create(
             start_date=cls.start_date,
             end_date=cls.end_date,
+            is_current=True,
         )
         cls.term = AcademicTerm.objects.create(
             academic_year=cls.academic_year,

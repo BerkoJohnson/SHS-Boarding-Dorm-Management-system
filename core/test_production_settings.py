@@ -1,4 +1,5 @@
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -10,6 +11,84 @@ from schoolsystem.security import ContentSecurityPolicyReportOnlyMiddleware
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TEST_SECRET_KEY = "test-only-secret-key-for-production-settings-checks"
+
+_ENVIRONMENT_READ = re.compile(
+    r"""
+    (?:
+        os\.getenv | os\.environ\.get | os\.environ\.setdefault
+        | env_int | env_float | env_bool | env_str
+    ) \s* \( \s* ["']([A-Za-z_][A-Za-z0-9_]*)["']
+    |
+    os\.environ \s* \[ \s* ["']([A-Za-z_][A-Za-z0-9_]*)["'] \s* \]
+    """,
+    re.VERBOSE,
+)
+
+
+def environment_variables_used_by_settings():
+    """Every variable the settings modules read, discovered from their source.
+
+    Deriving this list is deliberate. The 2026-10-23 break was invisible
+    locally because ``settings.base`` loads the developer ``.env`` in the test
+    subprocess and filled ``EMAIL_BACKEND`` that CI never supplies; a hardcoded
+    list would go stale the same way the moment a new required setting is
+    added, and the next ambient-only pass would be just as silent.
+    """
+
+    names = set()
+    for module in ("base", "production", "build", "development"):
+        path = PROJECT_ROOT / "schoolsystem" / "settings" / f"{module}.py"
+        for match in _ENVIRONMENT_READ.finditer(path.read_text(encoding="utf-8")):
+            names.add(next(group for group in match.groups() if group))
+    # ``schoolsystem.wsgi`` selects a settings module with setdefault, so an
+    # empty value would be honoured instead of defaulted. Tests that care about
+    # it set or pop it explicitly.
+    names.discard("DJANGO_SETTINGS_MODULE")
+    return names
+
+
+CONTROLLED_ENVIRONMENT_VARIABLES = environment_variables_used_by_settings()
+
+# The inputs schoolsystem.settings.production needs in order to import at all.
+REQUIRED_PRODUCTION_VARIABLES = {
+    "ALLOWED_HOSTS": "school.example.org",
+    "CACHE_BACKEND": "django.core.cache.backends.redis.RedisCache",
+    "CACHE_LOCATION": "redis://localhost:6379/1",
+    "DATABASE_PROFILE": "neon",
+    "DJANGO_SECRET_KEY": TEST_SECRET_KEY,
+    "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+    "PGDATABASE": "neon_db",
+    "PGHOST": "neon.example.neon.tech",
+    "PGPASSWORD": "test-password",
+    "PGSSLMODE": "require",
+    "PGUSER": "neon_user",
+    "TENANCY_ENABLED": "false",
+}
+
+
+def host_independent_environment(**overrides):
+    """A subprocess environment that cannot borrow values from the host.
+
+    Every setting the modules read is blanked first. Blanking rather than
+    deleting is what makes this work: ``settings.base`` calls ``load_dotenv``,
+    which only fills names that are absent from the environment, so an empty
+    string keeps a developer's ``.env`` out of a run the way a CI checkout
+    (which has no ``.env``) already does.
+    """
+
+    environment = os.environ.copy()
+    for name in CONTROLLED_ENVIRONMENT_VARIABLES:
+        environment[name] = ""
+    environment.update(overrides)
+    return environment
+
+
+def production_environment(**overrides):
+    """``host_independent_environment`` plus the production import requirements."""
+
+    merged = dict(REQUIRED_PRODUCTION_VARIABLES)
+    merged.update(overrides)
+    return host_independent_environment(**merged)
 
 
 class ProductionSettingsTests(SimpleTestCase):
@@ -27,33 +106,27 @@ class ProductionSettingsTests(SimpleTestCase):
         cache_backend="django.core.cache.backends.redis.RedisCache",
         cache_location="redis://localhost:6379/1",
     ):
-        environment = os.environ.copy()
-        environment["DJANGO_SECRET_KEY"] = secret_key
-        environment["ALLOWED_HOSTS"] = allowed_hosts
-        environment["DATABASE_PROFILE"] = database_profile
-        environment["PGHOST"] = "neon.example.neon.tech"
-        environment["PGDATABASE"] = "neon_db"
-        environment["PGUSER"] = "neon_user"
-        environment["PGPASSWORD"] = "test-password"
-        environment["PGSSLMODE"] = pg_sslmode
-        environment["CACHE_BACKEND"] = cache_backend
-        environment["CACHE_LOCATION"] = cache_location
-        environment["EMAIL_BACKEND"] = "django.core.mail.backends.smtp.EmailBackend"
-        # Blank values keep settings.base from loading a developer's local
-        # .env values, so this test exercises the production defaults.
-        environment["SECURE_HSTS_SECONDS"] = ""
-        environment["SECURE_HSTS_INCLUDE_SUBDOMAINS"] = ""
-        environment["SECURE_HSTS_PRELOAD"] = ""
-        environment.pop("CSP_REPORT_URI", None)
+        overrides = {
+            "ALLOWED_HOSTS": allowed_hosts,
+            "CACHE_BACKEND": cache_backend,
+            "CACHE_LOCATION": cache_location,
+            "DATABASE_PROFILE": database_profile,
+            "DJANGO_SECRET_KEY": secret_key,
+            "PGSSLMODE": pg_sslmode,
+            "SECURE_HSTS_INCLUDE_SUBDOMAINS": "",
+            "SECURE_HSTS_PRELOAD": "",
+            "SECURE_HSTS_SECONDS": "",
+            "TENANCY_ENABLED": "false",
+        }
         if secure_hsts_seconds is not None:
-            environment["SECURE_HSTS_SECONDS"] = secure_hsts_seconds
+            overrides["SECURE_HSTS_SECONDS"] = secure_hsts_seconds
         if hsts_subdomains is not None:
-            environment["SECURE_HSTS_INCLUDE_SUBDOMAINS"] = hsts_subdomains
+            overrides["SECURE_HSTS_INCLUDE_SUBDOMAINS"] = hsts_subdomains
         if hsts_preload is not None:
-            environment["SECURE_HSTS_PRELOAD"] = hsts_preload
+            overrides["SECURE_HSTS_PRELOAD"] = hsts_preload
         if csp_report_uri is not None:
-            environment["CSP_REPORT_URI"] = csp_report_uri
-        environment["TENANCY_ENABLED"] = "false"
+            overrides["CSP_REPORT_URI"] = csp_report_uri
+        environment = production_environment(**overrides)
         return subprocess.run(
             [
                 sys.executable,
@@ -65,7 +138,8 @@ class ProductionSettingsTests(SimpleTestCase):
                 "print(settings.CSP_REPORT_ONLY_POLICY); "
                 "print('Content-Security-Policy-Report-Only'); "
                 "print('schoolsystem.security.ContentSecurityPolicyReportOnlyMiddleware' "
-                "in settings.MIDDLEWARE)",
+                "in settings.MIDDLEWARE); "
+                "print(settings.DATABASE_PROFILE)",
             ],
             cwd=PROJECT_ROOT,
             env=environment,
@@ -109,19 +183,9 @@ class ProductionSettingsTests(SimpleTestCase):
                 "print(os.environ['DJANGO_SETTINGS_MODULE'])",
             ],
             cwd=PROJECT_ROOT,
-            env={
-                **os.environ,
-                "DJANGO_SECRET_KEY": TEST_SECRET_KEY,
-                "ALLOWED_HOSTS": "school.example.org",
-                "DATABASE_PROFILE": "neon",
-                "PGHOST": "neon.example.neon.tech",
-                "PGDATABASE": "neon_db",
-                "PGUSER": "neon_user",
-                "PGPASSWORD": "test-password",
-                "PGSSLMODE": "require",
-                "CACHE_BACKEND": "django.core.cache.backends.redis.RedisCache",
-                "CACHE_LOCATION": "redis://localhost:6379/1",
-            },
+            env=production_environment(
+                DJANGO_SETTINGS_MODULE="schoolsystem.settings.development",
+            ),
             capture_output=True,
             text=True,
             check=False,
@@ -165,22 +229,8 @@ class ProductionSettingsTests(SimpleTestCase):
         self.assertIn("explicit CACHE_BACKEND and CACHE_LOCATION", result.stderr)
 
     def test_production_settings_reject_console_email_backend(self):
-        environment = os.environ.copy()
-        environment.update(
-            {
-                "DJANGO_SECRET_KEY": TEST_SECRET_KEY,
-                "ALLOWED_HOSTS": "school.example.org",
-                "DATABASE_PROFILE": "neon",
-                "PGHOST": "neon.example.neon.tech",
-                "PGDATABASE": "neon_db",
-                "PGUSER": "neon_user",
-                "PGPASSWORD": "test-password",
-                "PGSSLMODE": "require",
-                "CACHE_BACKEND": "django.core.cache.backends.redis.RedisCache",
-                "CACHE_LOCATION": "redis://localhost:6379/1",
-                "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
-                "TENANCY_ENABLED": "false",
-            }
+        environment = production_environment(
+            EMAIL_BACKEND="django.core.mail.backends.console.EmailBackend",
         )
 
         result = subprocess.run(
@@ -215,20 +265,10 @@ class ProductionSettingsTests(SimpleTestCase):
                 "['django_pgschemas.routers.TenantAppsRouter']",
             ],
             cwd=PROJECT_ROOT,
-            env={
-                **os.environ,
-                "DJANGO_SECRET_KEY": TEST_SECRET_KEY,
-                "ALLOWED_HOSTS": "",
-                "TENANCY_ENABLED": "true",
-                "DATABASE_PROFILE": "neon",
-                "PGHOST": "neon.example.neon.tech",
-                "PGDATABASE": "neon_db",
-                "PGUSER": "neon_user",
-                "PGPASSWORD": "test-password",
-                "PGSSLMODE": "require",
-                "CACHE_BACKEND": "django.core.cache.backends.redis.RedisCache",
-                "CACHE_LOCATION": "redis://localhost:6379/1",
-            },
+            env=production_environment(
+                ALLOWED_HOSTS="",
+                TENANCY_ENABLED="true",
+            ),
             capture_output=True,
             text=True,
             check=False,
@@ -245,20 +285,10 @@ class ProductionSettingsTests(SimpleTestCase):
                 "assert settings.ALLOWED_HOSTS == ['*'], settings.ALLOWED_HOSTS",
             ],
             cwd=PROJECT_ROOT,
-            env={
-                **os.environ,
-                "DJANGO_SECRET_KEY": TEST_SECRET_KEY,
-                "ALLOWED_HOSTS": "acme.example.org,portal.example.org",
-                "TENANCY_ENABLED": "true",
-                "DATABASE_PROFILE": "neon",
-                "PGHOST": "neon.example.neon.tech",
-                "PGDATABASE": "neon_db",
-                "PGUSER": "neon_user",
-                "PGPASSWORD": "test-password",
-                "PGSSLMODE": "require",
-                "CACHE_BACKEND": "django.core.cache.backends.redis.RedisCache",
-                "CACHE_LOCATION": "redis://localhost:6379/1",
-            },
+            env=production_environment(
+                ALLOWED_HOSTS="acme.example.org,portal.example.org",
+                TENANCY_ENABLED="true",
+            ),
             capture_output=True,
             text=True,
             check=False,
@@ -266,15 +296,19 @@ class ProductionSettingsTests(SimpleTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_production_settings_reject_the_local_database_profile(self):
+    def test_production_settings_force_the_neon_database_profile(self):
+        # production.py pins DATABASE_PROFILE to neon before it reads the
+        # environment, so a deployment that still carries DATABASE_PROFILE=local
+        # cannot make production use the local database. The profile is not a
+        # supported production knob; this asserts the pin rather than a rejection.
         result = self.run_settings_import(
             secret_key=TEST_SECRET_KEY,
             allowed_hosts="school.example.org",
             database_profile="local",
         )
 
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Production requires DATABASE_PROFILE=neon", result.stderr)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip().splitlines()[-1], "neon")
 
     def test_production_settings_require_an_explicit_secure_tls_mode(self):
         result = self.run_settings_import(
@@ -378,14 +412,13 @@ class ProductionSettingsTests(SimpleTestCase):
                 "assert db['OPTIONS']['sslmode'] == 'require'",
             ],
             cwd=PROJECT_ROOT,
-            env={
-                **os.environ,
-                "DATABASE_PROFILE": "neon",
-                "PGHOST": "neon.example.neon.tech",
-                "PGDATABASE": "neon_db",
-                "PGUSER": "neon_user",
-                "PGPASSWORD": "test-password",
-            },
+            env=host_independent_environment(
+                DATABASE_PROFILE="neon",
+                PGHOST="neon.example.neon.tech",
+                PGDATABASE="neon_db",
+                PGUSER="neon_user",
+                PGPASSWORD="test-password",
+            ),
             capture_output=True,
             text=True,
             check=False,
@@ -406,20 +439,19 @@ class ProductionSettingsTests(SimpleTestCase):
                 "assert 'sslmode' not in db['OPTIONS']",
             ],
             cwd=PROJECT_ROOT,
-            env={
-                **os.environ,
-                "DATABASE_PROFILE": "local",
-                "DB_NAME": "local_db",
-                "DB_USER": "local_user",
-                "DB_PASSWORD": "local-password",
-                "DB_HOST": "localhost",
-                "DB_PORT": "5433",
-                "DB_SSLMODE": "",
-                "PGHOST": "neon.example.neon.tech",
-                "PGDATABASE": "neon_db",
-                "PGUSER": "neon_user",
-                "PGPASSWORD": "test-password",
-            },
+            env=host_independent_environment(
+                DATABASE_PROFILE="local",
+                DB_NAME="local_db",
+                DB_USER="local_user",
+                DB_PASSWORD="local-password",
+                DB_HOST="localhost",
+                DB_PORT="5433",
+                DB_SSLMODE="",
+                PGHOST="neon.example.neon.tech",
+                PGDATABASE="neon_db",
+                PGUSER="neon_user",
+                PGPASSWORD="test-password",
+            ),
             capture_output=True,
             text=True,
             check=False,
@@ -428,16 +460,16 @@ class ProductionSettingsTests(SimpleTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_neon_object_storage_uses_private_path_style_s3(self):
-        environment = {
-            **os.environ,
-            "DJANGO_SETTINGS_MODULE": "schoolsystem.settings.development",
-            "MEDIA_STORAGE_BACKEND": "neon_s3",
-            "NEON_STORAGE_BUCKET": "school-uploads",
-            "AWS_ENDPOINT_URL_S3": "https://branch.storage.example.neon.tech",
-            "AWS_REGION": "us-east-2",
-            "AWS_ACCESS_KEY_ID": "test-access-key",
-            "AWS_SECRET_ACCESS_KEY": "test-secret-key",
-        }
+        environment = host_independent_environment(
+            DJANGO_SETTINGS_MODULE="schoolsystem.settings.development",
+            DJANGO_SECRET_KEY=TEST_SECRET_KEY,
+            MEDIA_STORAGE_BACKEND="neon_s3",
+            NEON_STORAGE_BUCKET="school-uploads",
+            AWS_ENDPOINT_URL_S3="https://branch.storage.example.neon.tech",
+            AWS_REGION="us-east-2",
+            AWS_ACCESS_KEY_ID="test-access-key",
+            AWS_SECRET_ACCESS_KEY="test-secret-key",
+        )
         result = subprocess.run(
             [
                 sys.executable,
@@ -467,15 +499,15 @@ class ProductionSettingsTests(SimpleTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_neon_object_storage_requires_all_connection_settings(self):
-        environment = {
-            **os.environ,
-            "MEDIA_STORAGE_BACKEND": "neon_s3",
-            "NEON_STORAGE_BUCKET": "school-uploads",
-            "AWS_ENDPOINT_URL_S3": "",
-            "AWS_REGION": "us-east-2",
-            "AWS_ACCESS_KEY_ID": "test-access-key",
-            "AWS_SECRET_ACCESS_KEY": "test-secret-key",
-        }
+        environment = host_independent_environment(
+            DJANGO_SECRET_KEY=TEST_SECRET_KEY,
+            MEDIA_STORAGE_BACKEND="neon_s3",
+            NEON_STORAGE_BUCKET="school-uploads",
+            AWS_ENDPOINT_URL_S3="",
+            AWS_REGION="us-east-2",
+            AWS_ACCESS_KEY_ID="test-access-key",
+            AWS_SECRET_ACCESS_KEY="test-secret-key",
+        )
         result = subprocess.run(
             [
                 sys.executable,
@@ -493,14 +525,14 @@ class ProductionSettingsTests(SimpleTestCase):
         self.assertIn("AWS_ENDPOINT_URL_S3", result.stderr)
 
     def test_neon_profile_reports_missing_connection_settings(self):
-        environment = {
-            **os.environ,
-            "DATABASE_PROFILE": "neon",
-            "PGHOST": "",
-            "PGDATABASE": "",
-            "PGUSER": "",
-            "PGPASSWORD": "",
-        }
+        environment = host_independent_environment(
+            DJANGO_SECRET_KEY=TEST_SECRET_KEY,
+            DATABASE_PROFILE="neon",
+            PGHOST="",
+            PGDATABASE="",
+            PGUSER="",
+            PGPASSWORD="",
+        )
         result = subprocess.run(
             [
                 sys.executable,
@@ -528,25 +560,14 @@ class BuildSettingsTests(SimpleTestCase):
     """
 
     def run_build_import(self, *, tenancy_enabled, expected_engine):
-        environment = os.environ.copy()
-        for name in (
-            "PGHOST",
-            "PGDATABASE",
-            "PGUSER",
-            "PGPASSWORD",
-            "PGSSLMODE",
-            "DJANGO_SECRET_KEY",
-            "NEON_STORAGE_BUCKET",
-            "AWS_ENDPOINT_URL_S3",
-            "AWS_REGION",
-            "AWS_ACCESS_KEY_ID",
-            "AWS_SECRET_ACCESS_KEY",
-        ):
-            environment[name] = ""
-        # Deliberately blank, as a hosting dashboard often leaves them.
-        environment["DATABASE_PROFILE"] = ""
-        environment["MEDIA_STORAGE_BACKEND"] = ""
-        environment["TENANCY_ENABLED"] = tenancy_enabled
+        # host_independent_environment already blanks every setting the modules
+        # read, which is the point: collectstatic must import with the runtime
+        # secrets a hosting dashboard commonly leaves empty.
+        environment = host_independent_environment(
+            DATABASE_PROFILE="",
+            MEDIA_STORAGE_BACKEND="",
+            TENANCY_ENABLED=tenancy_enabled,
+        )
         return subprocess.run(
             [
                 sys.executable,
@@ -584,18 +605,15 @@ class BuildSettingsTests(SimpleTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_build_settings_preserve_explicit_neon_profile(self):
-        environment = os.environ.copy()
-        environment.update(
-            {
-                "DATABASE_PROFILE": "neon",
-                "PGHOST": "neon.example.neon.tech",
-                "PGDATABASE": "neon_db",
-                "PGUSER": "neon_user",
-                "PGPASSWORD": "test-password",
-                "PGSSLMODE": "require",
-                "MEDIA_STORAGE_BACKEND": "filesystem",
-                "TENANCY_ENABLED": "true",
-            }
+        environment = host_independent_environment(
+            DATABASE_PROFILE="neon",
+            PGHOST="neon.example.neon.tech",
+            PGDATABASE="neon_db",
+            PGUSER="neon_user",
+            PGPASSWORD="test-password",
+            PGSSLMODE="require",
+            MEDIA_STORAGE_BACKEND="filesystem",
+            TENANCY_ENABLED="true",
         )
         result = subprocess.run(
             [
@@ -616,8 +634,9 @@ class BuildSettingsTests(SimpleTestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_build_settings_preserve_explicit_secret_key(self):
-        environment = os.environ.copy()
-        environment["DJANGO_SECRET_KEY"] = "configured-build-secret-key"
+        environment = host_independent_environment(
+            DJANGO_SECRET_KEY="configured-build-secret-key",
+        )
         result = subprocess.run(
             [
                 sys.executable,

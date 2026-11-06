@@ -1087,11 +1087,27 @@ class StudentPromotionForm(forms.Form):
                 raise ValidationError(
                     "Choose consecutive SHS classes, such as SHS 1 to SHS 2."
                 )
+            if target.programme_id and Student.objects.filter(
+                class_group=source,
+                status=Student.EnrollmentStatus.ENROLLED,
+            ).filter(
+                Q(programme_id__isnull=True)
+                | ~Q(programme_id=target.programme_id)
+            ).exists():
+                self.add_error(
+                    "target_class",
+                    "The target class programme must match every enrolled student in this cohort.",
+                )
         academic_year = cleaned_data.get("academic_year")
         if academic_year and academic_year.end_date < timezone.localdate():
             self.add_error(
                 "academic_year",
                 "Choose an academic year that has not ended.",
+            )
+        elif academic_year and academic_year.students_phased_out_at is not None:
+            self.add_error(
+                "academic_year",
+                "This academic year has already completed its student progression.",
             )
         return cleaned_data
 

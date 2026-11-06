@@ -213,7 +213,7 @@ HEAD: `git worktree add ../shs-baseline HEAD --detach`, copy `.env` in, run with
 - Re-check `git status` before and after editing a hot file; a whole-file `Write` can clobber another session's edits.
 - Test DBs are shared (`test_schoolsystem_core` via `--keepdb`) — a concurrent run can flush tables mid-suite and hand
   you phantom failures. Isolate with a scratch settings module **outside the repo** on `PYTHONPATH`, don't drop the DB.
-- No CDN icon fonts — local SVG sprite only; reuse an existing glyph before adding one, rebuild after icon-name changes.
+- No CDN icon fonts or SVG sprite; icons are inline SVG, so reuse an existing glyph before adding one.
 
 ## 8. Open questions / blockers
 - None open. (The former "Q1 blocking T3" was the leading-digit class-name assumption; confirmed against

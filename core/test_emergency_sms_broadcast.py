@@ -330,6 +330,8 @@ class EmergencyBroadcastPageTests(_SeniorStaffFixture):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Emergency broadcast")
+        self.assertContains(response, "window.confirm")
+        self.assertContains(response, "$event.preventDefault()")
 
     def test_sending_from_the_page_stamps_the_account_that_sent_it(self):
         sender = self._senior_housemaster("page-sender")

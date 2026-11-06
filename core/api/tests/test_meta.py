@@ -24,10 +24,8 @@ from core.models import (
 class BootstrapTests(TestCase):
     def setUp(self):
         cache.clear()
-        create_school()
-        self.admin = create_staff("admin", role=StaffRole.ADMIN)
-        self.house = create_house("Unity")
-        self.programme = Programme.objects.create(name="General Science")
+        # Created before create_school(): the factory only supplies a calendar
+        # when none is active, so this dated pair stays the referenced one.
         self.year = AcademicYear.objects.create(
             start_date=date(2025, 9, 1), end_date=date(2026, 7, 31), is_current=True
         )
@@ -38,6 +36,10 @@ class BootstrapTests(TestCase):
             end_date=date(2025, 12, 20),
             is_current=True,
         )
+        create_school()
+        self.admin = create_staff("admin", role=StaffRole.ADMIN)
+        self.house = create_house("Unity")
+        self.programme = Programme.objects.create(name="General Science")
         self.dormitory = Dormitory.objects.create(
             house=self.house,
             name="Block A",

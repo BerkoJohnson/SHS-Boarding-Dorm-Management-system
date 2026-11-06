@@ -1,4 +1,5 @@
 import json
+from datetime import date
 
 from django.core.cache import cache
 from django.test import TestCase
@@ -12,12 +13,33 @@ from core.api.tests.factories import (
     login,
     token_from,
 )
-from core.models import RollCallEntry, RollCallSession, StaffRole
+from core.models import (
+    AcademicTerm,
+    AcademicYear,
+    RollCallEntry,
+    RollCallSession,
+    StaffRole,
+)
 
 
 class RollCallApiTests(TestCase):
     def setUp(self):
         cache.clear()
+        # Created before create_school(): the factory only supplies a calendar
+        # when none is active, so these dates stay the ones the records use.
+        year = AcademicYear.objects.create(
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+            is_current=True,
+        )
+        AcademicTerm.objects.create(
+            academic_year=year,
+            term=AcademicTerm.TermChoice.TERM_1,
+            level=AcademicTerm.LevelChoice.ALL,
+            start_date=date(2026, 1, 1),
+            end_date=date(2026, 12, 31),
+            is_current=True,
+        )
         create_school()
         self.house = create_house("Unity House")
         self.other_house = create_house("Other House")
@@ -175,18 +197,13 @@ class RollCallApiTests(TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("status", response.json()["error"]["fields"])
 
-    def test_mark_all_present_corrects_absent_entries_only(self):
+    def test_mark_all_present_marks_unmarked_and_corrects_absent_entries(self):
         session = self._start()
-        first, second = session["entries"]
+        first = session["entries"][0]
         self._post(
             "hm",
             f"/api/v1/roll-call/sessions/{session['id']}/entries/{first['id']}/",
             {"status": RollCallEntry.Status.ABSENT},
-        )
-        self._post(
-            "hm",
-            f"/api/v1/roll-call/sessions/{session['id']}/entries/{second['id']}/",
-            {"status": RollCallEntry.Status.INFIRMARY},
         )
 
         response = self._post(
@@ -195,9 +212,9 @@ class RollCallApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 200, response.content)
         data = response.json()["data"]
-        self.assertEqual(data["updated"], 1)
-        self.assertEqual(data["session"]["counts"]["present"], 1)
-        self.assertEqual(data["session"]["counts"]["infirmary"], 1)
+        self.assertEqual(data["updated"], 2)
+        self.assertEqual(data["session"]["counts"]["present"], 2)
+        self.assertEqual(data["session"]["counts"]["unmarked"], 0)
 
     def test_complete_requires_every_entry_marked(self):
         session = self._start()

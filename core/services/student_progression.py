@@ -1,4 +1,6 @@
-from typing import Any, Optional
+import hashlib
+from typing import Any, Optional, Sequence
+
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -21,11 +23,17 @@ def class_group_level(class_group: Optional[ClassGroup]) -> Optional[int]:
     return None
 
 
+def student_cohort_digest(students: Sequence[Student]) -> str:
+    student_ids = sorted(str(student.pk) for student in students)
+    return hashlib.sha256("\n".join(student_ids).encode("utf-8")).hexdigest()
+
+
 def promote_student_cohort(
     academic_year: AcademicYear,
     source_class: ClassGroup,
     target_class: ClassGroup,
     actor: Any = None,
+    expected_cohort_digest: Optional[str] = None,
 ) -> int:
     from core.services.calendar_guard import get_active_academic_term
 
@@ -52,6 +60,10 @@ def promote_student_cohort(
 
     with transaction.atomic():
         year = AcademicYear.objects.select_for_update().get(pk=academic_year.pk)
+        if year.students_phased_out_at is not None:
+            raise ValueError(
+                "This academic year has already completed its student progression."
+            )
         students = list(
             Student.objects.select_for_update()
             .filter(
@@ -60,6 +72,13 @@ def promote_student_cohort(
             )
             .order_by("pk")
         )
+        if (
+            expected_cohort_digest is not None
+            and student_cohort_digest(students) != expected_cohort_digest
+        ):
+            raise ValueError(
+                "The enrolled cohort changed after the preview. Review a new preview before promoting."
+            )
         if not students:
             raise ValueError("There are no enrolled students in the selected class.")
         if target_class.programme_id and any(

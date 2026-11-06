@@ -16,18 +16,24 @@ from core.models import (
     Student,
     UserProfile,
 )
+from core.testing import ensure_active_calendar
 
 User = get_user_model()
 PASSWORD = "StrongPassw0rd!2026"
 
 
 def create_school(name="Test Senior High School", short_name="TSHS"):
-    return SchoolConfiguration.objects.create(
+    school = SchoolConfiguration.objects.create(
         name=name,
         short_name=short_name,
         address="Test Town",
         contact_number="+233200000000",
     )
+    # An exeat, attendance or discipline record binds itself to the active
+    # academic calendar during ``save() -> full_clean()``, so a school fixture
+    # without one fails before the test reaches its assertions.
+    ensure_active_calendar()
+    return school
 
 
 def create_staff(

@@ -20,6 +20,7 @@ from core.models import (
     Student,
 )
 from core.services.exeat_workflow import cancel_exeat
+from core.testing import create_active_calendar
 from core.throttling import RateLimitUnavailable, is_rate_limited
 
 
@@ -28,6 +29,10 @@ User = get_user_model()
 
 class ExeatCancellationGuardTests(TestCase):
     def setUp(self):
+        # Exeat.save() -> full_clean() binds every request to the active
+        # academic calendar, so without one these tests error before reaching
+        # their cancellation assertions.
+        create_active_calendar()
         self.house = House.objects.create(name="Cancellation Guard House")
         self.dormitory = Dormitory.objects.create(
             house=self.house,

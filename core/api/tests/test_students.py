@@ -36,7 +36,8 @@ from core.models import (
 class StudentAccessTests(TestCase):
     def setUp(self):
         cache.clear()
-        create_school()
+        # Created before create_school(): the factory only supplies a calendar
+        # when none is active, so these dates stay the ones the records use.
         year = AcademicYear.objects.create(
             start_date=date(2026, 1, 1),
             end_date=date(2026, 12, 31),
@@ -50,6 +51,7 @@ class StudentAccessTests(TestCase):
             end_date=date(2026, 12, 31),
             is_current=True,
         )
+        create_school()
         self.house_a = create_house("House A")
         self.house_b = create_house("House B")
         self.programme = Programme.objects.create(name="General Science")

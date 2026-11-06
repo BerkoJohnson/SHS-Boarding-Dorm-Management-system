@@ -2919,8 +2919,8 @@ class RollCallAndGateTests(TestCase):
         self.assertNotContains(response, 'disabled title="Mark all students before finalizing"')
         self.assertContains(response, 'Absence follow-up pending')
 
-    def test_roll_call_mark_all_present_bulk_preserves_unmarked_and_exeat(self):
-        """Bulk correction does not convert unverified or excused entries to present."""
+    def test_roll_call_mark_all_present_marks_unmarked_and_preserves_exeat(self):
+        """Bulk action marks unmarked entries and preserves excused entries."""
         session = create_roll_call_session(
             house=self.house,
             session_type=RollCallSession.SessionType.EVENING,
@@ -2942,6 +2942,22 @@ class RollCallAndGateTests(TestCase):
             session=session,
             student=student3,
             status=RollCallEntry.Status.UNMARKED,
+        )
+        student4 = Student.objects.create(
+            admission_no='SHS-2026-B4',
+            index_number='IDX-2026-B4',
+            full_name='Fourth Boarder',
+            gender=Student.Gender.MALE,
+            programme=self.programme,
+            house=self.house,
+            dormitory=self.dorm,
+            residency=Student.ResidencyStatus.BOARDING,
+        )
+        entry4 = RollCallEntry.objects.create(
+            session=session,
+            student=student4,
+            status=RollCallEntry.Status.UNMARKED,
+            gate_conflict_at=timezone.now(),
         )
 
         update_entry_status(
@@ -2967,14 +2983,18 @@ class RollCallAndGateTests(TestCase):
             follow=True
         )
         self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'Mark Unmarked Present')
 
         entry1.refresh_from_db()
         entry2.refresh_from_db()
         entry3.refresh_from_db()
+        entry4.refresh_from_db()
         infraction.refresh_from_db()
         self.assertEqual(entry1.status, RollCallEntry.Status.PRESENT)
         self.assertEqual(entry2.status, RollCallEntry.Status.ON_EXEAT)
-        self.assertEqual(entry3.status, RollCallEntry.Status.UNMARKED)
+        self.assertEqual(entry3.status, RollCallEntry.Status.PRESENT)
+        self.assertEqual(entry4.status, RollCallEntry.Status.UNMARKED)
+        self.assertIsNone(entry4.gate_conflict_reviewed_at)
         self.assertIsNotNone(infraction.corrected_at)
         self.assertEqual(infraction.corrected_by, self.user_hm)
 

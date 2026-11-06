@@ -368,8 +368,8 @@ def void_roll_call_session(session: RollCallSession, actor=None) -> RollCallSess
 
 def mark_all_present(session: RollCallSession, corrected_by) -> int:
     """
-    Corrects explicitly absent entries to PRESENT without changing unmarked
-    students or excused statuses.
+    Marks unmarked entries and eligible absent entries PRESENT without changing
+    excused statuses or unresolved gate discrepancies.
 
     Args:
         session: Active RollCallSession.
@@ -390,22 +390,27 @@ def mark_all_present(session: RollCallSession, corrected_by) -> int:
         if locked_session.is_expired:
             raise ValueError("This roll call session has expired.")
 
-        absent_entries = list(
-            locked_session.entries.filter(status=RollCallEntry.Status.ABSENT)
+        eligible_entries = list(
+            locked_session.entries.filter(
+                status__in=(
+                    RollCallEntry.Status.ABSENT,
+                    RollCallEntry.Status.UNMARKED,
+                )
+            )
             .filter(
                 Q(gate_conflict_at__isnull=True)
                 | Q(gate_conflict_reviewed_at__isnull=False)
             )
             .select_related("student", "session")
         )
-        for entry in absent_entries:
+        for entry in eligible_entries:
             update_entry_status(
                 entry,
                 RollCallEntry.Status.PRESENT,
                 remarks=entry.remarks,
                 updated_by=corrected_by,
             )
-        return len(absent_entries)
+        return len(eligible_entries)
 
 
 def convert_absence_to_disciplinary_record(

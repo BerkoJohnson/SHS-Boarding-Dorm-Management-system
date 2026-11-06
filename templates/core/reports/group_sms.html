@@ -150,7 +150,7 @@
         within 24 hours. Numbers on the opt-out register are still left out and the monthly quota
         still applies.
       </p>
-      <form method="post" class="mt-4 max-w-2xl space-y-4" x-data="{ scope: '{{ emergency_form.initial_scope }}' }">
+      <form method="post" class="mt-4 max-w-2xl space-y-4" x-data="{ scope: '{{ emergency_form.initial_scope }}' }" @submit="if (!window.confirm('This emergency broadcast will be sent immediately and cannot be undone. Send it now?')) $event.preventDefault()">
         {% csrf_token %}
         <input type="hidden" name="action" value="emergency_send">
         {% if emergency_form.non_field_errors %}<div class="text-sm text-rose-700" role="alert">{{ emergency_form.non_field_errors }}</div>{% endif %}

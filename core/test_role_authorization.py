@@ -34,6 +34,7 @@ from core.models import (
     Student,
     UserProfile,
 )
+from core.testing import create_active_calendar
 
 
 User = get_user_model()
@@ -444,6 +445,11 @@ class StudentPhotoAuthorizationTests(TransactionTestCase):
 
 
 class HouseScopedWriteAuthorizationTests(TestCase):
+    def setUp(self):
+        # Exeat.save() -> full_clean() binds the request to the active academic
+        # calendar; without one these tests error before the authorization check.
+        create_active_calendar()
+
     def test_housemaster_cannot_approve_an_exeat_for_another_house(self):
         programme = Programme.objects.create(name="Scoped Exeat Programme")
         house = House.objects.create(name="Scoped Exeat House")
@@ -563,6 +569,9 @@ class HouseScopedWriteAuthorizationTests(TestCase):
 
 class HousemasterAuthorizationBoundaryTests(TestCase):
     def setUp(self):
+        # DisciplinaryRecord.save() -> full_clean() resolves the active
+        # academic calendar, so the fixture records below need one.
+        create_active_calendar()
         self.user = User.objects.create_user(
             username="boundary-housemaster",
             password="test-password",

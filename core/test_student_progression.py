@@ -98,6 +98,10 @@ class StudentProgressionTests(TestCase):
         self.assertEqual(preview.status_code, 200)
         self.assertContains(preview, student.admission_no)
         self.assertContains(preview, "1 enrolled student(s)")
+        self.assertContains(preview, "Promotion summary")
+        self.assertContains(preview, "From class")
+        self.assertContains(preview, "<caption")
+        self.assertContains(preview, 'scope="col"')
 
         response = self.client.post(
             url,
@@ -105,6 +109,7 @@ class StudentProgressionTests(TestCase):
                 "academic_year": self.year.pk,
                 "source_class": self.shs1.pk,
                 "target_class": self.shs2.pk,
+                "preview_token": preview.context["preview_token"],
             },
         )
 
@@ -116,6 +121,103 @@ class StudentProgressionTests(TestCase):
         self.assertEqual(record.from_class_group, self.shs1)
         self.assertEqual(record.to_class_group, self.shs2)
         self.assertEqual(record.actor, self.admin)
+
+    def test_promotion_requires_a_valid_preview(self):
+        student = self.create_student("PROMO-NO-PREVIEW", self.shs1)
+        self.client.force_login(self.admin)
+
+        response = self.client.post(
+            reverse("core:student_promotion"),
+            {
+                "academic_year": self.year.pk,
+                "source_class": self.shs1.pk,
+                "target_class": self.shs2.pk,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "preview is invalid or expired")
+        student.refresh_from_db()
+        self.assertEqual(student.class_group, self.shs1)
+        self.assertFalse(StudentProgressionRecord.objects.exists())
+
+    def test_promotion_rejects_a_cohort_changed_after_preview(self):
+        original_student = self.create_student("PROMO-ORIGINAL", self.shs1)
+        self.client.force_login(self.admin)
+        url = reverse("core:student_promotion")
+        preview = self.client.get(
+            url,
+            {
+                "preview": "1",
+                "academic_year": self.year.pk,
+                "source_class": self.shs1.pk,
+                "target_class": self.shs2.pk,
+            },
+        )
+        new_student = self.create_student("PROMO-ADDED", self.shs1)
+
+        response = self.client.post(
+            url,
+            {
+                "academic_year": self.year.pk,
+                "source_class": self.shs1.pk,
+                "target_class": self.shs2.pk,
+                "preview_token": preview.context["preview_token"],
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "cohort changed after the preview")
+        original_student.refresh_from_db()
+        new_student.refresh_from_db()
+        self.assertEqual(original_student.class_group, self.shs1)
+        self.assertEqual(new_student.class_group, self.shs1)
+        self.assertFalse(StudentProgressionRecord.objects.exists())
+
+    def test_promotion_preview_rejects_incompatible_target_programme(self):
+        other_programme = Programme.objects.create(
+            name="Progression Arts",
+            code="PRART",
+        )
+        other_target = ClassGroup.objects.create(
+            name="2 Arts",
+            programme=other_programme,
+        )
+        self.create_student("PROMO-PROGRAM", self.shs1)
+        self.client.force_login(self.admin)
+
+        response = self.client.get(
+            reverse("core:student_promotion"),
+            {
+                "preview": "1",
+                "academic_year": self.year.pk,
+                "source_class": self.shs1.pk,
+                "target_class": other_target.pk,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "target class programme must match")
+        self.assertNotContains(response, "will move to")
+
+    def test_promotion_preview_rejects_year_already_progressed(self):
+        self.year.students_phased_out_at = timezone.now()
+        self.year.save(update_fields=["students_phased_out_at"])
+        self.client.force_login(self.admin)
+
+        response = self.client.get(
+            reverse("core:student_promotion"),
+            {
+                "preview": "1",
+                "academic_year": self.year.pk,
+                "source_class": self.shs1.pk,
+                "target_class": self.shs2.pk,
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "already completed its student progression")
+        self.assertNotContains(response, "will move to")
 
     def test_promotion_service_rejects_skipping_a_form(self):
         self.create_student("PROMO-002", self.shs1)
