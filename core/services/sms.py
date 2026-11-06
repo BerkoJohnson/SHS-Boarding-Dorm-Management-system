@@ -225,10 +225,15 @@ def build_exeat_event_message(
             message = guardian_messages[event_type]
         except KeyError as error:
             raise ValueError(f"Unsupported exeat SMS event: {event_type}") from error
-        # Only the request-for-approval message asks the guardian to act, and
-        # only the guardian copy carries the link; staff copies stay plain.
-        if event_type == SMSDelivery.EventType.REQUESTED and decision_link:
-            message = f"{message}\nApprove or reject: {decision_link}"
+        # Only the primary guardian's request copy carries the consent link.
+        if event_type == SMSDelivery.EventType.REQUESTED:
+            if decision_link:
+                message = f"{message}\nConsent or decline consent: {decision_link}"
+            else:
+                message = (
+                    f"{message}\nPlease ask the primary guardian or contact the "
+                    "school to respond."
+                )
         return message
 
     event_messages = {
@@ -296,6 +301,11 @@ def enqueue_exeat_event_sms(
         if not tenant_schema or tenant_schema == "public":
             raise RuntimeError("SMS deliveries must be queued inside a school tenant.")
     conversation = _conversation_for_exeat(exeat)
+    primary_guardian_phone = normalize_phone_number(
+        exeat.student.guardian.phone_number
+        if exeat.student_id and exeat.student.guardian_id
+        else ""
+    )
     for recipient_name, phone_number, audience in recipients:
         dedupe_key = f"{event_type}:{exeat.pk}:{phone_number}:{occurrence_key}"
         existing = SMSDelivery.objects.filter(dedupe_key=dedupe_key).first()
@@ -309,8 +319,17 @@ def enqueue_exeat_event_sms(
                 existing.save(update_fields=["conversation", "updated_at"])
             deliveries.append(existing)
             continue
+        recipient_decision_link = (
+            decision_link
+            if audience == GUARDIAN_AUDIENCE
+            and phone_number == primary_guardian_phone
+            else ""
+        )
         message = build_exeat_event_message(
-            exeat, event_type, audience=audience, decision_link=decision_link
+            exeat,
+            event_type,
+            audience=audience,
+            decision_link=recipient_decision_link,
         )
         with transaction.atomic():
             # Serialize the monthly-SMS check with the row that consumes budget.
@@ -408,6 +427,17 @@ def enqueue_secondary_guardian_fallback(delivery: SMSDelivery) -> SMSDelivery | 
         f"Dear {secondary_name},",
         1,
     )
+    if delivery.event_type == SMSDelivery.EventType.REQUESTED:
+        message = "\n".join(
+            line
+            for line in message.splitlines()
+            if not line.startswith(
+                ("Consent or decline consent:", "Please ask the primary guardian")
+            )
+        )
+        message += (
+            "\nPlease ask the primary guardian or contact the school to respond."
+        )
     conversation = _conversation_for_exeat(exeat, guardian=secondary)
     tenant_schema = None
     if settings.TENANCY_ENABLED:

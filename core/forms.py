@@ -546,6 +546,8 @@ class ExeatApprovalForm(forms.ModelForm):
                 "Please explain the reason for rejection in Conditions / Special Remarks "
                 "(e.g. insufficient notice, no guardian confirmation, midterm restriction).",
             )
+        if status == Exeat.Status.REJECTED:
+            cleaned_data["approved_by"] = None
 
         return cleaned_data
 

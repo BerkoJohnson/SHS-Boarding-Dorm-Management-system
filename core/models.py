@@ -1383,8 +1383,8 @@ class Exeat(BaseModel):
         CANCELLED = "Cancelled", "Cancelled"
 
     class GuardianDecision(models.TextChoices):
-        APPROVED = "approved", "Guardian approved"
-        REJECTED = "rejected", "Guardian rejected"
+        APPROVED = "approved", "Guardian consented"
+        REJECTED = "rejected", "Guardian declined consent"
 
     exeat_number = models.CharField(
         max_length=30,
@@ -1442,6 +1442,16 @@ class Exeat(BaseModel):
             "the approver does not hold a HouseMaster profile."
         ),
     )
+    approver_name_snapshot = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+    )
+    decision_actor_name_snapshot = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+    )
     decided_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -1490,9 +1500,9 @@ class Exeat(BaseModel):
         default="",
         db_index=True,
         help_text=(
-            "SHA-256 of the one-time decision link token. Cleared when the "
-            "guardian answers or the link is reissued, so a forwarded link "
-            "cannot be replayed."
+            "SHA-256 of the one-time decision link token. Retained after an "
+            "answer so the used-link page can report that it was already answered; "
+            "guardian_decision blocks replay. Reissued links replace the hash."
         ),
     )
     guardian_decision_expires_at = models.DateTimeField(
@@ -1522,7 +1532,14 @@ class Exeat(BaseModel):
                 fields=["student"],
                 condition=models.Q(is_active=True),
                 name="unique_active_exeat_per_student",
-            )
+            ),
+            models.CheckConstraint(
+                condition=(
+                    ~models.Q(status="Approved", guardian_decision="rejected")
+                    | models.Q(is_emergency_override=True)
+                ),
+                name="approved_exeat_guardian_rejection_override",
+            ),
         ]
 
     def clean(self):
@@ -1565,6 +1582,22 @@ class Exeat(BaseModel):
                         "expected_return": "Expected return time must be after expected departure time."
                     }
                 )
+
+        if (
+            self.status == self.Status.APPROVED
+            and self.guardian_decision == self.GuardianDecision.REJECTED
+            and not self.is_emergency_override
+        ):
+            raise ValidationError(
+                {
+                    "guardian_decision": (
+                        "A guardian rejection blocks ordinary approval. Use the "
+                        "documented emergency override if the departure must proceed."
+                    )
+                }
+            )
+        if self.status == self.Status.REJECTED:
+            self.approved_by = None
 
         # 3. Require an authorizer when status is Approved. A HouseMaster
         # profile is preferred for ordinary leave; a named user is allowed for
@@ -1714,6 +1747,22 @@ class Exeat(BaseModel):
         if not self.exeat_number:
             self.exeat_number = _unique_reference(Exeat, "exeat_number", "EXT")
 
+        if self.status == self.Status.APPROVED and not self.approver_name_snapshot:
+            if self.approved_by_id:
+                self.approver_name_snapshot = self.approved_by.full_name
+            elif self.approved_by_user_id:
+                self.approver_name_snapshot = self._user_display_name(
+                    self.approved_by_user
+                )
+        elif (
+            self.status in (self.Status.REJECTED, self.Status.CANCELLED)
+            and not self.decision_actor_name_snapshot
+            and self.approved_by_user_id
+        ):
+            self.decision_actor_name_snapshot = self._user_display_name(
+                self.approved_by_user
+            )
+
         # 2. Record the decision time once. Reports must not use updated_at,
         # which moves whenever an unrelated field is edited later (F-20).
         if (
@@ -1728,18 +1777,38 @@ class Exeat(BaseModel):
         # validates the operational academic term.
         self.is_active = self._compute_is_active()
         self.full_clean()
+        if kwargs.get("update_fields") is not None:
+            update_fields = set(kwargs["update_fields"])
+            if self.status == self.Status.REJECTED:
+                update_fields.add("approved_by")
+            if self.status == self.Status.APPROVED:
+                update_fields.add("approver_name_snapshot")
+            if self.status in (self.Status.REJECTED, self.Status.CANCELLED):
+                update_fields.add("decision_actor_name_snapshot")
+            kwargs["update_fields"] = update_fields
         super().save(*args, **kwargs)
+
+    @staticmethod
+    def _user_display_name(user):
+        return user.get_full_name() or user.get_username()
 
     @property
     def approver_display(self):
         """Return the authorizer for display, supporting both approval paths."""
         if self.approved_by_id:
             return self.approved_by.full_name
+        if self.approver_name_snapshot:
+            return self.approver_name_snapshot
         if self.approved_by_user_id:
-            return (
-                self.approved_by_user.get_full_name()
-                or self.approved_by_user.get_username()
-            )
+            return self._user_display_name(self.approved_by_user)
+        return "—"
+
+    @property
+    def decision_actor_display(self):
+        if self.decision_actor_name_snapshot:
+            return self.decision_actor_name_snapshot
+        if self.approved_by_user_id:
+            return self._user_display_name(self.approved_by_user)
         return "—"
 
     @property

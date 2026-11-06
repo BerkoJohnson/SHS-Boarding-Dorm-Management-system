@@ -704,6 +704,34 @@ class ExeatCreateViewTests(TestCase):
         self.assertEqual(exeat.current_state, 'Pass Unresolved')
         self.assertContains(register, 'Reconcile Missing Movement')
 
+    def test_non_approved_passes_past_return_are_not_unresolved(self):
+        self.user.is_superuser = True
+        self.user.save(update_fields=['is_superuser'])
+        now = timezone.now()
+        passes = []
+        for status in (
+            Exeat.Status.PENDING,
+            Exeat.Status.REJECTED,
+            Exeat.Status.CANCELLED,
+        ):
+            passes.append(
+                Exeat.objects.create(
+                    student=self.boarder,
+                    exeat_type=Exeat.ExeatType.TOWN,
+                    expected_departure=now - timezone.timedelta(hours=3),
+                    expected_return=now - timezone.timedelta(hours=1),
+                    destination='Town',
+                    reason='Errand',
+                    status=status,
+                )
+            )
+
+        register = self.client.get('/exeats/?status=unresolved')
+
+        for exeat in passes:
+            self.assertNotEqual(exeat.current_state, 'Pass Unresolved')
+            self.assertNotContains(register, exeat.exeat_number)
+
     def test_reconciliation_records_unused_pass_without_gate_events(self):
         self.user.is_superuser = True
         self.user.save(update_fields=['is_superuser'])

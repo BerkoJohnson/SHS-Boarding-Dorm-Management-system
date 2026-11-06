@@ -590,6 +590,37 @@ class SMSConfigurationViewTests(TestCase):
         self.assertTrue(response.context["sms_enabled"])
         self.assertContains(response, "Disable SMS")
 
+    @patch("core.views.feature_enabled")
+    def test_configuration_hub_hides_student_id_export_without_entitlement(
+        self, feature_enabled
+    ):
+        feature_enabled.side_effect = lambda key: key != "student_id_cards"
+        self.client.force_login(self.admin_user)
+
+        response = self.client.get(reverse("core:configuration"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "Student ID Export")
+        self.assertNotContains(response, "Queue Export")
+        self.assertNotContains(response, "Download ZIP")
+        self.assertContains(response, "SMS Notifications")
+
+    @patch("core.views.feature_enabled")
+    def test_configuration_hub_hides_sms_controls_without_entitlement(
+        self, feature_enabled
+    ):
+        feature_enabled.side_effect = lambda key: key != "sms_dispatch"
+        self.configuration.enabled = False
+        self.configuration.save(update_fields=["enabled", "updated_at"])
+        self.client.force_login(self.admin_user)
+
+        response = self.client.get(reverse("core:configuration"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, "SMS Notifications")
+        self.assertNotContains(response, "Enable SMS")
+        self.assertContains(response, "Student ID Export")
+
     def test_configuration_hub_groups_controls_into_accessible_tabs(self):
         self.client.force_login(self.admin_user)
 
@@ -739,6 +770,28 @@ class SMSConfigurationViewTests(TestCase):
         self.assertContains(
             response,
             "Cannot enable SMS while background jobs are disabled.",
+        )
+
+    @patch("core.views.feature_enabled", return_value=False)
+    def test_sms_cannot_be_enabled_without_tenant_entitlement(self, _feature_enabled):
+        self.configuration.enabled = False
+        self.configuration.save(update_fields=["enabled", "updated_at"])
+        self.client.force_login(self.admin_user)
+
+        response = self.client.post(
+            reverse("core:set_sms_enabled"),
+            {"enabled": "true"},
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.url, reverse("core:configuration"))
+        _feature_enabled.assert_called_once_with("sms_dispatch")
+        self.configuration.refresh_from_db()
+        self.assertFalse(self.configuration.enabled)
+        self.assertFalse(
+            ConfigurationAuditLog.objects.filter(
+                event=ConfigurationAuditLog.Event.SMS_STATE_CHANGED,
+            ).exists()
         )
 
     def test_regular_user_cannot_change_sms_state(self):

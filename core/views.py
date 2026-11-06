@@ -1762,7 +1762,7 @@ def guardian_exeat_decision_view(request, token):
     if request.method == "POST":
         decision = (request.POST.get("decision") or "").strip()
         if decision not in Exeat.GuardianDecision.values:
-            return HttpResponseBadRequest("Choose approve or reject.")
+            return HttpResponseBadRequest("Choose whether you consent.")
         try:
             record_guardian_decision(exeat, decision)
         except GuardianDecisionError as error:
@@ -2737,6 +2737,7 @@ def exeat_action_view(request, pk, action):
                     return redirect("core:exeat_detail", pk=exeat.pk)
                 exeat.approval_remarks = rejection_reason
                 exeat.approved_by_user = request.user
+                exeat.approved_by = None
                 exeat.status = Exeat.Status.REJECTED
                 try:
                     exeat.save()
@@ -4969,12 +4970,16 @@ def configuration_hub_view(request):
     configuration_audit = ConfigurationAuditLog.objects.select_related(
         "actor"
     ).order_by("-created_at")[:10]
+    student_id_cards_enabled = feature_enabled("student_id_cards")
+    sms_dispatch_enabled = feature_enabled("sms_dispatch")
 
     context = {
         "academic_terms": academic_terms,
         "academic_years": academic_years,
         "active_academic_year": active_academic_year,
-        "sms_enabled": SMSConfiguration.is_enabled(),
+        "sms_enabled": sms_dispatch_enabled and SMSConfiguration.is_enabled(),
+        "sms_dispatch_enabled": sms_dispatch_enabled,
+        "student_id_cards_enabled": student_id_cards_enabled,
         "export_jobs": export_jobs,
         "configuration_audit": configuration_audit,
         "id_export_layouts": [
@@ -5113,6 +5118,12 @@ def set_sms_enabled_view(request):
     if enabled_value not in {"true", "false"}:
         messages.error(
             request, "Choose whether SMS notifications should be enabled or disabled."
+        )
+        return redirect("core:configuration")
+    if enabled_value == "true" and not feature_enabled("sms_dispatch"):
+        messages.error(
+            request,
+            "SMS notifications are not included in this school's subscription.",
         )
         return redirect("core:configuration")
     if enabled_value == "true" and not settings.BACKGROUND_JOBS_ENABLED:

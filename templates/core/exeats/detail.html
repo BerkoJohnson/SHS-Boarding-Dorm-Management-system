@@ -71,9 +71,6 @@
                     {% endif %}
                     Verify the student details, reason & dates and then Approve (creates gate log) or Reject (captures reason).
                 </p>
-                <div class="mt-2 flex items-center gap-2 flex-wrap">
-                    {% include "core/exeats/partials/guardian_answer.html" %}
-                </div>
             </div>
 
             <!-- Approve + Cancel quick action buttons -->
@@ -427,12 +424,26 @@
             <div>
                 <div class="text-slate-400 uppercase tracking-wider font-semibold text-[10px] mb-0.5">Approval Status</div>
                 <div class="font-bold text-slate-800">{{ exeat.get_status_display }}</div>
-                {% if exeat.approved_by %}
-                <div class="text-slate-500">Signed off by <strong>{{ exeat.approver_display }}</strong>{% if exeat.approved_by.is_senior_housemaster %} (Senior HM){% endif %}</div>
+                {% if exeat.status == 'Approved' %}
+                <div class="text-slate-500">Signed off by <strong>{{ exeat.approver_display }}</strong>{% if exeat.approved_by and exeat.approved_by.is_senior_housemaster %} (Senior HM){% endif %}</div>
+                {% elif exeat.status == 'Rejected' %}
+                <div class="text-slate-500">Rejected by <strong>{{ exeat.decision_actor_display }}</strong></div>
+                {% elif exeat.status == 'Cancelled' %}
+                <div class="text-slate-500">Cancelled by <strong>{{ exeat.decision_actor_display }}</strong></div>
                 {% elif exeat.status == 'Pending' %}
                 <div class="text-amber-600 font-medium">Awaiting housemaster sign-off</div>
                 {% endif %}
             </div>
+        </div>
+        <div class="border-t border-slate-100 pt-3">
+            <div class="text-slate-400 uppercase tracking-wider font-semibold text-[10px] mb-1">Guardian Consent</div>
+            <p class="text-[10px] text-slate-500 mb-1">Consent is recorded separately; it does not approve or issue the pass.</p>
+            {% include "core/exeats/partials/guardian_answer.html" %}
+            {% if exeat.guardian_decision and exeat.guardian_decided_at %}
+            <div class="text-slate-500 mt-1">Responded {{ exeat.guardian_decided_at|date:"d M Y, H:i" }}{% if exeat.guardian_decision_phone %} · {{ exeat.guardian_decision_phone }}{% endif %}</div>
+            {% elif exeat.guardian_decision_token_hash and exeat.guardian_decision_phone %}
+            <div class="text-slate-500 mt-1">Decision link sent to {{ exeat.guardian_decision_phone }}</div>
+            {% endif %}
         </div>
         {% if exeat.approval_remarks and exeat.status == 'Approved' %}
         <div class="mt-1 pt-2 border-t border-slate-100">

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex,nofollow">
-  <title>Exeat approval - {{ school_configuration.name }}</title>
+  <title>Exeat consent - {{ school_configuration.name }}</title>
   <style nonce="{{ request.csp_nonce }}">
     :root { color-scheme: light; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; color: #0f172a; background: #f1f5f9; }
     * { box-sizing: border-box; }
@@ -48,9 +48,9 @@
       <section>
         <h2>Your answer has been recorded</h2>
         {% if recorded_decision == "approved" %}
-          <p class="recorded approved">You approved this request.</p>
+          <p class="recorded approved">You consented to this request.</p>
         {% else %}
-          <p class="recorded rejected">You rejected this request.</p>
+          <p class="recorded rejected">You declined consent for this request.</p>
         {% endif %}
         <p class="hint">
           {{ guardian_name }}, this consent is noted against
@@ -74,13 +74,13 @@
         </dl>
         <form method="post" action="">
           {% csrf_token %}
-          <button class="approve" type="submit" name="decision" value="approved">Approve this leave</button>
-          <button class="reject" type="submit" name="decision" value="rejected">Reject this leave</button>
+          <button class="approve" type="submit" name="decision" value="approved">I consent to this leave</button>
+          <button class="reject" type="submit" name="decision" value="rejected">I do not consent</button>
         </form>
         <p class="hint">
-          One answer only, and it must be given before
+          This records your consent only; the school still decides whether to issue a pass. One answer only, and it must be given before
           {{ exeat.expected_departure|date:"H:i" }} on {{ exeat.expected_departure|date:"D d M Y" }}.
-          Rejecting tells the school that you do not consent, and the pass is not issued.
+          Declining consent tells the school that you do not consent, and the pass is not issued.
         </p>
       </section>
     {% endif %}

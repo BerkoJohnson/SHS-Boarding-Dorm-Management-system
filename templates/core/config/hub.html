@@ -118,38 +118,40 @@
     </section>
 
     <section id="configuration-panel-system" role="tabpanel" aria-labelledby="configuration-tab-system" tabindex="0" hidden class="hidden mt-6 space-y-6">
-      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="flex items-center justify-between gap-4 border-b border-slate-100 bg-slate-50 px-5 py-4">
-          <div>
-            <h2 class="text-sm font-bold text-slate-800">SMS Notifications</h2>
-            <p class="mt-0.5 text-xs text-slate-500">Control exeat updates and overdue reminders sent to guardians and housemasters.</p>
+      {% if sms_dispatch_enabled %}
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+          <div class="flex items-center justify-between gap-4 border-b border-slate-100 bg-slate-50 px-5 py-4">
+            <div>
+              <h2 class="text-sm font-bold text-slate-800">SMS Notifications</h2>
+              <p class="mt-0.5 text-xs text-slate-500">Control exeat updates and overdue reminders sent to guardians and housemasters.</p>
+            </div>
+            {% if sms_enabled %}
+              <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">ENABLED</span>
+            {% else %}
+              <span class="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">DISABLED</span>
+            {% endif %}
           </div>
-          {% if sms_enabled %}
-            <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">ENABLED</span>
-          {% else %}
-            <span class="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-600">DISABLED</span>
-          {% endif %}
+          <div class="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+            <p class="text-xs text-slate-600">
+              {% if sms_enabled %}
+                SMS notifications are active. Turning them off pauses new alerts and queued message delivery.
+              {% else %}
+                SMS notifications are paused. Turning them on allows new alerts and queued messages to be sent.
+              {% endif %}
+            </p>
+            <form method="post" action="{% url 'core:set_sms_enabled' %}">
+              {% csrf_token %}
+              {% if sms_enabled %}
+                <input type="hidden" name="enabled" value="false">
+                <button type="submit" class="rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50">Disable SMS</button>
+              {% else %}
+                <input type="hidden" name="enabled" value="true">
+                <button type="submit" class="rounded-lg border border-emerald-600 bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Enable SMS</button>
+              {% endif %}
+            </form>
+          </div>
         </div>
-        <div class="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
-          <p class="text-xs text-slate-600">
-            {% if sms_enabled %}
-              SMS notifications are active. Turning them off pauses new alerts and queued message delivery.
-            {% else %}
-              SMS notifications are paused. Turning them on allows new alerts and queued messages to be sent.
-            {% endif %}
-          </p>
-          <form method="post" action="{% url 'core:set_sms_enabled' %}">
-            {% csrf_token %}
-            {% if sms_enabled %}
-              <input type="hidden" name="enabled" value="false">
-              <button type="submit" class="rounded-lg border border-rose-300 bg-white px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50">Disable SMS</button>
-            {% else %}
-              <input type="hidden" name="enabled" value="true">
-              <button type="submit" class="rounded-lg border border-emerald-600 bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Enable SMS</button>
-            {% endif %}
-          </form>
-        </div>
-      </div>
+      {% endif %}
 
       {% if can_view_config and request.user.is_staff %}
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
@@ -168,59 +170,61 @@
 
     <section id="configuration-panel-advanced" role="tabpanel" aria-labelledby="configuration-tab-advanced" tabindex="0" hidden class="hidden mt-6 space-y-6">
       <div class="grid gap-6 lg:grid-cols-2">
-        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-          <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
-            <h2 class="text-sm font-bold text-slate-800">Student ID Export</h2>
-            <p class="mt-0.5 text-xs text-slate-500">Export all enrolled students' front and back cards as high-quality PNG or JPEG files.</p>
-          </div>
-          <div class="p-5">
-            <form method="post" action="{% url 'core:student_id_export_create' %}" class="space-y-4">
-              {% csrf_token %}
-              <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label for="layout" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Layout</label>
-                  <select id="layout" name="layout" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
-                    {% for option in id_export_layouts %}
-                      <option value="{{ option.value }}" {% if option.value == 'crest' %}selected{% endif %}>{{ option.label }}</option>
-                    {% endfor %}
-                  </select>
+        {% if student_id_cards_enabled %}
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
+              <h2 class="text-sm font-bold text-slate-800">Student ID Export</h2>
+              <p class="mt-0.5 text-xs text-slate-500">Export all enrolled students' front and back cards as high-quality PNG or JPEG files.</p>
+            </div>
+            <div class="p-5">
+              <form method="post" action="{% url 'core:student_id_export_create' %}" class="space-y-4">
+                {% csrf_token %}
+                <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label for="layout" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Layout</label>
+                    <select id="layout" name="layout" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
+                      {% for option in id_export_layouts %}
+                        <option value="{{ option.value }}" {% if option.value == 'crest' %}selected{% endif %}>{{ option.label }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
+                  <div>
+                    <label for="image_format" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Format</label>
+                    <select id="image_format" name="image_format" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
+                      {% for option in id_export_formats %}
+                        <option value="{{ option.value }}" {% if option.value == 'PNG' %}selected{% endif %}>{{ option.label }}</option>
+                      {% endfor %}
+                    </select>
+                  </div>
                 </div>
-                <div>
-                  <label for="image_format" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Format</label>
-                  <select id="image_format" name="image_format" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
-                    {% for option in id_export_formats %}
-                      <option value="{{ option.value }}" {% if option.value == 'PNG' %}selected{% endif %}>{{ option.label }}</option>
-                    {% endfor %}
-                  </select>
+                <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p class="text-xs text-slate-500">The archive is created in the background and stays available for download for 7 days.</p>
+                  <button type="submit" class="min-h-10 rounded-lg border border-emerald-600 bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Queue Export</button>
                 </div>
-              </div>
-              <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <p class="text-xs text-slate-500">The archive is created in the background and stays available for download for 7 days.</p>
-                <button type="submit" class="min-h-10 rounded-lg border border-emerald-600 bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Queue Export</button>
-              </div>
-            </form>
-            {% if export_jobs %}
-              <div class="mt-5 border-t border-slate-100 pt-4">
-                <h3 class="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-600">Recent exports</h3>
-                <div class="space-y-2">
-                  {% for export in export_jobs %}
-                    <div class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
-                      <div>
-                        <p class="text-sm font-semibold text-slate-800">{{ export.layout|title }} · {{ export.image_format }}</p>
-                        <p class="text-[11px] text-slate-500">{{ export.status }} · {{ export.processed_students }}/{{ export.total_students }} students</p>
+              </form>
+              {% if export_jobs %}
+                <div class="mt-5 border-t border-slate-100 pt-4">
+                  <h3 class="mb-2 text-[11px] font-bold uppercase tracking-wide text-slate-600">Recent exports</h3>
+                  <div class="space-y-2">
+                    {% for export in export_jobs %}
+                      <div class="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                        <div>
+                          <p class="text-sm font-semibold text-slate-800">{{ export.layout|title }} · {{ export.image_format }}</p>
+                          <p class="text-[11px] text-slate-500">{{ export.status }} · {{ export.processed_students }}/{{ export.total_students }} students</p>
+                        </div>
+                        {% if export.status == 'Completed' %}
+                          <a href="{% url 'core:student_id_export_download' export.id %}" class="rounded-lg bg-slate-900 px-2.5 py-2 text-[11px] font-semibold text-white hover:bg-slate-800">Download ZIP</a>
+                        {% else %}
+                          <span class="rounded-lg bg-slate-200 px-2.5 py-2 text-[11px] font-semibold text-slate-600">In progress</span>
+                        {% endif %}
                       </div>
-                      {% if export.status == 'Completed' %}
-                        <a href="{% url 'core:student_id_export_download' export.id %}" class="rounded-lg bg-slate-900 px-2.5 py-2 text-[11px] font-semibold text-white hover:bg-slate-800">Download ZIP</a>
-                      {% else %}
-                        <span class="rounded-lg bg-slate-200 px-2.5 py-2 text-[11px] font-semibold text-slate-600">In progress</span>
-                      {% endif %}
-                    </div>
-                  {% endfor %}
+                    {% endfor %}
+                  </div>
                 </div>
-              </div>
-            {% endif %}
+              {% endif %}
+            </div>
           </div>
-        </div>
+        {% endif %}
 
         {% if can_view_config and request.user.is_staff %}
           <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">

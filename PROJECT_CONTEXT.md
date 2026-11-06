@@ -60,6 +60,35 @@ by changing authorization, approval, status, notification, or gate-movement beha
 isolated test database. `git diff --check` passed for `templates/core/exeats/create.html`
 and `core/tests.py`.
 
+## Exeat consent, attribution, and unresolved passes
+
+- Guardian decisions are consent only; they never issue a pass. A rejected guardian
+  decision blocks ordinary approval in `Exeat.clean()` and a database check
+  constraint, with the documented emergency-override exception.
+- `core/services/guardian_decisions.py` locks the Exeat row during answers. The
+  token digest remains stored after an answer so the used-link page can report that
+  it was answered; `guardian_decision` prevents replay. Decision links go only to
+  the primary guardian number; alternate and secondary recipients are directed to
+  the primary guardian or school.
+- Exeat approver and decision-actor name snapshots preserve attribution after
+  linked HouseMaster/user deletion. Migration `0052` backfills from historical user
+  fields (migration-state user models do not provide model methods) and refuses to
+  add the guardian-rejection constraint if invalid approvals need review. The
+  method-free fallback is covered by `core.test_exeat_name_snapshot_migration`.
+- `templates/core/exeats/approvals_hub.html` keeps bulk checkboxes associated with
+  a separate form, never nested around per-card actions. The detail page shows
+  decision actor and guardian consent independently of pass status.
+- Focused coverage: `core.test_exeat_approvals_hub_roles`,
+  `core.test_guardian_exeat_decision`, `core.test_sms`, and
+  `core.tests.ExeatCreateViewTests`; run against an isolated test database.
+- **Verified 2026-11-06:** the 117-test focused run had one failure from an outdated
+  `"Approve"` assertion after guardian wording changed; the updated test passed in
+  isolation. The approvals-hub no-nested-forms test passed. `manage.py check`,
+  `makemigrations --check --dry-run`, and `git diff --check` passed.
+- **Verified 2026-11-06:** `manage.py test core.test_exeat_name_snapshot_migration
+  --settings=schoolsystem.settings.test --noinput` passed (3 tests; `SimpleTestCase`,
+  no test database required).
+
 ## Roll-call session voiding (retention, DECISIONS.md D1)
 
 | File | Existing responsibility / preserve |
@@ -97,9 +126,13 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
 ## Configuration hub
 
 - `templates/core/config/hub.html` organizes admin controls into Academic Management,
-  System Settings, and Advanced Actions tabs. The existing academic year/term POST and
-  HTMX actions, SMS state form, student ID export, staff-only admin links, and recent
-  configuration audit history remain in place.
+  System Settings, and Advanced Actions tabs. The academic year/term POST and HTMX
+  actions, staff-only admin links, and recent configuration audit history remain in
+  place. The SMS state form is shown only when `sms_dispatch` is entitled; the student
+  ID export panel is shown only when `student_id_cards` is entitled.
+- `core/views.py` — `configuration_hub_view` passes entitlement state to the hub.
+  `set_sms_enabled_view` also rejects attempts to enable SMS when `sms_dispatch` is
+  disabled, so the hidden control cannot be bypassed with a direct POST.
 - The tab widget uses ARIA tab/panel relationships, arrow/Home/End keyboard navigation,
   and responsive horizontal scrolling on narrow screens.
 - Focused coverage: `core.test_sms.SMSConfigurationViewTests`,
@@ -108,6 +141,9 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   the shared test database.
 - **Verified 2026-11-06:** those selectors passed (23 tests); the inline tab script passed
   a JavaScript syntax check; `git diff --check` passed for the hub template and SMS tests.
+- **Verified 2026-11-06:** `SMSConfigurationViewTests` passed (11 tests) with isolated
+  `shs_scratch7_settings`; coverage includes both entitlement-hidden panels and the
+  direct SMS-enable guard.
 - A follow-up regression asserts academic year/term headings are confined to the academic
   panel and the system panel starts hidden with both the `hidden` attribute and utility.
   The focused `test_configuration_hub_groups_controls_into_accessible_tabs` passed after

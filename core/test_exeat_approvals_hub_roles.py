@@ -5,9 +5,12 @@ Regression under test: ``get_exeat_queue_stats`` passed a ``Q`` object into
 which PostgreSQL rejects, so the hub 500ed for exactly the accounts that run it.
 """
 
+from html.parser import HTMLParser
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -26,8 +29,25 @@ from core.models import (
     Student,
     get_user_profile,
 )
+from core.services.exeat_workflow import cancel_exeat
 
 User = get_user_model()
+
+
+class FormNestingParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.form_depth = 0
+        self.nested_form = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "form":
+            self.nested_form |= self.form_depth > 0
+            self.form_depth += 1
+
+    def handle_endtag(self, tag):
+        if tag == "form" and self.form_depth:
+            self.form_depth -= 1
 
 
 class ApprovalsHubFixture:
@@ -102,6 +122,16 @@ class ApprovalsHubFixture:
 
 
 class ApprovalsHubApproverRoleTests(ApprovalsHubFixture, TestCase):
+    def test_approval_hub_renders_no_nested_forms(self):
+        self.log_in("hub_form_admin", StaffRole.ADMIN)
+
+        response = self.client.get("/exeats/pending-approvals/")
+
+        parser = FormNestingParser()
+        parser.feed(response.content.decode())
+        self.assertFalse(parser.nested_form)
+        self.assertEqual(parser.form_depth, 0)
+
     def test_admin_sees_the_pending_pass_in_the_approvals_hub(self):
         self.log_in("hub_admin", StaffRole.ADMIN)
 
@@ -252,3 +282,108 @@ class ExeatBulkApproveTests(ApprovalsHubFixture, TestCase):
         self.exeat.refresh_from_db()
         self.assertEqual(self.exeat.status, Exeat.Status.PENDING)
         self.assertContains(response, "guardian rejected them")
+
+
+class ExeatApprovalAttributionTests(ApprovalsHubFixture, TestCase):
+    def test_cancelled_pass_shows_the_staff_decision_actor(self):
+        user = self.log_in("cancelling_admin", StaffRole.ADMIN)
+
+        cancel_exeat(self.exeat, actor=user)
+
+        response = self.client.get(reverse("core:exeat_detail", args=[self.exeat.pk]))
+
+        self.assertContains(response, "Cancelled by")
+        self.assertContains(response, "cancelling_admin")
+
+    def test_user_only_approver_is_shown_in_approval_status(self):
+        user = self.log_in("medical_authorizer", StaffRole.ADMIN)
+        self.exeat.status = Exeat.Status.APPROVED
+        self.exeat.approved_by_user = user
+        self.exeat.save()
+
+        response = self.client.get(reverse("core:exeat_detail", args=[self.exeat.pk]))
+
+        self.assertContains(response, "Signed off by")
+        self.assertContains(response, "medical_authorizer")
+
+    def test_approved_by_user_fallback_survives_deleting_both_authorizer_records(self):
+        user = self.log_in("snapshot_admin", StaffRole.ADMIN)
+        housemaster = HouseMaster.objects.create(
+            full_name="Mr Snapshot Approver",
+            staff_id="HM-SNAPSHOT-APPROVER",
+            phone_number="0244000002",
+            house=self.house,
+        )
+        self.exeat.status = Exeat.Status.APPROVED
+        self.exeat.approved_by = housemaster
+        self.exeat.approved_by_user = user
+        self.exeat.save()
+
+        response = self.client.get(reverse("core:exeat_detail", args=[self.exeat.pk]))
+
+        self.assertContains(response, "Signed off by")
+        self.assertContains(response, "Mr Snapshot Approver")
+        housemaster.delete()
+        user.delete()
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.approver_display, "Mr Snapshot Approver")
+
+    def test_rejected_pass_shows_decision_actor_not_housemaster_signatory(self):
+        user = self.log_in("rejecting_admin", StaffRole.ADMIN)
+        self.exeat.status = Exeat.Status.REJECTED
+        self.exeat.approved_by = HouseMaster.objects.create(
+            full_name="Mr Not The Approver",
+            staff_id="HM-NOT-APPROVER",
+            phone_number="0244000003",
+            house=self.house,
+        )
+        self.exeat.approved_by_user = user
+        self.exeat.approval_remarks = "Insufficient notice."
+        self.exeat.save()
+
+        response = self.client.get(reverse("core:exeat_detail", args=[self.exeat.pk]))
+
+        self.exeat.refresh_from_db()
+        self.assertIsNone(self.exeat.approved_by_id)
+        self.assertContains(response, "Rejected by")
+        self.assertContains(response, "rejecting_admin")
+        self.assertNotContains(response, "Signed off by")
+
+    def test_model_rejects_ordinary_approval_after_guardian_rejection(self):
+        self.exeat.guardian_decision = Exeat.GuardianDecision.REJECTED
+        self.exeat.save(update_fields=["guardian_decision"])
+        self.exeat.status = Exeat.Status.APPROVED
+        self.exeat.approved_by = HouseMaster.objects.create(
+            full_name="Mr Guardian Check",
+            staff_id="HM-GUARDIAN-CHECK",
+            phone_number="0244000004",
+            house=self.house,
+        )
+
+        with self.assertRaises(ValidationError):
+            self.exeat.save()
+
+    def test_database_rejects_approval_after_guardian_rejection(self):
+        self.exeat.guardian_decision = Exeat.GuardianDecision.REJECTED
+        self.exeat.save(update_fields=["guardian_decision"])
+
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Exeat.objects.filter(pk=self.exeat.pk).update(status=Exeat.Status.APPROVED)
+
+    def test_override_can_approve_after_guardian_rejection(self):
+        self.exeat.guardian_decision = Exeat.GuardianDecision.REJECTED
+        self.exeat.save(update_fields=["guardian_decision"])
+        self.exeat.status = Exeat.Status.APPROVED
+        self.exeat.approved_by = HouseMaster.objects.create(
+            full_name="Mr Override Approver",
+            staff_id="HM-OVERRIDE-APPROVER",
+            phone_number="0244000005",
+            house=self.house,
+        )
+        self.exeat.is_emergency_override = True
+        self.exeat.save()
+
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.APPROVED)
+        self.assertTrue(self.exeat.is_emergency_override)
+        self.assertEqual(self.exeat.guardian_decision, Exeat.GuardianDecision.REJECTED)

@@ -25,7 +25,9 @@ from core.api.tests.factories import (
     token_from,
 )
 from core.models import (
+    AuditEvent,
     Exeat,
+    Guardian,
     SMSConfiguration,
     SMSDelivery,
     StaffNotification,
@@ -38,7 +40,11 @@ from core.services.guardian_decisions import (
     record_guardian_decision,
     resolve_decision_link,
 )
-from core.services.sms import enqueue_exeat_event_sms
+from core.services.exeat_workflow import approve_with_override, cancel_exeat
+from core.services.sms import (
+    enqueue_exeat_event_sms,
+    enqueue_secondary_guardian_fallback,
+)
 from core.testing import create_active_calendar
 
 
@@ -130,6 +136,7 @@ class GuardianDecisionLinkTests(TestCase):
         self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.REJECTED)
         self.assertIsNotNone(exeat.guardian_decided_at)
         self.assertEqual(exeat.guardian_decision_phone, "+233200000222")
+        self.assertNotEqual(exeat.guardian_decision_token_hash, "")
         self.assertIsNone(resolve_decision_link(link.token))
 
     def test_a_second_decision_on_the_same_exeat_is_rejected(self):
@@ -142,6 +149,18 @@ class GuardianDecisionLinkTests(TestCase):
                 resolve_decision_link(link.token) or exeat,
                 Exeat.GuardianDecision.REJECTED,
             )
+
+    def test_a_stale_exeat_instance_cannot_overwrite_a_guardian_answer(self):
+        exeat = self._exeat()
+        issue_decision_link(exeat, origin="https://unity.example.gh")
+        stale_exeat = Exeat.objects.get(pk=exeat.pk)
+        record_guardian_decision(exeat, Exeat.GuardianDecision.APPROVED)
+
+        with self.assertRaises(GuardianDecisionError):
+            record_guardian_decision(stale_exeat, Exeat.GuardianDecision.REJECTED)
+
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.APPROVED)
 
 
 class GuardianDecisionPageTests(TestCase):
@@ -186,8 +205,8 @@ class GuardianDecisionPageTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Akosua Danso")
-        self.assertContains(response, "Approve")
-        self.assertContains(response, "Reject")
+        self.assertContains(response, "I consent to this leave")
+        self.assertContains(response, "I do not consent")
         exeat.refresh_from_db()
         self.assertEqual(exeat.guardian_decision, "")
         self.assertNotEqual(exeat.guardian_decision_token_hash, "")
@@ -339,6 +358,46 @@ class GuardianDecisionMessageTests(TestCase):
         ).message
         self.assertIn(link.url, guardian_message)
         self.assertEqual(resolve_decision_link(link.token).pk, exeat.pk)
+
+    def test_only_the_primary_guardian_number_receives_the_decision_link(self):
+        self.guardian.alt_phone_number = "+233200000223"
+        self.guardian.save(update_fields=["alt_phone_number"])
+        exeat = self._exeat()
+        link = issue_decision_link_for_request(exeat, self._request())
+
+        enqueue_exeat_event_sms(
+            exeat, SMSDelivery.EventType.REQUESTED, decision_link=link.url
+        )
+
+        primary_message = SMSDelivery.objects.get(
+            phone_number="+233200000222"
+        ).message
+        alternate_message = SMSDelivery.objects.get(
+            phone_number="+233200000223"
+        ).message
+        self.assertIn(link.url, primary_message)
+        self.assertNotIn(link.url, alternate_message)
+        self.assertIn("Please ask the primary guardian", alternate_message)
+
+    def test_secondary_guardian_fallback_does_not_receive_primary_link(self):
+        secondary = Guardian.objects.create(
+            full_name="Secondary Guardian",
+            phone_number="+233200000224",
+        )
+        self.student.secondary_guardian = secondary
+        self.student.save(update_fields=["secondary_guardian"])
+        exeat = self._exeat()
+        link = issue_decision_link_for_request(exeat, self._request())
+        enqueue_exeat_event_sms(
+            exeat, SMSDelivery.EventType.REQUESTED, decision_link=link.url
+        )
+        primary_delivery = SMSDelivery.objects.get(phone_number="+233200000222")
+
+        fallback = enqueue_secondary_guardian_fallback(primary_delivery)
+
+        self.assertIsNotNone(fallback)
+        self.assertNotIn(link.url, fallback.message)
+        self.assertIn("Please ask the primary guardian", fallback.message)
 
     def test_the_housemaster_copy_does_not_carry_the_link(self):
         exeat = self._exeat()
@@ -504,6 +563,32 @@ class GuardianRejectionApprovalBlockTests(_AnsweredRequest, TestCase):
         exeat.refresh_from_db()
         self.assertEqual(exeat.status, Exeat.Status.APPROVED)
 
+    def test_emergency_override_audit_records_guardian_rejection_context(self):
+        exeat = self._answered(
+            Exeat.GuardianDecision.REJECTED,
+            exeat_type=Exeat.ExeatType.EMERGENCY,
+        )
+
+        approve_with_override(
+            exeat,
+            actor=self.admin,
+            reason="Immediate safety concern.",
+        )
+
+        event = AuditEvent.objects.get(
+            action=AuditEvent.Action.EMERGENCY_OVERRIDE,
+            target_id=str(exeat.pk),
+        )
+        self.assertEqual(
+            event.before["guardian_consent"]["decision"],
+            Exeat.GuardianDecision.REJECTED,
+        )
+        self.assertIsNotNone(event.before["guardian_consent"]["decided_at"])
+        self.assertEqual(
+            event.before["guardian_consent"]["phone"],
+            "+233200000222",
+        )
+
     def test_the_review_page_refuses_an_approval_the_guardian_rejected(self):
         exeat = self._answered(Exeat.GuardianDecision.REJECTED)
         self.client.force_login(self.hm)
@@ -582,7 +667,7 @@ class GuardianDecisionStaffNotificationTests(_AnsweredRequest, TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         notification = StaffNotification.objects.get(user=self.hm)
         self.assertEqual(notification.kind, StaffNotification.Kind.GUARDIAN_DECISION)
-        self.assertIn("Guardian rejected", notification.title)
+        self.assertIn("Guardian declined consent", notification.title)
         self.assertIn(exeat.exeat_number, notification.message)
         self.assertEqual(
             notification.url, reverse("core:exeat_detail", args=[exeat.pk])
@@ -631,7 +716,7 @@ class GuardianDecisionStaffVisibilityTests(_AnsweredRequest, TestCase):
 
         response = self.client.get("/exeats/pending-approvals/")
 
-        self.assertContains(response, "Guardian rejected")
+        self.assertContains(response, "Guardian declined consent")
 
     def test_the_approvals_hub_shows_guardian_consent(self):
         self._answered(Exeat.GuardianDecision.APPROVED)
@@ -639,7 +724,7 @@ class GuardianDecisionStaffVisibilityTests(_AnsweredRequest, TestCase):
 
         response = self.client.get("/exeats/pending-approvals/")
 
-        self.assertContains(response, "Guardian approved")
+        self.assertContains(response, "Guardian consented")
 
     def test_the_approvals_hub_says_when_the_guardian_has_not_answered_yet(self):
         self._answered("")
@@ -655,7 +740,43 @@ class GuardianDecisionStaffVisibilityTests(_AnsweredRequest, TestCase):
 
         response = self.client.get(f"/exeats/{exeat.pk}/")
 
-        self.assertContains(response, "Guardian rejected")
+        self.assertContains(response, "Guardian declined consent")
+
+    def test_the_exeat_page_keeps_consent_visible_after_school_approval(self):
+        exeat = self._answered(Exeat.GuardianDecision.APPROVED)
+        exeat.status = Exeat.Status.APPROVED
+        exeat.approved_by = self.hm.housemaster
+        exeat.save()
+        self.client.force_login(self.hm)
+
+        response = self.client.get(f"/exeats/{exeat.pk}/")
+
+        self.assertContains(response, "Guardian Consent")
+        self.assertContains(response, "Guardian consented")
+        self.assertContains(response, "does not approve or issue the pass")
+
+    def test_the_exeat_page_keeps_consent_visible_after_school_rejection(self):
+        exeat = self._answered(Exeat.GuardianDecision.APPROVED)
+        exeat.status = Exeat.Status.REJECTED
+        exeat.approved_by_user = self.admin
+        exeat.approval_remarks = "School declined the request."
+        exeat.save()
+        self.client.force_login(self.hm)
+
+        response = self.client.get(f"/exeats/{exeat.pk}/")
+
+        self.assertContains(response, "Guardian consent")
+        self.assertContains(response, "Guardian consented")
+
+    def test_the_exeat_page_keeps_consent_visible_after_cancellation(self):
+        exeat = self._answered(Exeat.GuardianDecision.APPROVED)
+        cancel_exeat(exeat, actor=self.admin)
+        self.client.force_login(self.hm)
+
+        response = self.client.get(f"/exeats/{exeat.pk}/")
+
+        self.assertContains(response, "Guardian consent")
+        self.assertContains(response, "Guardian consented")
 
     def test_the_review_page_shows_the_guardians_answer(self):
         exeat = self._answered(Exeat.GuardianDecision.REJECTED)
@@ -663,7 +784,7 @@ class GuardianDecisionStaffVisibilityTests(_AnsweredRequest, TestCase):
 
         response = self.client.get(reverse("core:exeat_review", args=[exeat.pk]))
 
-        self.assertContains(response, "Guardian rejected")
+        self.assertContains(response, "Guardian declined consent")
 
 
 class GuardianDecisionBellTests(_AnsweredRequest, TestCase):
@@ -681,7 +802,7 @@ class GuardianDecisionBellTests(_AnsweredRequest, TestCase):
 
         titles = [item["title"] for item in self._bell(self.hm)["notifications"]]
 
-        self.assertIn(f"Guardian rejected — {exeat.exeat_number}", titles)
+        self.assertIn(f"Guardian declined consent — {exeat.exeat_number}", titles)
 
     def test_the_bell_badge_counts_the_guardians_answer(self):
         exeat = self._answered("")
@@ -706,7 +827,7 @@ class GuardianDecisionBellTests(_AnsweredRequest, TestCase):
         alert = next(
             item
             for item in self._bell(self.hm)["notifications"]
-            if item["title"].startswith("Guardian rejected")
+            if item["title"].startswith("Guardian declined consent")
         )
         self.assertEqual(
             alert["url"], reverse("core:exeat_detail", args=[exeat.pk])
@@ -722,7 +843,7 @@ class GuardianDecisionBellTests(_AnsweredRequest, TestCase):
         context = self._bell(self.hm)
 
         self.assertNotIn(
-            f"Guardian rejected — {exeat.exeat_number}",
+            f"Guardian declined consent — {exeat.exeat_number}",
             [item["title"] for item in context["notifications"]],
         )
         self.assertLess(context["notification_count"], before)

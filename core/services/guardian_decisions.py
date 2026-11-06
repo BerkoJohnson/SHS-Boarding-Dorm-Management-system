@@ -18,6 +18,7 @@ from collections import namedtuple
 from datetime import timedelta
 
 from django.conf import settings
+from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
@@ -149,11 +150,13 @@ def decision_link_status(raw_token):
     return LINK_LIVE
 
 
+@transaction.atomic
 def record_guardian_decision(exeat, decision, *, phone_number=None):
     """Store the guardian's answer and close the link."""
 
     if decision not in Exeat.GuardianDecision.values:
-        raise GuardianDecisionError("Choose approve or reject.")
+        raise GuardianDecisionError("Choose consent or decline consent.")
+    exeat = Exeat.objects.select_for_update().get(pk=exeat.pk)
     if exeat.status != Exeat.Status.PENDING:
         raise GuardianDecisionError(
             "This request has already been decided by the school."
@@ -194,8 +197,8 @@ def _notify_staff_of_guardian_decision(exeat, decision):
     """
     try:
         decision_word = {
-            Exeat.GuardianDecision.APPROVED: "approved",
-            Exeat.GuardianDecision.REJECTED: "rejected",
+            Exeat.GuardianDecision.APPROVED: "consented",
+            Exeat.GuardianDecision.REJECTED: "declined consent",
         }.get(decision, "answered")
 
         house_id = exeat.student.house_id if exeat.student_id else None

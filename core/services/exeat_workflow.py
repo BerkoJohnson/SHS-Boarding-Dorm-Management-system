@@ -61,6 +61,9 @@ def cancel_exeat(exeat, *, actor):
 
     previous_status = locked.status
     locked.status = Exeat.Status.CANCELLED
+    locked.decision_actor_name_snapshot = (
+        actor.get_full_name() or actor.get_username()
+    )
     locked.save()
     AuditEvent.record(
         actor=actor,
@@ -239,6 +242,17 @@ def approve_with_override(exeat, *, actor, reason):
         target_type="Exeat",
         target_id=locked.pk,
         summary=f"Emergency override used for {locked.exeat_number}: {reason}",
+        before={
+            "guardian_consent": {
+                "decision": locked.guardian_decision or None,
+                "decided_at": (
+                    locked.guardian_decided_at.isoformat()
+                    if locked.guardian_decided_at
+                    else None
+                ),
+                "phone": locked.guardian_decision_phone or None,
+            }
+        },
         after={
             "review_type": review_type,
             "review_id": str(review.pk),
