@@ -18,7 +18,7 @@
     <dl class="space-y-3">
       <div><dt class="text-slate-500">Reason</dt><dd class="mt-1 whitespace-pre-line text-slate-800">{{ correction.reason }}</dd></div>
       <div><dt class="text-slate-500">Evidence</dt><dd class="mt-1 whitespace-pre-line text-slate-800">{{ correction.evidence|default:"No evidence supplied." }}</dd></div>
-      <div><dt class="text-slate-500">Requested by</dt><dd class="mt-1 text-slate-800">{{ correction.requested_by.get_full_name|default:correction.requested_by.username|default:"System" }} · {{ correction.created_at|date:"d M Y, H:i" }}</dd></div>
+      <div><dt class="text-slate-500">Requested by</dt><dd class="mt-1 text-slate-800">{{ correction.requested_by_display }} · {{ correction.created_at|date:"d M Y, H:i" }}</dd></div>
       {% if correction.requires_second_approval %}
       <div><span class="rounded-full bg-rose-100 px-2.5 py-1 text-[11px] font-semibold text-rose-800">Sensitive correction — second approval required</span></div>
       {% endif %}

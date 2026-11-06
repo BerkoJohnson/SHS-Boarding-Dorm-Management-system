@@ -44,6 +44,36 @@ def _unique_reference(model, field_name, prefix):
     )
 
 
+def _actor_name(actor):
+    if actor is None:
+        return ""
+    full_name = (getattr(actor, "full_name", "") or "").strip()
+    if full_name:
+        return full_name
+    first_name = (getattr(actor, "first_name", "") or "").strip()
+    last_name = (getattr(actor, "last_name", "") or "").strip()
+    return " ".join(part for part in (first_name, last_name) if part) or getattr(
+        actor, "username", ""
+    )
+
+
+def _actor_display(actor, name_snapshot):
+    return _actor_name(actor) or name_snapshot or "—"
+
+
+def _stamp_actor_name(instance, actor_field, snapshot_field, kwargs, *, refresh=False):
+    if not getattr(instance, f"{actor_field}_id"):
+        return
+    if not refresh and getattr(instance, snapshot_field):
+        return
+    name = _actor_name(getattr(instance, actor_field))
+    if not name:
+        return
+    setattr(instance, snapshot_field, name)
+    if kwargs.get("update_fields") is not None:
+        kwargs["update_fields"] = {*kwargs["update_fields"], snapshot_field}
+
+
 def tenant_upload_path(directory, filename):
     if settings.TENANCY_ENABLED:
         schema = get_current_schema()
@@ -1583,6 +1613,21 @@ class Exeat(BaseModel):
                     }
                 )
 
+        if not self.is_emergency_override:
+            from core.services.exeat_times import (
+                in_allowed_exeat_window,
+                night_window_message,
+            )
+
+            schedule_errors = {
+                field_name: night_window_message()
+                for field_name in ("expected_departure", "expected_return")
+                if getattr(self, field_name) is not None
+                and not in_allowed_exeat_window(getattr(self, field_name))
+            }
+            if schedule_errors:
+                raise ValidationError(schedule_errors)
+
         if (
             self.status == self.Status.APPROVED
             and self.guardian_decision == self.GuardianDecision.REJECTED
@@ -2415,6 +2460,7 @@ class LateReturnIncident(BaseModel):
         blank=True,
         related_name="late_return_incidents",
     )
+    owner_name_snapshot = models.CharField(max_length=255, blank=True, default="")
     status = models.CharField(
         max_length=15,
         choices=Status.choices,
@@ -2428,6 +2474,9 @@ class LateReturnIncident(BaseModel):
         null=True,
         blank=True,
         related_name="resolved_late_return_incidents",
+    )
+    resolved_by_name_snapshot = models.CharField(
+        max_length=255, blank=True, default=""
     )
     resolved_at = models.DateTimeField(null=True, blank=True)
     last_notified_at = models.DateTimeField(null=True, blank=True)
@@ -2450,8 +2499,22 @@ class LateReturnIncident(BaseModel):
                 )
 
     def save(self, *args, **kwargs):
+        _stamp_actor_name(
+            self, "owner", "owner_name_snapshot", kwargs, refresh=True
+        )
+        _stamp_actor_name(self, "resolved_by", "resolved_by_name_snapshot", kwargs)
         self.full_clean()
         super().save(*args, **kwargs)
+
+    @property
+    def owner_display(self):
+        owner = self.owner if self.owner_id else None
+        return _actor_display(owner, self.owner_name_snapshot)
+
+    @property
+    def resolved_by_display(self):
+        resolver = self.resolved_by if self.resolved_by_id else None
+        return _actor_display(resolver, self.resolved_by_name_snapshot)
 
     @property
     def delay_hours(self):
@@ -3220,6 +3283,7 @@ class DisciplinaryRecord(BaseModel):
     logged_by = models.ForeignKey(
         HouseMaster, on_delete=models.SET_NULL, null=True, blank=True
     )
+    logged_by_name_snapshot = models.CharField(max_length=255, blank=True, default="")
     roll_call_entry = models.ForeignKey(
         "RollCallEntry",
         on_delete=models.SET_NULL,
@@ -3244,11 +3308,24 @@ class DisciplinaryRecord(BaseModel):
         blank=True,
         related_name="corrected_disciplinary_records",
     )
+    corrected_by_name_snapshot = models.CharField(
+        max_length=255, blank=True, default=""
+    )
     correction_note = models.TextField(blank=True)
 
     @property
     def is_corrected(self):
         return self.corrected_at is not None
+
+    @property
+    def logged_by_display(self):
+        logger = self.logged_by if self.logged_by_id else None
+        return _actor_display(logger, self.logged_by_name_snapshot)
+
+    @property
+    def corrected_by_display(self):
+        corrector = self.corrected_by if self.corrected_by_id else None
+        return _actor_display(corrector, self.corrected_by_name_snapshot)
 
     def clean(self):
         super().clean()
@@ -3258,6 +3335,8 @@ class DisciplinaryRecord(BaseModel):
             resolve_operational_term(self, student=self.student)
 
     def save(self, *args, **kwargs):
+        _stamp_actor_name(self, "logged_by", "logged_by_name_snapshot", kwargs)
+        _stamp_actor_name(self, "corrected_by", "corrected_by_name_snapshot", kwargs)
         self.full_clean()
         super().save(*args, **kwargs)
 
@@ -3590,6 +3669,9 @@ class RollCallAbsenceFollowUp(BaseModel):
         blank=True,
         related_name="resolved_roll_call_absences",
     )
+    resolved_by_name_snapshot = models.CharField(
+        max_length=255, blank=True, default=""
+    )
     resolved_at = models.DateTimeField(null=True, blank=True)
     resolution_note = models.TextField(blank=True)
     resulting_status = models.CharField(
@@ -3609,6 +3691,15 @@ class RollCallAbsenceFollowUp(BaseModel):
         ]
         verbose_name = "Roll Call Absence Follow-Up"
         verbose_name_plural = "Roll Call Absence Follow-Ups"
+
+    def save(self, *args, **kwargs):
+        _stamp_actor_name(self, "resolved_by", "resolved_by_name_snapshot", kwargs)
+        super().save(*args, **kwargs)
+
+    @property
+    def resolved_by_display(self):
+        resolver = self.resolved_by if self.resolved_by_id else None
+        return _actor_display(resolver, self.resolved_by_name_snapshot)
 
     def __str__(self):
         return f"{self.entry.student.full_name} - {self.get_status_display()}"
@@ -3648,6 +3739,9 @@ class RollCallCorrection(BaseModel):
         blank=True,
         related_name="requested_roll_call_corrections",
     )
+    requested_by_name_snapshot = models.CharField(
+        max_length=255, blank=True, default=""
+    )
     requires_second_approval = models.BooleanField(default=False)
     status = models.CharField(
         max_length=12,
@@ -3660,6 +3754,9 @@ class RollCallCorrection(BaseModel):
         null=True,
         blank=True,
         related_name="reviewed_roll_call_corrections",
+    )
+    reviewed_by_name_snapshot = models.CharField(
+        max_length=255, blank=True, default=""
     )
     reviewed_at = models.DateTimeField(null=True, blank=True)
     review_note = models.TextField(blank=True)
@@ -3705,8 +3802,20 @@ class RollCallCorrection(BaseModel):
                 )
 
     def save(self, *args, **kwargs):
+        _stamp_actor_name(self, "requested_by", "requested_by_name_snapshot", kwargs)
+        _stamp_actor_name(self, "reviewed_by", "reviewed_by_name_snapshot", kwargs)
         self.full_clean()
         super().save(*args, **kwargs)
+
+    @property
+    def requested_by_display(self):
+        requester = self.requested_by if self.requested_by_id else None
+        return _actor_display(requester, self.requested_by_name_snapshot)
+
+    @property
+    def reviewed_by_display(self):
+        reviewer = self.reviewed_by if self.reviewed_by_id else None
+        return _actor_display(reviewer, self.reviewed_by_name_snapshot)
 
     def __str__(self):
         return f"{self.entry.student.full_name}: {self.previous_status} → {self.requested_status}"

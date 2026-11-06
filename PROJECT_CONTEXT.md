@@ -85,9 +85,50 @@ and `core/tests.py`.
   `"Approve"` assertion after guardian wording changed; the updated test passed in
   isolation. The approvals-hub no-nested-forms test passed. `manage.py check`,
   `makemigrations --check --dry-run`, and `git diff --check` passed.
+
+## Exeat night-window enforcement
+
+- `core/services/exeat_times.py` defines the school-local allowed hours. Settings
+  default to 05:00 inclusive through 18:00 exclusive, using `EXEAT_TIME_ZONE`
+  (defaulting to `SMS_TIME_ZONE`); documented environment variables are in
+  `README.md` §6.6.
+- `Exeat.clean()` validates both scheduled timestamps unless emergency override
+  is active. `record_gate_departure()` independently checks the actual departure;
+  returns remain unrestricted so late returns can still be recorded.
+- `ExeatRequestForm` parses and displays its datetime-local schedule fields in the
+  exeat timezone, supplies valid in-window defaults and shows the configured
+  schedule window. Bulk approval skips out-of-window requests with an explicit
+  message.
+- Focused regression tests: `core.test_exeat_night_window`.
+- Historical overdue-status and movement-concurrency tests override the allowed
+  window to 00:00-24:00 because their fixtures intentionally model already-recorded
+  overnight events; the night-window tests exercise the production defaults.
+- **Verified 2026-11-06:** 127 focused tests covering night windows, gate movement,
+  approvals, guardian decisions, SMS, and exeat creation passed in an isolated
+  database. `manage.py check`, `makemigrations --check --dry-run`, and
+  `git diff --check` passed; the feature requires no migration.
 - **Verified 2026-11-06:** `manage.py test core.test_exeat_name_snapshot_migration
   --settings=schoolsystem.settings.test --noinput` passed (3 tests; `SimpleTestCase`,
   no test database required).
+
+## Conduct actor-name snapshots
+
+- Migration `0054_actor_name_snapshots` snapshots the disciplinary logger/corrector,
+  correction requester/reviewer, absence-follow-up resolver, and late-return owner/
+  resolver. Backfill uses historical model fields only and retains a clear legacy
+  fallback when an actor is unavailable.
+- Model display properties prefer the live actor, then the snapshot, then `—`.
+  Conduct attribution counts still use nullable foreign keys; the detailed conduct
+  report uses the snapshot only to preserve the exported logger name.
+- Templates use the display properties in the conduct register/drawer, student
+  record, roll-call corrections, and late-return pages.
+- Focused coverage: `core.test_actor_name_snapshots`,
+  `core.test_full_p1.RollCallCorrectionTests`, `core.test_student_records`, and
+  `core.tests.ConductViewTests.test_conduct_list_view_get`; run with isolated
+  settings when database access is needed.
+- **Verified 2026-11-06:** snapshot, report, and rendered-template tests passed
+  (4 tests); roll-call correction tests passed (3 tests); student-record and conduct
+  page tests passed (8 tests). Migration consistency and `git diff --check` passed.
 
 ## Roll-call session voiding (retention, DECISIONS.md D1)
 

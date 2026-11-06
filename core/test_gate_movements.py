@@ -1,5 +1,5 @@
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from core.models import (
@@ -15,6 +15,7 @@ from core.services.gate_movements import record_gate_departure, record_gate_retu
 from core.testing import create_active_calendar
 
 
+@override_settings(EXEAT_ALLOWED_START_HOUR=0, EXEAT_ALLOWED_END_HOUR=24)
 class GateMovementConcurrencyGuardTests(TestCase):
     def setUp(self):
         create_active_calendar()

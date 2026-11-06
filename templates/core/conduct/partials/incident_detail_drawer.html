@@ -88,7 +88,7 @@
             <div class="grid grid-cols-2 gap-3 p-3">
                 <div>
                     <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Logged by</div>
-                    <div class="text-slate-800 font-medium mt-0.5">{{ record.logged_by.full_name|default:"Housemaster" }}</div>
+                    <div class="text-slate-800 font-medium mt-0.5">{{ record.logged_by_display }}</div>
                 </div>
                 <div>
                     <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Academic term</div>
@@ -133,9 +133,7 @@
                 </div>
                 <div>
                     <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Corrected by</div>
-                    <div class="text-slate-800 font-medium mt-0.5">
-                        {% if record.corrected_by %}{{ record.corrected_by.get_full_name|default:record.corrected_by.username }}{% else %}—{% endif %}
-                    </div>
+                    <div class="text-slate-800 font-medium mt-0.5">{{ record.corrected_by_display }}</div>
                 </div>
             </div>
             {% if record.correction_note %}

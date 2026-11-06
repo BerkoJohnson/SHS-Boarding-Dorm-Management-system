@@ -619,6 +619,8 @@ CACHE_LOCATION=redis://<your-shared-redis-host>:6379/1
 | `SMS_ONLINE_GH_API_KEY` | *(empty)* | Your SMSOnlineGH API key. |
 | `SMS_SENDER_ID` | `ATSEC` | Fallback sender ID when a school has not configured its own. |
 | `SMS_TIME_ZONE` | `UTC` | Time zone for dispatch windows (also used as Celery time zone). |
+| `EXEAT_TIME_ZONE` | `SMS_TIME_ZONE` | School-local time zone used for exeat schedule and gate-departure hours. |
+| `EXEAT_ALLOWED_START_HOUR` / `EXEAT_ALLOWED_END_HOUR` | `5` / `18` | Allowed exeat hours: start inclusive, end exclusive, in `EXEAT_TIME_ZONE` (end may be `24`). |
 | `SMS_HTTP_TIMEOUT` | `10` | Gateway HTTP timeout in seconds. |
 | `SMS_MAX_ATTEMPTS` | `5` | Maximum delivery attempts before a message is marked failed. |
 

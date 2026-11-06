@@ -184,7 +184,7 @@
                                     Scheduled Departure <span class="text-rose-500">*</span>
                                 </label>
                                 {{ form.expected_departure }}
-                                <span class="text-[10px] text-slate-400 mt-0.5 block">When student exits through the school gate</span>
+                                <span class="text-[10px] text-slate-400 mt-0.5 block">{{ form.expected_departure.help_text }} When student exits through the school gate.</span>
                             </div>
 
                             <div>
@@ -192,7 +192,7 @@
                                     Expected Return Deadline <span class="text-rose-500">*</span>
                                 </label>
                                 {{ form.expected_return }}
-                                <span class="text-[10px] text-slate-400 mt-0.5 block">Lateness past this time flags student as Overdue</span>
+                                <span class="text-[10px] text-slate-400 mt-0.5 block">{{ form.expected_return.help_text }} Lateness past this time flags student as Overdue.</span>
                             </div>
                         </div>
 

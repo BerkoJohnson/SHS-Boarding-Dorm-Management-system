@@ -1,8 +1,9 @@
+import json
+from datetime import datetime
 from uuid import UUID
 
-import json
-
 from django import forms
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import models
 from django.db.models import Count, F, Q
@@ -38,6 +39,7 @@ from .models import (
     get_user_profile,
 )
 from .widgets import PrivateStudentPhotoInput
+from .services.exeat_times import exeat_timezone, exeat_window_label
 
 # Report types that are point-in-time snapshots. They ignore the date range and
 # term filters entirely, so those controls are rendered disabled on their filter
@@ -201,6 +203,19 @@ class MovementConcernReportForm(forms.Form):
     )
 
 
+class ExeatDateTimeField(forms.DateTimeField):
+    def to_python(self, value):
+        with timezone.override(exeat_timezone()):
+            return super().to_python(value)
+
+    def prepare_value(self, value):
+        if isinstance(value, datetime) and timezone.is_aware(value):
+            return timezone.localtime(value, exeat_timezone()).strftime(
+                "%Y-%m-%dT%H:%M"
+            )
+        return super().prepare_value(value)
+
+
 class ExeatRequestForm(forms.ModelForm):
     """
     STEP 1 — Draft / Request form.
@@ -225,6 +240,10 @@ class ExeatRequestForm(forms.ModelForm):
             "reason",
             "status",  # kept in fields but forced + disabled (Pending only)
         ]
+        field_classes = {
+            "expected_departure": ExeatDateTimeField,
+            "expected_return": ExeatDateTimeField,
+        }
         widgets = {
             "student": forms.HiddenInput(),
             "exeat_type": forms.Select(
@@ -283,14 +302,53 @@ class ExeatRequestForm(forms.ModelForm):
         self.fields["status"].disabled = True
         self.fields["status"].required = False  # never user-facing, value is coerced
 
-        # Default departure to now and return to tomorrow 17:00
-        now = timezone.now()
+        window_start = getattr(settings, "EXEAT_ALLOWED_START_HOUR", 5)
+        window_end = getattr(settings, "EXEAT_ALLOWED_END_HOUR", 18)
+        window_label = exeat_window_label()
+        self.fields["expected_departure"].help_text = (
+            f"Departure must be within {window_label} school time."
+        )
+        self.fields["expected_return"].help_text = (
+            f"Return must also be within {window_label} school time."
+        )
+
+        # Default to a valid departure and return in the school's local time.
+        zone = exeat_timezone()
+        now = timezone.localtime(timezone.now(), zone)
         if not self.initial.get("expected_departure"):
-            self.initial["expected_departure"] = now.strftime("%Y-%m-%dT%H:%M")
-        if not self.initial.get("expected_return"):
-            tomorrow_evening = (now + timezone.timedelta(days=1)).replace(
-                hour=17, minute=0, second=0
+            departure = now.replace(second=0, microsecond=0)
+            if not window_start <= departure.hour < window_end:
+                if departure.hour >= window_end:
+                    departure += timezone.timedelta(days=1)
+                departure = departure.replace(
+                    hour=window_start, minute=0, second=0, microsecond=0
+                )
+            self.initial["expected_departure"] = departure.strftime(
+                "%Y-%m-%dT%H:%M"
             )
+        if not self.initial.get("expected_return"):
+            departure_value = self.initial["expected_departure"]
+            if isinstance(departure_value, datetime):
+                if timezone.is_naive(departure_value):
+                    departure_date = departure_value.date()
+                else:
+                    departure_date = timezone.localtime(
+                        departure_value, zone
+                    ).date()
+            else:
+                parsed_departure = datetime.fromisoformat(departure_value)
+                if timezone.is_aware(parsed_departure):
+                    departure_date = timezone.localtime(
+                        parsed_departure, zone
+                    ).date()
+                else:
+                    departure_date = parsed_departure.date()
+            return_hour = max(window_start, min(17, window_end - 1))
+            tomorrow_evening = datetime.combine(
+                departure_date + timezone.timedelta(days=1),
+                datetime.min.time(),
+                tzinfo=zone,
+            ).replace(hour=return_hour)
             self.initial["expected_return"] = tomorrow_evening.strftime(
                 "%Y-%m-%dT%H:%M"
             )

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -169,6 +169,7 @@ class ApprovalsHubApproverRoleTests(ApprovalsHubFixture, TestCase):
         self.assertContains(response, "Desk is clear")
 
 
+@override_settings(EXEAT_ALLOWED_START_HOUR=0, EXEAT_ALLOWED_END_HOUR=24)
 class ApprovalsHubOverdueScopingTests(ApprovalsHubFixture, TestCase):
     """The overdue-returns card keeps school-wide authority, house masters see their own."""
 
@@ -282,6 +283,35 @@ class ExeatBulkApproveTests(ApprovalsHubFixture, TestCase):
         self.exeat.refresh_from_db()
         self.assertEqual(self.exeat.status, Exeat.Status.PENDING)
         self.assertContains(response, "guardian rejected them")
+
+    def test_bulk_approval_skips_legacy_night_scheduled_request(self):
+        from core.services.exeat_times import exeat_timezone
+
+        tomorrow = timezone.localtime(
+            timezone.now(), exeat_timezone()
+        ) + timezone.timedelta(days=1)
+        departure = tomorrow.replace(hour=4, minute=0, second=0, microsecond=0)
+        expected_return = departure.replace(hour=17)
+        Exeat.objects.filter(pk=self.exeat.pk).update(
+            expected_departure=departure,
+            expected_return=expected_return,
+        )
+        self.log_in(
+            "bulk_night_window_approver",
+            StaffRole.HOUSEMASTER,
+            house=self.house,
+        )
+
+        response = self.client.post(
+            reverse("core:exeat_bulk_approve"),
+            {"exeat_ids": [str(self.exeat.pk)]},
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.PENDING)
+        self.assertContains(response, "fall outside the 05:00-18:00 exeat hours window")
 
 
 class ExeatApprovalAttributionTests(ApprovalsHubFixture, TestCase):

@@ -1,4 +1,4 @@
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from django.urls import reverse
 from django.utils import timezone
@@ -386,6 +386,7 @@ class HouseOperationsViewTests(TestCase):
         )
 
 
+@override_settings(EXEAT_ALLOWED_START_HOUR=0, EXEAT_ALLOWED_END_HOUR=24)
 class ExeatCreateViewTests(TestCase):
     """Integration tests for the new exeat creation workflow and student autocomplete."""
 

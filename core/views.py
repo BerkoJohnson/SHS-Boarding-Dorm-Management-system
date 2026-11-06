@@ -170,6 +170,11 @@ from .services.exeat_workflow import (
     reschedule_exeat,
 )
 from .services.gate_movements import record_gate_departure, record_gate_return
+from .services.exeat_times import (
+    exeat_window_label,
+    gate_night_window_message,
+    in_allowed_exeat_window,
+)
 from .services.late_returns import (
     open_late_return_incident,
     resolve_late_return_incident,
@@ -680,6 +685,7 @@ def exeat_bulk_approve_view(request):
     errors = 0
     skipped_emergency = 0
     skipped_guardian_rejection = 0
+    skipped_night_window = 0
 
     for exeat_id in exeat_ids:
         try:
@@ -698,6 +704,12 @@ def exeat_bulk_approve_view(request):
                     continue
                 if guardian_rejected(exeat):
                     skipped_guardian_rejection += 1
+                    continue
+                if not exeat.is_emergency_override and not (
+                    in_allowed_exeat_window(exeat.expected_departure)
+                    and in_allowed_exeat_window(exeat.expected_return)
+                ):
+                    skipped_night_window += 1
                     continue
 
                 if not exeat.approved_by or not (
@@ -733,6 +745,11 @@ def exeat_bulk_approve_view(request):
         msg += f" {skipped_emergency} emergency request(s) were skipped (require individual review)."
     if skipped_guardian_rejection:
         msg += f" {skipped_guardian_rejection} request(s) were not approved because the guardian rejected them."
+    if skipped_night_window:
+        msg += (
+            f" {skipped_night_window} request(s) fall outside the "
+            f"{exeat_window_label()} exeat hours window and need rescheduling."
+        )
     if errors:
         msg += f" {errors} request(s) could not be approved because validation failed or an active pass already exists."
 
@@ -2619,6 +2636,10 @@ def exeat_action_view(request, pk, action):
                         f"Gate departure for {exeat.exeat_number} is available at "
                         f"{timezone.localtime(exeat.expected_departure).strftime('%d %b %Y, %H:%M')}.",
                     )
+                elif not exeat.is_emergency_override and not in_allowed_exeat_window(
+                    now
+                ):
+                    messages.error(request, gate_night_window_message())
                 else:
                     try:
                         _, recorded, _ = record_gate_departure(
@@ -4030,6 +4051,8 @@ def gate_terminal_action_view(request, exeat_pk, action):
                 "time. Reschedule the pass through the exeat workflow if an early "
                 "departure has been authorized.",
             )
+        elif not exeat.is_emergency_override and not in_allowed_exeat_window(now):
+            messages.error(request, gate_night_window_message())
         else:
             try:
                 _, recorded, reconciled_count = record_gate_departure(

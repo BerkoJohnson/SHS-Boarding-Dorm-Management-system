@@ -29,7 +29,7 @@
               · {{ correction.entry.session.session_date|date:"d M Y" }}
             </p>
             <p class="mt-1 text-xs text-slate-600">{{ correction.reason|truncatewords:30 }}</p>
-            <p class="mt-1 text-xs text-slate-500">Requested by {{ correction.requested_by.get_full_name|default:correction.requested_by.username|default:"System" }} · {{ correction.created_at|date:"d M Y, H:i" }}</p>
+            <p class="mt-1 text-xs text-slate-500">Requested by {{ correction.requested_by_display }} · {{ correction.created_at|date:"d M Y, H:i" }}</p>
           </div>
           {% if correction.requires_second_approval %}
           <span class="inline-flex shrink-0 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-[10px] font-semibold text-rose-800">Evidence required</span>
@@ -53,7 +53,7 @@
       {% for correction in recent_corrections %}
       <div class="px-4 py-3 text-xs sm:px-5">
         <p class="font-semibold text-slate-800">{{ correction.entry.student.full_name }} · {{ correction.previous_status }} → {{ correction.requested_status }}</p>
-        <p class="mt-1 text-slate-600">{{ correction.get_status_display }} · {{ correction.reviewed_at|date:"d M Y, H:i" }}{% if correction.review_note %} · {{ correction.review_note }}{% endif %}</p>
+        <p class="mt-1 text-slate-600">{{ correction.get_status_display }} · Reviewed by {{ correction.reviewed_by_display }} · {{ correction.reviewed_at|date:"d M Y, H:i" }}{% if correction.review_note %} · {{ correction.review_note }}{% endif %}</p>
       </div>
       {% empty %}
       <p class="px-4 py-8 text-center text-xs text-slate-500">No decided corrections.</p>

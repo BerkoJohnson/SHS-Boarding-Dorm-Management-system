@@ -1040,6 +1040,7 @@ def get_detailed_report(
         "severity",
         "action_taken",
         "logged_by__full_name",
+        "logged_by_name_snapshot",
         "corrected_at",
         "correction_note",
     )
@@ -1116,7 +1117,9 @@ def get_detailed_report(
             incident["offense"],
             _SEVERITY_LABELS.get(incident["severity"], incident["severity"]),
             incident["action_taken"],
-            incident["logged_by__full_name"] or "—",
+            incident["logged_by__full_name"]
+            or incident["logged_by_name_snapshot"]
+            or "—",
             (
                 f"Corrected {incident['corrected_at']}: {incident['correction_note']}"
                 if incident["corrected_at"]

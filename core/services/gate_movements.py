@@ -4,6 +4,10 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.models import Exeat, ExeatMovement, ExeatReconciliation
+from core.services.exeat_times import (
+    gate_night_window_message,
+    in_allowed_exeat_window,
+)
 
 
 @transaction.atomic
@@ -26,6 +30,8 @@ def record_gate_departure(
         raise ValueError(
             "Gate departure cannot be logged before the scheduled departure time."
         )
+    if not locked_exeat.is_emergency_override and not in_allowed_exeat_window(at):
+        raise ValueError(gate_night_window_message())
 
     movement, _ = ExeatMovement.objects.get_or_create(exeat=locked_exeat)
     movement = ExeatMovement.objects.select_for_update().get(pk=movement.pk)

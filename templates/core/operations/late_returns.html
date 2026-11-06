@@ -36,6 +36,7 @@
               · {{ incident.delay_hours }}h late
             </p>
             <p class="mt-1 text-xs text-slate-600">{{ incident.summary }}</p>
+            <p class="mt-1 text-xs text-slate-500">Owner: {{ incident.owner_display }}</p>
           </div>
           <div class="shrink-0 text-left sm:text-right">
             <span class="inline-flex rounded-full px-2.5 py-1 text-[10px] font-semibold {% if incident.status == 'open' %}bg-rose-100 text-rose-800{% elif incident.status == 'investigating' %}bg-amber-100 text-amber-800{% else %}bg-slate-100 text-slate-700{% endif %}">{{ incident.get_status_display }}</span>

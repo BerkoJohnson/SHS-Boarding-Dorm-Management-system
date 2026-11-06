@@ -455,6 +455,14 @@ SMS_ENABLED = os.getenv("SMS_ENABLED", "false").strip().lower() in {
     "on",
 }
 SMS_TIME_ZONE = os.getenv("SMS_TIME_ZONE", TIME_ZONE)
+EXEAT_TIME_ZONE = os.getenv("EXEAT_TIME_ZONE", SMS_TIME_ZONE).strip() or SMS_TIME_ZONE
+EXEAT_ALLOWED_START_HOUR = env_int("EXEAT_ALLOWED_START_HOUR", 5)
+EXEAT_ALLOWED_END_HOUR = env_int("EXEAT_ALLOWED_END_HOUR", 18)
+if not 0 <= EXEAT_ALLOWED_START_HOUR < EXEAT_ALLOWED_END_HOUR <= 24:
+    raise ValueError(
+        "EXEAT_ALLOWED_START_HOUR and EXEAT_ALLOWED_END_HOUR must define "
+        "a non-empty window within 00:00-24:00."
+    )
 SMS_HTTP_TIMEOUT = env_float("SMS_HTTP_TIMEOUT", 10)
 SMS_MAX_ATTEMPTS = env_int("SMS_MAX_ATTEMPTS", 5)
 SMS_STALE_DELIVERY_HOURS = env_int("SMS_STALE_DELIVERY_HOURS", 24)

@@ -17,6 +17,7 @@
   <div class="rounded-xl border border-slate-200 bg-white p-5 text-sm">
     <p class="font-medium text-slate-900">Escalation</p>
     <p class="mt-1 text-slate-600">{{ incident.get_escalation_level_display }} · {{ incident.get_status_display }}</p>
+    <p class="mt-1 text-slate-600">Owner: {{ incident.owner_display }}{% if incident.resolved_at %} · Resolved by {{ incident.resolved_by_display }}{% endif %}</p>
     <p class="mt-2 whitespace-pre-line text-slate-700">{{ incident.summary }}</p>
     {% if incident.resolution %}
     <div class="mt-4 rounded-lg bg-slate-50 p-3">
