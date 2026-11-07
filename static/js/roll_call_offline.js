@@ -18,8 +18,16 @@
         try {
             localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
             updateSyncIndicator();
+            return true;
         } catch (e) {
             console.error("Failed to save to localStorage:", e);
+            window.dispatchEvent(new CustomEvent("showToast", {
+                detail: {
+                    level: "error",
+                    message: "Attendance marks could not be saved offline. Keep this page open and retry.",
+                },
+            }));
+            return false;
         }
     }
 
@@ -33,7 +41,9 @@
             entryId: entryId,
             // Stable across retries so the server can collapse replays of this
             // exact mark into a single application.
-            idempotencyKey: crypto.randomUUID(),
+            idempotencyKey: typeof crypto !== "undefined" && crypto.randomUUID
+                ? crypto.randomUUID()
+                : `offline-${Date.now()}-${Math.random().toString(36).slice(2)}`,
             timestamp: Date.now()
         });
         saveQueue(filtered);

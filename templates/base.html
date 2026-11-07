@@ -336,14 +336,16 @@
     <!-- Main Navigation Items -->
     <nav class="flex-1 py-3 px-2 space-y-1 overflow-y-auto"
          @click="if ($event.target.closest('a')) mobileNavOpen = false">
+      {% with current_url_name=request.resolver_match.url_name %}
       
       <!-- Dashboard -->
       <a href="{% url 'core:dashboard' %}" 
-         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if request.resolver_match.url_name == 'dashboard' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-        {% if request.resolver_match.url_name == 'dashboard' %}
+         {% if current_url_name == 'dashboard' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name == 'dashboard' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+        {% if current_url_name == 'dashboard' %}
           <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
         {% endif %}
-        <svg class="w-4 h-4 shrink-0 transition-colors {% if request.resolver_match.url_name == 'dashboard' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name == 'dashboard' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Dashboard</span>
@@ -352,11 +354,12 @@
       <!-- Houses & Dormitories -->
       {% if can_view_houses %}
       <a href="{% url 'core:house_list' %}" 
-         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if request.resolver_match.url_name == 'house_list' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-        {% if request.resolver_match.url_name == 'house_list' %}
+         {% if current_url_name == 'house_list' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name == 'house_list' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+        {% if current_url_name == 'house_list' %}
           <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
         {% endif %}
-        <svg class="w-4 h-4 shrink-0 transition-colors {% if request.resolver_match.url_name == 'house_list' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name == 'house_list' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Houses & Dorms</span>
@@ -365,11 +368,12 @@
 
       {% if can_manage_students %}
       <a href="{% url 'core:student_registry' %}"
-         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if request.resolver_match.url_name in 'student_registry student_create student_edit student_import' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-        {% if request.resolver_match.url_name in 'student_registry student_create student_edit student_import' %}
+         {% if current_url_name in 'student_registry student_create student_edit student_import student_promotion student_registration_options student_import_template student_record student_id_card student_rotate_public_token student_photo' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'student_registry student_create student_edit student_import student_promotion student_registration_options student_import_template student_record student_id_card student_rotate_public_token student_photo' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+        {% if current_url_name in 'student_registry student_create student_edit student_import student_promotion student_registration_options student_import_template student_record student_id_card student_rotate_public_token student_photo' %}
           <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
         {% endif %}
-        <svg class="w-4 h-4 shrink-0 transition-colors {% if request.resolver_match.url_name in 'student_registry student_create student_edit student_import' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'student_registry student_create student_edit student_import student_promotion student_registration_options student_import_template student_record student_id_card student_rotate_public_token student_photo' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 20a6 6 0 00-12 0m12 0h3v-1a4 4 0 00-5.2-3.8M18 20H6m12 0v-1a6 6 0 00-12 0v1m12-10a4 4 0 11-8 0 4 4 0 018 0zm3 2a4 4 0 10-3-6.7"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Student Registry</span>
@@ -379,11 +383,12 @@
       <!-- Exeats & Movement -->
       {% if can_view_exeats %}
       <a href="{% url 'core:exeat_list' %}" 
-         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if request.resolver_match.url_name == 'exeat_list' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-        {% if request.resolver_match.url_name == 'exeat_list' %}
+         {% if current_url_name in 'exeat_list exeat_create exeat_detail exeat_approvals exeat_review exeat_bulk_approve exeat_action exeat_reconcile exeat_reschedule exeat_override exeat_review_queue exeat_review_decision student_search' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'exeat_list exeat_create exeat_detail exeat_approvals exeat_review exeat_bulk_approve exeat_action exeat_reconcile exeat_reschedule exeat_override exeat_review_queue exeat_review_decision student_search' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+        {% if current_url_name in 'exeat_list exeat_create exeat_detail exeat_approvals exeat_review exeat_bulk_approve exeat_action exeat_reconcile exeat_reschedule exeat_override exeat_review_queue exeat_review_decision student_search' %}
           <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
         {% endif %}
-        <svg class="w-4 h-4 shrink-0 transition-colors {% if request.resolver_match.url_name == 'exeat_list' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'exeat_list exeat_create exeat_detail exeat_approvals exeat_review exeat_bulk_approve exeat_action exeat_reconcile exeat_reschedule exeat_override exeat_review_queue exeat_review_decision student_search' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 002 2h14a2 2 0 002-2V7a2 2 0 00-2-2H5z"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Exeats & Movement</span>
@@ -393,11 +398,12 @@
       <!-- Conduct & Discipline -->
       {% if can_view_conduct %}
       <a href="{% url 'core:conduct_list' %}" 
-         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if request.resolver_match.url_name == 'conduct_list' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-        {% if request.resolver_match.url_name == 'conduct_list' %}
+         {% if current_url_name in 'conduct_list incident_create incident_detail' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'conduct_list incident_create incident_detail' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+        {% if current_url_name in 'conduct_list incident_create incident_detail' %}
           <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
         {% endif %}
-        <svg class="w-4 h-4 shrink-0 transition-colors {% if request.resolver_match.url_name == 'conduct_list' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'conduct_list incident_create incident_detail' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Conduct & Logs</span>
@@ -414,43 +420,47 @@
       <!-- Roll Call and Gate Security -->
       {% if can_access_roll_call and can_access_gate %}
         <a href="{% url 'core:roll_call_sessions' %}"
-           class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if request.resolver_match.url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_mark_all_present roll_call_update_entry' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-          {% if request.resolver_match.url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_mark_all_present roll_call_update_entry' %}
+           {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}aria-current="page"{% endif %}
+           {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}aria-current="page"{% endif %}
+           class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+          {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}
             <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
           {% endif %}
-          <svg class="w-4 h-4 shrink-0 transition-colors {% if request.resolver_match.url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_mark_all_present roll_call_update_entry' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
           </svg>
           <span x-show="!sidebarCollapsed" class="truncate">Roll Call Sessions</span>
         </a>
         <a href="{% url 'core:gate_security' %}"
-           class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if request.resolver_match.url_name in 'gate_security gate_terminal_action gate_verify_pass' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-          {% if request.resolver_match.url_name in 'gate_security gate_terminal_action gate_verify_pass' %}
+           {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}aria-current="page"{% endif %}
+           class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+          {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}
             <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
           {% endif %}
-          <svg class="w-4 h-4 shrink-0 transition-colors {% if request.resolver_match.url_name in 'gate_security gate_terminal_action gate_verify_pass' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
           </svg>
           <span x-show="!sidebarCollapsed" class="truncate">Gate Security</span>
         </a>
       {% elif can_access_gate %}
         <a href="{% url 'core:gate_security' %}"
-           class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if request.resolver_match.url_name in 'gate_security gate_terminal_action gate_verify_pass' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-          {% if request.resolver_match.url_name in 'gate_security gate_terminal_action gate_verify_pass' %}
+           {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}aria-current="page"{% endif %}
+           class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+          {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}
             <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
           {% endif %}
-          <svg class="w-4 h-4 shrink-0 transition-colors {% if request.resolver_match.url_name in 'gate_security gate_terminal_action gate_verify_pass' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
           </svg>
           <span x-show="!sidebarCollapsed" class="truncate">Gate Security</span>
         </a>
       {% elif can_access_roll_call %}
         <a href="{% url 'core:roll_call_sessions' %}"
-           class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if request.resolver_match.url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_mark_all_present roll_call_update_entry' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-          {% if request.resolver_match.url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_mark_all_present roll_call_update_entry' %}
+           {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}aria-current="page"{% endif %}
+           class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+          {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}
             <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
           {% endif %}
-          <svg class="w-4 h-4 shrink-0 transition-colors {% if request.resolver_match.url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_mark_all_present roll_call_update_entry' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
           </svg>
           <span x-show="!sidebarCollapsed" class="truncate">Roll Call Sessions</span>
@@ -459,8 +469,13 @@
 
       <!-- Guardian SMS sending (compose, approvals, emergency broadcast, review) -->
       {% if can_send_guardian_sms %}
-      <a href="{% url 'core:group_sms' %}" class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all {% if not sms_enabled %}text-slate-600{% elif '/reports/sms-group/' in request.path %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
-        <svg class="w-4 h-4 shrink-0 {% if not sms_enabled %}text-slate-700{% elif '/reports/sms-group/' in request.path %}text-brand-400{% else %}text-slate-500 group-hover:text-slate-300{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <a href="{% url 'core:group_sms' %}"
+         {% if current_url_name == 'group_sms' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all relative {% if not sms_enabled %}text-slate-600{% elif current_url_name == 'group_sms' %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
+        {% if current_url_name == 'group_sms' %}
+          <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+        {% endif %}
+        <svg class="w-4 h-4 shrink-0 {% if not sms_enabled %}text-slate-700{% elif current_url_name == 'group_sms' %}text-brand-400{% else %}text-slate-500 group-hover:text-slate-300{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.05-4.03 7.34-9 7.34a9.8 9.8 0 01-3.2-.53L4 21l1.35-3.16A7.05 7.05 0 013 12C3 7.95 7.03 4.66 12 4.66S21 7.95 21 12z"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Message Guardians</span>
@@ -470,8 +485,13 @@
 
       <!-- Analytics & Reports -->
       {% if can_view_reports %}
-      <a href="{% url 'core:reports' %}" class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all {% if '/reports/' in request.path and '/reports/sms-group/' not in request.path %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
-        <svg class="w-4 h-4 shrink-0 {% if '/reports/' in request.path and '/reports/sms-group/' not in request.path %}text-brand-400{% else %}text-slate-500 group-hover:text-slate-300{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <a href="{% url 'core:reports' %}"
+         {% if current_url_name in 'reports reports_print report_export scheduled_report_emails boarding_kpi boarding_kpi_export boarding_demographics sms_usage sms_opt_out config_audit' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all relative {% if current_url_name in 'reports reports_print report_export scheduled_report_emails boarding_kpi boarding_kpi_export boarding_demographics sms_usage sms_opt_out config_audit' %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
+        {% if current_url_name in 'reports reports_print report_export scheduled_report_emails boarding_kpi boarding_kpi_export boarding_demographics sms_usage sms_opt_out config_audit' %}
+          <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+        {% endif %}
+        <svg class="w-4 h-4 shrink-0 {% if current_url_name in 'reports reports_print report_export scheduled_report_emails boarding_kpi boarding_kpi_export boarding_demographics sms_usage sms_opt_out config_audit' %}text-brand-400{% else %}text-slate-500 group-hover:text-slate-300{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Reports & Stats</span>
@@ -483,7 +503,12 @@
       <div class="pt-2 pb-1">
         <div class="h-px bg-slate-800/60 mx-1"></div>
       </div>
-      <a href="{% url 'core:late_return_incidents' %}" class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all {% if '/operations/late-returns/' in request.path %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
+      <a href="{% url 'core:late_return_incidents' %}"
+         {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all relative {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
+        {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}
+          <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+        {% endif %}
         <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
         <span x-show="!sidebarCollapsed" class="truncate">Late Returns</span>
       </a>
@@ -491,8 +516,13 @@
 
       <!-- Settings / Configuration -->
       {% if can_view_config %}
-      <a href="{% url 'core:configuration' %}" class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all {% if '/configuration/' in request.path %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
-        <svg class="w-4 h-4 shrink-0 {% if '/configuration/' in request.path %}text-brand-400{% else %}text-slate-500 group-hover:text-slate-300{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <a href="{% url 'core:configuration' %}"
+         {% if current_url_name in 'configuration set_active_term set_active_year set_sms_enabled student_id_export_create student_id_export_download operational_settings dormitory_capacity_exceptions' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all relative {% if current_url_name in 'configuration set_active_term set_active_year set_sms_enabled student_id_export_create student_id_export_download operational_settings dormitory_capacity_exceptions' %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
+        {% if current_url_name in 'configuration set_active_term set_active_year set_sms_enabled student_id_export_create student_id_export_download operational_settings dormitory_capacity_exceptions' %}
+          <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+        {% endif %}
+        <svg class="w-4 h-4 shrink-0 {% if current_url_name in 'configuration set_active_term set_active_year set_sms_enabled student_id_export_create student_id_export_download operational_settings dormitory_capacity_exceptions' %}text-brand-400{% else %}text-slate-500 group-hover:text-slate-300{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
         </svg>
@@ -500,6 +530,7 @@
       </a>
       {% endif %}
 
+      {% endwith %}
     </nav>
 
     <!-- Pinned Bottom Utility & Exit Section -->

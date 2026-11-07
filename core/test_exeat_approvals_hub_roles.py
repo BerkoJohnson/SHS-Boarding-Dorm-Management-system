@@ -29,7 +29,7 @@ from core.models import (
     Student,
     get_user_profile,
 )
-from core.services.exeat_workflow import cancel_exeat
+from core.services.exeat_workflow import approve_exeat, cancel_exeat
 
 User = get_user_model()
 
@@ -139,6 +139,10 @@ class ApprovalsHubApproverRoleTests(ApprovalsHubFixture, TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, self.exeat.exeat_number)
+        self.assertContains(
+            response,
+            'id="bulk-approve-submit" type="submit" disabled',
+        )
 
     def test_senior_housemaster_sees_the_pending_pass_in_the_approvals_hub(self):
         self.log_in("hub_senior", StaffRole.SENIOR_HOUSEMASTER)
@@ -228,7 +232,7 @@ class ApprovalsHubOverdueScopingTests(ApprovalsHubFixture, TestCase):
 
 
 class ExeatBulkApproveTests(ApprovalsHubFixture, TestCase):
-    @patch("core.views.enqueue_exeat_event_sms")
+    @patch("core.services.exeat_workflow.enqueue_exeat_event_sms")
     def test_bulk_approval_records_approver_and_creates_gate_movement(self, enqueue_sms):
         user = self.log_in("bulk_approver", StaffRole.HOUSEMASTER, house=self.house)
 
@@ -247,6 +251,66 @@ class ExeatBulkApproveTests(ApprovalsHubFixture, TestCase):
             self.exeat,
             SMSDelivery.EventType.APPROVED,
         )
+
+    @patch("core.services.exeat_workflow.enqueue_exeat_event_sms")
+    def test_review_form_uses_atomic_transition(self, enqueue_sms):
+        user = self.log_in("review_approver", StaffRole.HOUSEMASTER, house=self.house)
+
+        response = self.client.post(
+            reverse("core:exeat_review", args=[self.exeat.pk]),
+            {
+                "status": Exeat.Status.APPROVED,
+                "approved_by": str(user.housemaster.pk),
+                "approval_remarks": "Return by 18:00.",
+            },
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("core:exeat_detail", args=[self.exeat.pk]),
+        )
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.APPROVED)
+        self.assertEqual(self.exeat.approved_by_user, user)
+        self.assertTrue(ExeatMovement.objects.filter(exeat=self.exeat).exists())
+        enqueue_sms.assert_called_once_with(
+            self.exeat,
+            SMSDelivery.EventType.APPROVED,
+        )
+
+    @patch("core.services.exeat_workflow.enqueue_exeat_event_sms")
+    def test_quick_approval_uses_atomic_transition(self, enqueue_sms):
+        user = self.log_in("quick_approver", StaffRole.HOUSEMASTER, house=self.house)
+
+        response = self.client.post(
+            reverse("core:exeat_action", args=[self.exeat.pk, "approve"])
+        )
+
+        self.assertRedirects(response, reverse("core:dashboard"))
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.APPROVED)
+        self.assertEqual(self.exeat.approved_by_user, user)
+        self.assertTrue(ExeatMovement.objects.filter(exeat=self.exeat).exists())
+        enqueue_sms.assert_called_once_with(
+            self.exeat,
+            SMSDelivery.EventType.APPROVED,
+        )
+
+    @patch(
+        "core.services.exeat_workflow.enqueue_exeat_event_sms",
+        side_effect=RuntimeError("SMS outbox unavailable"),
+    )
+    def test_approval_rolls_back_pass_and_movement_if_sms_enqueue_fails(
+        self, _enqueue_sms
+    ):
+        user = self.log_in("atomic_approver", StaffRole.HOUSEMASTER, house=self.house)
+
+        with self.assertRaisesMessage(RuntimeError, "SMS outbox unavailable"):
+            approve_exeat(self.exeat, actor=user)
+
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.PENDING)
+        self.assertFalse(ExeatMovement.objects.filter(exeat=self.exeat).exists())
 
     def test_bulk_approval_skips_emergency_requests(self):
         self.exeat.exeat_type = Exeat.ExeatType.EMERGENCY
@@ -284,6 +348,7 @@ class ExeatBulkApproveTests(ApprovalsHubFixture, TestCase):
         self.assertEqual(self.exeat.status, Exeat.Status.PENDING)
         self.assertContains(response, "guardian rejected them")
 
+    @override_settings(EXEAT_ALLOWED_START_HOUR=5, EXEAT_ALLOWED_END_HOUR=18)
     def test_bulk_approval_skips_legacy_night_scheduled_request(self):
         from core.services.exeat_times import exeat_timezone
 
@@ -315,6 +380,28 @@ class ExeatBulkApproveTests(ApprovalsHubFixture, TestCase):
 
 
 class ExeatApprovalAttributionTests(ApprovalsHubFixture, TestCase):
+    def test_housemaster_name_match_does_not_authorize_an_unlinked_account(self):
+        user = User.objects.create_user(
+            username="Unlinked Housemaster",
+            email="unlinked-housemaster@example.com",
+            password="test-password",
+        )
+        profile = get_user_profile(user)
+        profile.role = StaffRole.HOUSEMASTER
+        profile.save(update_fields=["role"])
+        HouseMaster.objects.create(
+            full_name=user.username,
+            staff_id="UNLINKED-HM",
+            phone_number="0244000006",
+            house=self.house,
+        )
+
+        with self.assertRaisesMessage(ValueError, "not authorized"):
+            approve_exeat(self.exeat, actor=user)
+
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.PENDING)
+
     def test_cancelled_pass_shows_the_staff_decision_actor(self):
         user = self.log_in("cancelling_admin", StaffRole.ADMIN)
 

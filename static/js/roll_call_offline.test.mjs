@@ -20,10 +20,15 @@ function makeClassList() {
   return { removed, added, remove: (...c) => removed.push(...c), add: (...c) => added.push(...c) };
 }
 
-function loadScript() {
+function loadScript({ includeRandomUUID = true, failStorageWrites = false } = {}) {
   const listeners = new Map();
   const storage = new Map();
+  const windowEvents = [];
+  const fetchCalls = [];
   const target = { id: `entry-row-${ENTRY_ID}`, classList: makeClassList() };
+  let fetchHandler = () => {
+    throw new Error("flushQueue should not reach the network while offline");
+  };
 
   const sandbox = {
     document: {
@@ -38,19 +43,33 @@ function loadScript() {
     },
     localStorage: {
       getItem: (key) => (storage.has(key) ? storage.get(key) : null),
-      setItem: (key, value) => storage.set(key, String(value)),
+      setItem: (key, value) => {
+        if (failStorageWrites) throw new Error("storage unavailable");
+        storage.set(key, String(value));
+      },
     },
     navigator: { onLine: false },
-    fetch: () => {
-      throw new Error("flushQueue should not reach the network while offline");
+    FormData,
+    fetch: (...args) => {
+      fetchCalls.push(args);
+      return fetchHandler(...args);
     },
     setInterval: () => 0,
     setTimeout: () => 0,
     console,
-    crypto: { randomUUID: () => "11111111-2222-3333-4444-555555555555" },
+    CustomEvent: class {
+      constructor(type, options = {}) {
+        this.type = type;
+        this.detail = options.detail;
+      }
+    },
   };
+  if (includeRandomUUID) {
+    sandbox.crypto = { randomUUID: () => "11111111-2222-3333-4444-555555555555" };
+  }
   sandbox.window = {
     addEventListener: sandbox.document.addEventListener,
+    dispatchEvent: (event) => windowEvents.push(event),
   };
   sandbox.globalThis = sandbox;
 
@@ -64,7 +83,25 @@ function loadScript() {
   };
   const queue = () => JSON.parse(storage.get("eden_roll_call_offline_queue") ?? "[]");
 
-  return { dispatch, queue, storage, target, listeners };
+  return {
+    dispatch,
+    dispatchOnline: async () => {
+      await Promise.all((listeners.get("online") ?? []).map((handler) => handler()));
+    },
+    queue,
+    storage,
+    target,
+    listeners,
+    windowEvents,
+    fetchCalls,
+    isOnline: () => vm.runInContext("navigator.onLine", sandbox),
+    setOnline: (online) => {
+      sandbox.navigator.onLine = online;
+    },
+    setFetchHandler: (handler) => {
+      fetchHandler = handler;
+    },
+  };
 }
 
 function networkErrorDetail(action = ENTRY_URL, status = "Present") {
@@ -121,6 +158,56 @@ describe("roll call offline queue", () => {
     const saved = queue();
     assert.equal(saved.length, 1);
     assert.equal(saved[0].status, "Absent");
+  });
+
+  it("creates an idempotency key when crypto.randomUUID is unavailable", () => {
+    env = loadScript({ includeRandomUUID: false });
+
+    env.dispatch("htmx:error", networkErrorDetail());
+
+    assert.equal(env.queue().length, 1);
+    assert.match(env.queue()[0].idempotencyKey, /^offline-/);
+  });
+
+  it("keeps a mark queued when a replay receives a non-success response", async () => {
+    const { dispatch, queue, setOnline, setFetchHandler, dispatchOnline, fetchCalls } = env;
+    dispatch("htmx:error", networkErrorDetail());
+    setFetchHandler(async () => ({ ok: false, status: 409 }));
+    setOnline(true);
+    assert.equal(env.isOnline(), true);
+    env.dispatch("DOMContentLoaded");
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(queue().length, 1);
+  });
+
+  it("clears a mark only after a successful replay", async () => {
+    const { dispatch, queue, setOnline, setFetchHandler, dispatchOnline, fetchCalls } = env;
+    dispatch("htmx:error", networkErrorDetail());
+    setFetchHandler(async () => ({ ok: true, status: 200 }));
+    setOnline(true);
+
+    env.dispatch("DOMContentLoaded");
+    await new Promise((resolve) => setImmediate(resolve));
+
+    assert.equal(fetchCalls.length, 1);
+    assert.deepEqual(queue(), []);
+  });
+
+  it("announces local queue storage failures to the user", () => {
+    env = loadScript({ failStorageWrites: true });
+
+    env.dispatch("htmx:error", networkErrorDetail());
+
+    assert.ok(
+      env.windowEvents.some(
+        (event) =>
+          event.type === "showToast" &&
+          event.detail.level === "error" &&
+          event.detail.message.includes("could not be saved"),
+      ),
+    );
   });
 
   it("ignores network errors from requests that are not attendance marks", () => {

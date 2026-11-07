@@ -272,7 +272,7 @@ class DynamicCsrfMiddleware(CsrfViewMiddleware):
     ``AuthenticationMiddleware``).
     """
 
-    _domain_cache: frozenset[str] | None = None
+    _domain_tenant_cache: dict[str, object] | None = None
     _cache_timestamp: float = 0.0
     _CACHE_TTL: int = 300  # seconds
 
@@ -300,24 +300,31 @@ class DynamicCsrfMiddleware(CsrfViewMiddleware):
         if parsed.scheme != expected_scheme:
             return False
 
-        return parsed.hostname in self._verified_domains()
+        tenant = getattr(request, "tenant", None)
+        tenant_id = getattr(tenant, "pk", None)
+        if tenant_id is None:
+            return False
+        return tenant_id == self._verified_domains_by_tenant().get(parsed.hostname)
 
     @classmethod
-    def _verified_domains(cls):
-        """Return a cached frozenset of verified, active tenant hostnames."""
+    def _verified_domains_by_tenant(cls):
+        """Return a cached map of verified hostnames to their active tenant."""
         now = time.monotonic()
-        if cls._domain_cache is None or (now - cls._cache_timestamp) > cls._CACHE_TTL:
-            cls._domain_cache = frozenset(
+        if (
+            cls._domain_tenant_cache is None
+            or (now - cls._cache_timestamp) > cls._CACHE_TTL
+        ):
+            cls._domain_tenant_cache = dict(
                 Domain.objects.filter(
                     is_verified=True,
                     tenant__is_active=True,
-                ).values_list("domain", flat=True)
+                ).values_list("domain", "tenant_id")
             )
             cls._cache_timestamp = now
-        return cls._domain_cache
+        return cls._domain_tenant_cache
 
     @classmethod
     def invalidate_cache(cls):
         """Clear the cached domains (e.g. after adding a new domain)."""
-        cls._domain_cache = None
+        cls._domain_tenant_cache = None
         cls._cache_timestamp = 0.0

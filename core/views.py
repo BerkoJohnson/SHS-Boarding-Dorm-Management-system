@@ -171,6 +171,7 @@ from .services.student_import import (
 )
 from .services.student_id import make_qr_data_uri
 from .services.exeat_workflow import (
+    approve_exeat,
     approve_with_override,
     cancel_exeat,
     decide_exeat_review,
@@ -719,32 +720,9 @@ def exeat_bulk_approve_view(request):
                     skipped_night_window += 1
                     continue
 
-                if not exeat.approved_by or not (
-                    exeat.approved_by.house_id
-                    == (exeat.student.house_id if exeat.student else None)
-                    or exeat.approved_by.is_senior_housemaster
-                ):
-                    current_hm = getattr(request.user, "housemaster", None)
-                    if current_hm is None:
-                        current_hm = HouseMaster.objects.filter(
-                            Q(staff_id__iexact=request.user.username)
-                            | Q(full_name__icontains=request.user.username)
-                        ).first()
-
-                    student_house_id = exeat.student.house_id if exeat.student else None
-                    if current_hm is not None and (
-                        current_hm.is_senior_housemaster
-                        or current_hm.house_id == student_house_id
-                    ):
-                        exeat.approved_by = current_hm
-
-                exeat.approved_by_user = request.user
-                exeat.status = Exeat.Status.APPROVED
-                exeat.save()
-                ExeatMovement.objects.get_or_create(exeat=exeat)
-                enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.APPROVED)
+                approve_exeat(exeat, actor=request.user)
                 count += 1
-        except (ValidationError, IntegrityError):
+        except (ValueError, ValidationError, IntegrityError):
             errors += 1
 
     msg = f"Successfully approved {count} exeat request(s)."
@@ -850,11 +828,6 @@ def exeat_approvals_hub_view(request):
 
     # Also pass current user's HM record so the "Signing off as" banner is accurate
     current_hm = getattr(request.user, "housemaster", None)
-    if current_hm is None and request.user.is_authenticated:
-        current_hm = HouseMaster.objects.filter(
-            Q(staff_id__iexact=request.user.username)
-            | Q(full_name__icontains=request.user.username)
-        ).first()
     houses = House.objects.all().order_by("display_order", "name")
     if house_scope is not None:
         houses = houses.filter(pk=house_scope.pk)
@@ -2459,11 +2432,6 @@ def exeat_approval_review_view(request, pk):
             # was explicitly chosen, stamp them as the signatory.
             if reviewed.status == Exeat.Status.APPROVED and not reviewed.approved_by_id:
                 hm = getattr(request.user, "housemaster", None)
-                if hm is None:
-                    hm = HouseMaster.objects.filter(
-                        Q(staff_id__iexact=request.user.username)
-                        | Q(full_name__icontains=request.user.username)
-                    ).first()
                 if hm is not None and (
                     hm.is_senior_housemaster
                     or (
@@ -2473,30 +2441,36 @@ def exeat_approval_review_view(request, pk):
                 ):
                     reviewed.approved_by = hm
 
-            try:
-                reviewed.save()
-            except ValidationError as error:
-                messages.error(request, " ".join(error.messages))
-                return redirect("core:exeat_detail", pk=pk)
-            except IntegrityError:
-                messages.error(
-                    request,
-                    "This student already has an active approved pass. "
-                    "Record the return or cancel that pass before approving another.",
-                )
-                return redirect("core:exeat_detail", pk=pk)
-
             if reviewed.status == Exeat.Status.APPROVED:
-                enqueue_exeat_event_sms(reviewed, SMSDelivery.EventType.APPROVED)
-            elif reviewed.status == Exeat.Status.REJECTED:
-                enqueue_exeat_event_sms(reviewed, SMSDelivery.EventType.REJECTED)
-
-            # Step-2 transition: create gate movement log ONLY on APPROVAL.
-            movement_created = False
-            if reviewed.status == Exeat.Status.APPROVED:
-                _mv, movement_created = ExeatMovement.objects.get_or_create(
-                    exeat=reviewed
-                )
+                try:
+                    reviewed, movement_created = approve_exeat(
+                        exeat,
+                        actor=request.user,
+                        approved_by=reviewed.approved_by,
+                        remarks=reviewed.approval_remarks,
+                    )
+                except ValueError as error:
+                    messages.error(request, str(error))
+                    return redirect("core:exeat_detail", pk=pk)
+                except ValidationError as error:
+                    messages.error(request, " ".join(error.messages))
+                    return redirect("core:exeat_detail", pk=pk)
+                except IntegrityError:
+                    messages.error(
+                        request,
+                        "This student already has an active approved pass. "
+                        "Record the return or cancel that pass before approving another.",
+                    )
+                    return redirect("core:exeat_detail", pk=pk)
+            else:
+                try:
+                    reviewed.save()
+                except ValidationError as error:
+                    messages.error(request, " ".join(error.messages))
+                    return redirect("core:exeat_detail", pk=pk)
+                if reviewed.status == Exeat.Status.REJECTED:
+                    enqueue_exeat_event_sms(reviewed, SMSDelivery.EventType.REJECTED)
+                movement_created = False
 
             # Human-friendly success flash with different text per decision.
             signatory = (
@@ -2552,11 +2526,6 @@ def exeat_approval_review_view(request, pk):
 
     # Identify current user's HM record so "Signing off as" banner is clear.
     current_hm = getattr(request.user, "housemaster", None)
-    if current_hm is None and request.user.is_authenticated:
-        current_hm = HouseMaster.objects.filter(
-            Q(staff_id__iexact=request.user.username)
-            | Q(full_name__icontains=request.user.username)
-        ).first()
 
     context = {
         "exeat": exeat,
@@ -2829,40 +2798,13 @@ def exeat_action_view(request, pk, action):
                     messages.warning(request, GUARDIAN_REJECTION_WARNING)
                     return redirect("core:exeat_detail", pk=exeat.pk)
 
-                # --- Approved-by attribution ---
-                # Auto-link to the currently-authenticated user when: (a) user has a
-                # HouseMaster profile AND (b) that profile is actually the student's own
-                # Housemaster OR the Senior Housemaster. Otherwise keep the existing one.
-                if not exeat.approved_by or not (
-                    exeat.approved_by.house_id
-                    == (exeat.student.house_id if exeat.student else None)
-                    or exeat.approved_by.is_senior_housemaster
-                ):
-                    current_hm = getattr(request.user, "housemaster", None)
-                    if current_hm is None:
-                        current_hm = HouseMaster.objects.filter(
-                            Q(staff_id__iexact=request.user.username)
-                            | Q(full_name__icontains=request.user.username)
-                        ).first()
-
-                    student_house_id = exeat.student.house_id if exeat.student else None
-                    if current_hm is not None and (
-                        current_hm.is_senior_housemaster
-                        or current_hm.house_id == student_house_id
-                    ):
-                        # Jurisdiction OK — stamp current user as the signatory
-                        exeat.approved_by = current_hm
-
-                # Keep an authenticated actor on every decision, including
-                # when a Housemaster profile is also recorded (F-08).
-                exeat.approved_by_user = request.user
-                exeat.status = Exeat.Status.APPROVED
-                # Note: Exeat.clean() + Exeat.save() both run full_clean so
-                # approved_by-is-set, jurisdiction, and one-active-pass rules
-                # are enforced here. The database constraint is the final guard
-                # for concurrent approvals.
                 try:
-                    exeat.save()
+                    approved_exeat, _movement_created = approve_exeat(
+                        exeat,
+                        actor=request.user,
+                    )
+                except ValueError as error:
+                    messages.error(request, str(error))
                 except ValidationError as error:
                     messages.error(request, " ".join(error.messages))
                     return redirect("core:exeat_detail", pk=exeat.pk)
@@ -2873,18 +2815,12 @@ def exeat_action_view(request, pk, action):
                         "Record the return or cancel that pass before approving another.",
                     )
                     return redirect("core:exeat_detail", pk=exeat.pk)
-                enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.APPROVED)
-
-                # Step 2 transition: gate movement placeholder is ONLY created when the
-                # request moves from PENDING -> APPROVED during Housemaster review.
-                # (Previously this happened at creation time; it now happens on approval.)
-                ExeatMovement.objects.get_or_create(exeat=exeat)
-
-                messages.success(
-                    request,
-                    f"Exeat pass {exeat.exeat_number} marked as Approved. "
-                    f"Gate movement log entry created — student may now depart through the main gate.",
-                )
+                else:
+                    messages.success(
+                        request,
+                        f"Exeat pass {approved_exeat.exeat_number} marked as Approved. "
+                        "Gate movement log entry created — student may now depart through the main gate.",
+                    )
 
             elif action == "cancel":
                 try:
@@ -3812,7 +3748,7 @@ def roll_call_update_entry_view(request, entry_pk):
         pk=entry_pk,
     )
 
-    def render_update(toast_message=None, toast_level="success"):
+    def render_update(toast_message=None, toast_level="success", status=200):
         entry.pending_absence_follow_ups = list(
             entry.absence_follow_ups.filter(
                 status=RollCallAbsenceFollowUp.Status.PENDING
@@ -3834,6 +3770,7 @@ def roll_call_update_entry_view(request, entry_pk):
                 .distinct()
                 .count(),
             },
+            status=status,
         )
         if toast_message and request.htmx:
             response["HX-Trigger"] = json.dumps(
@@ -3849,7 +3786,7 @@ def roll_call_update_entry_view(request, entry_pk):
     if entry.session.status == RollCallSession.Status.COMPLETED:
         error_message = "Cannot modify an entry in a finalized session."
         if request.htmx:
-            return render_update(error_message, "error")
+            return render_update(error_message, "error", status=409)
         messages.error(request, error_message)
         return redirect(
             f"{reverse('core:roll_call_sessions')}?session_id={entry.session.id}"
@@ -3860,7 +3797,7 @@ def roll_call_update_entry_view(request, entry_pk):
     if new_status not in RollCallEntry.Status.values:
         error_message = "Choose a valid roll-call status."
         if request.htmx:
-            return render_update(error_message, "error")
+            return render_update(error_message, "error", status=400)
         messages.error(request, error_message)
         return redirect(
             f"{reverse('core:roll_call_sessions')}?session_id={entry.session.id}"
@@ -3894,7 +3831,7 @@ def roll_call_update_entry_view(request, entry_pk):
     except ValueError as error:
         entry.refresh_from_db()
         if request.htmx:
-            return render_update(str(error), "error")
+            return render_update(str(error), "error", status=409)
         messages.error(request, str(error))
         return redirect(
             f"{reverse('core:roll_call_sessions')}?session_id={entry.session.id}"
@@ -4003,6 +3940,7 @@ def roll_call_resolve_absence_follow_up_view(request, follow_up_pk):
             response["HX-Trigger"] = json.dumps(
                 {"showToast": {"message": str(error), "level": "error"}}
             )
+            response.status_code = 409
             return response
         messages.error(request, str(error))
         return redirect(

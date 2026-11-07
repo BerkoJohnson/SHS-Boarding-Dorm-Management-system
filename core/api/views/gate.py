@@ -7,6 +7,7 @@ from django.utils import timezone
 from core.api.base import (
     APIError,
     Conflict,
+    Forbidden,
     NotFound,
     api_endpoint,
     idempotent,
@@ -28,7 +29,7 @@ from core.models import (
     SMSDelivery,
     Student,
 )
-from core.permissions import GATE_ROLES
+from core.permissions import GATE_ROLES, can_log_gate_check
 from core.services.gate_movements import record_gate_departure, record_gate_return
 from core.services.late_returns import open_late_return_incident
 from core.services.sms import enqueue_exeat_event_sms
@@ -297,12 +298,21 @@ def _movement_data(movement):
     }
 
 
+def _require_gate_duty(actor):
+    if not can_log_gate_check(actor):
+        raise Forbidden(
+            "An active gate-duty assignment is required to record movements.",
+            code="gate_duty_required",
+        )
+
+
 @api_endpoint(["POST"], roles=GATE_ROLES, features=("exeat_gate",))
 @idempotent
 def depart(request):
     payload = parse_json(request)
     exeat = _gate_exeat(payload)
     actor = request.api_user
+    _require_gate_duty(actor)
     recorded_by = actor.get_full_name() or actor.get_username()
     try:
         movement, recorded, reconciled = record_gate_departure(
@@ -334,6 +344,7 @@ def record_return(request):
     payload = parse_json(request)
     exeat = _gate_exeat(payload)
     actor = request.api_user
+    _require_gate_duty(actor)
     recorded_by = actor.get_full_name() or actor.get_username()
     try:
         movement, recorded = record_gate_return(

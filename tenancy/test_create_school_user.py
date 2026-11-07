@@ -1,15 +1,21 @@
 from io import StringIO
+from unittest import skipIf
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.conf import settings
 from django.test import TestCase, override_settings
 
 from core.models import House, HouseMaster, StaffRole
 
 
 @override_settings(TENANCY_ENABLED=False)
+@skipIf(
+    settings.TENANCY_ENABLED,
+    "Single-school command tests run under schoolsystem.settings.test.",
+)
 class CreateSchoolUserCommandTests(TestCase):
     def setUp(self):
         self.house = House.objects.create(name="North House")

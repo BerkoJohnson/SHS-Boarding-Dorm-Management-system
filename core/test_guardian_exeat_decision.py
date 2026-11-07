@@ -25,6 +25,7 @@ from core.api.tests.factories import (
     token_from,
 )
 from core.models import (
+    AcademicTerm,
     AuditEvent,
     Exeat,
     Guardian,
@@ -45,13 +46,13 @@ from core.services.sms import (
     enqueue_exeat_event_sms,
     enqueue_secondary_guardian_fallback,
 )
-from core.testing import create_active_calendar
+from core.testing import ensure_active_calendar
 
 
 class GuardianDecisionLinkTests(TestCase):
     def setUp(self):
         create_school()
-        self.year, self.term = create_active_calendar()
+        self.year, self.term = ensure_active_calendar()
         self.house = create_house("Unity House")
         self.guardian = create_guardian(phone_number="+233200000222")
         self.student = create_student(
@@ -78,6 +79,23 @@ class GuardianDecisionLinkTests(TestCase):
 
     def _token_from(self, link):
         return link.url.rstrip("/").split("/")[-1]
+
+    def test_existing_request_can_be_updated_after_term_rollover(self):
+        exeat = self._exeat()
+        next_term = AcademicTerm.objects.create(
+            academic_year=self.year,
+            term=AcademicTerm.TermChoice.TERM_2,
+            level=AcademicTerm.LevelChoice.ALL,
+            start_date=self.term.end_date,
+            end_date=self.year.end_date,
+            is_current=True,
+        )
+
+        exeat.reason = "Updated after term rollover"
+        exeat.save()
+
+        self.assertEqual(exeat.academic_term_id, self.term.pk)
+        self.assertTrue(next_term.is_current)
 
     def test_link_is_stored_hashed_and_the_raw_token_resolves_the_exeat(self):
         """Only the hash is persisted, yet the token in the SMS still resolves."""
@@ -168,7 +186,7 @@ class GuardianDecisionPageTests(TestCase):
 
     def setUp(self):
         create_school()
-        self.year, self.term = create_active_calendar()
+        self.year, self.term = ensure_active_calendar()
         self.house = create_house("Unity House")
         self.guardian = create_guardian(phone_number="+233200000222")
         self.student = create_student(
@@ -318,7 +336,7 @@ class GuardianDecisionMessageTests(TestCase):
     def setUp(self):
         create_school()
         SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
-        self.year, self.term = create_active_calendar()
+        self.year, self.term = ensure_active_calendar()
         self.house = create_house("Unity House")
         self.guardian = create_guardian(phone_number="+233200000222")
         self.student = create_student(
@@ -451,7 +469,7 @@ class GuardianDecisionCreateTests(TestCase):
         cache.clear()
         create_school()
         SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
-        self.year, self.term = create_active_calendar()
+        self.year, self.term = ensure_active_calendar()
         self.house = create_house("Unity House")
         self.guardian = create_guardian(phone_number="+233200000222")
         self.student = create_student(
@@ -496,7 +514,7 @@ class _AnsweredRequest:
 
     def setUp(self):
         create_school()
-        self.year, self.term = create_active_calendar()
+        self.year, self.term = ensure_active_calendar()
         self.house = create_house("Unity House")
         self.guardian = create_guardian(phone_number="+233200000222")
         self.student = create_student(

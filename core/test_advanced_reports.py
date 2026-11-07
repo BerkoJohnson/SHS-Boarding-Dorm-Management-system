@@ -210,6 +210,50 @@ class AdvancedReportsTests(TestCase):
         self.assertEqual(len(scoped_report["rows"]), 1)
         self.assertEqual(scoped_report["rows"][0][1], self.house.name)
 
+    def test_attendance_report_excludes_voided_sessions_but_includes_in_progress(self):
+        sessions = (
+            (RollCallSession.SessionType.MORNING, RollCallSession.Status.COMPLETED),
+            (RollCallSession.SessionType.EVENING, RollCallSession.Status.IN_PROGRESS),
+            (RollCallSession.SessionType.SPECIAL, RollCallSession.Status.VOIDED),
+        )
+        for session_type, final_status in sessions:
+            session = RollCallSession.objects.create(
+                house=self.house,
+                academic_term=self.term,
+                session_type=session_type,
+                date=timezone.localdate(),
+                status=RollCallSession.Status.IN_PROGRESS,
+            )
+            RollCallEntry.objects.create(
+                session=session,
+                student=(
+                    self.second_student
+                    if final_status == RollCallSession.Status.VOIDED
+                    else self.student
+                ),
+                status=RollCallEntry.Status.ABSENT,
+            )
+            if final_status != RollCallSession.Status.IN_PROGRESS:
+                RollCallSession.objects.filter(pk=session.pk).update(
+                    status=final_status
+                )
+
+        report = get_detailed_report(
+            "attendance",
+            date_from=timezone.localdate(),
+            date_to=timezone.localdate(),
+        )
+
+        self.assertEqual(len(report["rows"]), 2)
+        self.assertEqual(
+            {row[4] for row in report["rows"]},
+            {RollCallSession.Status.COMPLETED, RollCallSession.Status.IN_PROGRESS},
+        )
+        repeated_students = {
+            row[0] for row in report["sections"][0]["rows"]
+        }
+        self.assertEqual(repeated_students, {self.student.full_name})
+
     def test_overdue_register_includes_currently_out_and_late_returns(self):
         now = timezone.now()
         overdue = self.create_exeat(
@@ -341,6 +385,56 @@ class AdvancedReportsTests(TestCase):
         self.assertEqual(report["rows"][0][3], self.student.full_name)
         self.assertEqual(dict(report["summary"])["Pending review"], 1)
         self.assertEqual(report["sections"][0]["rows"], report["rows"])
+
+    def test_gate_conflict_report_excludes_voided_but_keeps_in_progress(self):
+        sessions = (
+            (
+                RollCallSession.SessionType.MORNING,
+                RollCallSession.Status.COMPLETED,
+                self.student,
+            ),
+            (
+                RollCallSession.SessionType.EVENING,
+                RollCallSession.Status.IN_PROGRESS,
+                self.second_student,
+            ),
+            (
+                RollCallSession.SessionType.SPECIAL,
+                RollCallSession.Status.VOIDED,
+                self.unplaced_student,
+            ),
+        )
+        for session_type, final_status, student in sessions:
+            session = RollCallSession.objects.create(
+                house=self.house,
+                academic_term=self.term,
+                session_type=session_type,
+                date=timezone.localdate(),
+                status=RollCallSession.Status.IN_PROGRESS,
+            )
+            entry = RollCallEntry.objects.create(
+                session=session,
+                student=student,
+                status=RollCallEntry.Status.PRESENT,
+            )
+            RollCallEntry.objects.filter(pk=entry.pk).update(
+                gate_conflict_at=timezone.now()
+            )
+            if final_status != RollCallSession.Status.IN_PROGRESS:
+                RollCallSession.objects.filter(pk=session.pk).update(
+                    status=final_status
+                )
+
+        report = get_detailed_report(
+            "gate_conflicts",
+            house_id=self.house.pk,
+            term_id=self.term.pk,
+        )
+
+        self.assertEqual(
+            {row[3] for row in report["rows"]},
+            {self.student.full_name, self.second_student.full_name},
+        )
 
     def test_approval_turnaround_report_counts_decisions_and_scope(self):
         approved = self.create_exeat(
@@ -683,6 +777,51 @@ class AdvancedReportsTests(TestCase):
         self.assertEqual(report["rows"][0][3:6], (1, 1, 2))
         self.assertEqual(report["sections"][0]["rows"], [])
         self.assertEqual(session.house_id, self.house.pk)
+
+    def test_welfare_report_excludes_voided_but_keeps_in_progress_marks(self):
+        sessions = (
+            (
+                RollCallSession.SessionType.MORNING,
+                RollCallSession.Status.IN_PROGRESS,
+                self.student,
+            ),
+            (
+                RollCallSession.SessionType.EVENING,
+                RollCallSession.Status.VOIDED,
+                self.second_student,
+            ),
+        )
+        for session_type, final_status, student in sessions:
+            session = RollCallSession.objects.create(
+                house=self.house,
+                academic_term=self.term,
+                session_type=session_type,
+                date=timezone.localdate(),
+                status=RollCallSession.Status.IN_PROGRESS,
+            )
+            RollCallEntry.objects.create(
+                session=session,
+                student=student,
+                status=RollCallEntry.Status.INFIRMARY,
+            )
+            if final_status == RollCallSession.Status.VOIDED:
+                RollCallSession.objects.filter(pk=session.pk).update(
+                    status=RollCallSession.Status.VOIDED
+                )
+
+        report = get_detailed_report(
+            "welfare_infirmary",
+            house_id=self.house.pk,
+            date_from=timezone.localdate(),
+            date_to=timezone.localdate(),
+            term_id=self.term.pk,
+        )
+
+        self.assertEqual(
+            [row[0] for row in report["rows"]],
+            [self.student.full_name],
+        )
+        self.assertEqual(report["rows"][0][3], 1)
 
     def test_data_completeness_applies_house_scope_and_excludes_day_placement_gaps(
         self,

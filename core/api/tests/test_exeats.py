@@ -1,5 +1,6 @@
 import json
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.core.cache import cache
 from django.test import TestCase
@@ -355,6 +356,24 @@ class GateMovementApiTests(TestCase):
             "hm", "/api/v1/gate/depart/", {"exeat_id": str(self.exeat.pk)}
         )
         self.assertEqual(response.status_code, 403)
+
+    @patch(
+        "core.services.operational.gate_duty_enforcement_enabled",
+        return_value=True,
+    )
+    def test_gate_officer_without_active_duty_cannot_depart_or_return(
+        self, _enforcement_enabled
+    ):
+        for path in ("/api/v1/gate/depart/", "/api/v1/gate/return/"):
+            with self.subTest(path=path):
+                response = self._post(
+                    "gate", path, {"exeat_id": str(self.exeat.pk)}
+                )
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(
+                    response.json()["error"]["code"],
+                    "gate_duty_required",
+                )
 
     def test_departure_before_window_is_conflict(self):
         self.exeat.expected_departure = timezone.now() + timedelta(hours=2)

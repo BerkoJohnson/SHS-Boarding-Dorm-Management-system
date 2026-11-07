@@ -21,19 +21,23 @@ class TenancyConfig(AppConfig):
             invalidate_csrf_domain_cache,
             sender=Domain,
             dispatch_uid="csrf_cache_domain_save",
+            weak=False,
         )
         post_delete.connect(
             invalidate_csrf_domain_cache,
             sender=Domain,
             dispatch_uid="csrf_cache_domain_delete",
+            weak=False,
         )
         post_save.connect(
             invalidate_csrf_domain_cache,
             sender=Tenant,
             dispatch_uid="csrf_cache_tenant_save",
+            weak=False,
         )
         post_delete.connect(
             invalidate_csrf_domain_cache,
             sender=Tenant,
             dispatch_uid="csrf_cache_tenant_delete",
+            weak=False,
         )

@@ -826,8 +826,8 @@ def get_detailed_report(
                 )
             )
         absent_entries = RollCallEntry.objects.filter(
-            status=RollCallEntry.Status.ABSENT
-        )
+            status=RollCallEntry.Status.ABSENT,
+        ).exclude(session__status=RollCallSession.Status.VOIDED)
         if house_id is not None:
             absent_entries = absent_entries.filter(session__house_id=house_id)
         if date_from:
@@ -1830,7 +1830,9 @@ def _overdue_register_report(house_id=None, date_from=None, date_to=None, term_i
 
 def _gate_conflict_report(house_id=None, date_from=None, date_to=None, term_id=None):
     """Report roll-call marks that conflicted with logged gate departures."""
-    entries = RollCallEntry.objects.filter(gate_conflict_at__isnull=False)
+    entries = RollCallEntry.objects.filter(
+        gate_conflict_at__isnull=False,
+    ).exclude(session__status=RollCallSession.Status.VOIDED)
     if house_id is not None:
         entries = entries.filter(session__house_id=house_id)
     if date_from:
@@ -2712,7 +2714,9 @@ def _welfare_infirmary_report(
     house_id=None, date_from=None, date_to=None, term_id=None
 ):
     """Summarize students with infirmary roll-call marks or medical exeats."""
-    infirmary = RollCallEntry.objects.filter(status=RollCallEntry.Status.INFIRMARY)
+    infirmary = RollCallEntry.objects.filter(
+        status=RollCallEntry.Status.INFIRMARY,
+    ).exclude(session__status=RollCallSession.Status.VOIDED)
     medical = Exeat.objects.filter(exeat_type=Exeat.ExeatType.MEDICAL)
     if house_id is not None:
         infirmary = infirmary.filter(

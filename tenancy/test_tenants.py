@@ -363,23 +363,48 @@ class DynamicCsrfMiddlewareTests(SimpleTestCase):
     def test_verifies_origin_from_active_verified_tenant_domain(self, domain_objects):
         from tenancy.middleware import DynamicCsrfMiddleware
 
-        domain_objects.filter.return_value.values_list.return_value = ["school.example.org"]
+        domain_objects.filter.return_value.values_list.return_value = [
+            ("school.example.org", 1)
+        ]
         middleware = DynamicCsrfMiddleware(lambda req: None)
         request = RequestFactory().post(
             "/login/",
-            HTTP_HOST="school.example.org",
+            HTTP_HOST="school-alias.example.org",
             HTTP_ORIGIN="https://school.example.org",
             secure=True,
         )
+        request.tenant = SimpleNamespace(pk=1)
 
         self.assertTrue(middleware._origin_verified(request))
+
+    @override_settings(TENANCY_ENABLED=True)
+    @patch("tenancy.middleware.Domain.objects")
+    def test_rejects_origin_from_another_tenant(self, domain_objects):
+        from tenancy.middleware import DynamicCsrfMiddleware
+
+        domain_objects.filter.return_value.values_list.return_value = [
+            ("school-one.example.org", 1),
+            ("school-two.example.org", 2),
+        ]
+        middleware = DynamicCsrfMiddleware(lambda req: None)
+        request = RequestFactory().post(
+            "/login/",
+            HTTP_HOST="school-one.example.org",
+            HTTP_ORIGIN="https://school-two.example.org",
+            secure=True,
+        )
+        request.tenant = SimpleNamespace(pk=1)
+
+        self.assertFalse(middleware._origin_verified(request))
 
     @override_settings(TENANCY_ENABLED=True)
     @patch("tenancy.middleware.Domain.objects")
     def test_rejects_protocol_downgrade_origin(self, domain_objects):
         from tenancy.middleware import DynamicCsrfMiddleware
 
-        domain_objects.filter.return_value.values_list.return_value = ["school.example.org"]
+        domain_objects.filter.return_value.values_list.return_value = [
+            ("school.example.org", 1)
+        ]
         middleware = DynamicCsrfMiddleware(lambda req: None)
         request = RequestFactory().post(
             "/login/",
@@ -387,6 +412,7 @@ class DynamicCsrfMiddlewareTests(SimpleTestCase):
             HTTP_ORIGIN="http://school.example.org",
             secure=True,
         )
+        request.tenant = SimpleNamespace(pk=1)
 
         self.assertFalse(middleware._origin_verified(request))
 
@@ -395,7 +421,9 @@ class DynamicCsrfMiddlewareTests(SimpleTestCase):
     def test_rejects_unverified_origin(self, domain_objects):
         from tenancy.middleware import DynamicCsrfMiddleware
 
-        domain_objects.filter.return_value.values_list.return_value = ["school.example.org"]
+        domain_objects.filter.return_value.values_list.return_value = [
+            ("school.example.org", 1)
+        ]
         middleware = DynamicCsrfMiddleware(lambda req: None)
         request = RequestFactory().post(
             "/login/",
@@ -403,6 +431,7 @@ class DynamicCsrfMiddlewareTests(SimpleTestCase):
             HTTP_ORIGIN="https://attacker.example.org",
             secure=True,
         )
+        request.tenant = SimpleNamespace(pk=1)
 
         self.assertFalse(middleware._origin_verified(request))
 

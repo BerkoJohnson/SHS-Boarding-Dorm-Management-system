@@ -4,32 +4,38 @@
 {% block title %}Pass {{ exeat.exeat_number }} | SHS Management System{% endblock %}
 
 {% block content %}
-<div class="max-w-3xl mx-auto space-y-4">
+<div class="max-w-4xl mx-auto space-y-5">
 
     <!-- Top Command Actions -->
-    <div class="flex items-center justify-between pb-2 border-b border-slate-200/80">
-        <div class="flex items-center gap-2 text-2xs text-slate-400">
+    <header class="space-y-3 pb-4 border-b border-slate-200/80 print:hidden">
+        <nav aria-label="Breadcrumb" class="flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
             <a href="{% url 'core:dashboard' %}" class="hover:text-slate-600 transition">Dashboard</a>
-            <span>/</span>
+            <span aria-hidden="true">/</span>
             <a href="{% url 'core:exeat_list' %}" class="hover:text-slate-600 transition">Exeat Register</a>
-            <span>/</span>
-            <span class="text-slate-600 font-medium font-mono">{{ exeat.exeat_number }}</span>
+            <span aria-hidden="true">/</span>
+            <span aria-current="page" class="text-slate-600 font-medium font-mono">{{ exeat.exeat_number }}</span>
+        </nav>
+        <div class="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
+            <div>
+                <p class="text-[10px] font-bold uppercase tracking-[0.16em] text-brand-700">Exeat register</p>
+                <h1 class="text-xl sm:text-2xl font-extrabold tracking-tight text-slate-900">Exeat request</h1>
+                <p class="text-xs sm:text-sm text-slate-500 mt-1">Review the student, leave plan, approval, and gate activity in one place.</p>
+            </div>
+            {% if exeat.status != 'Approved' %}
+            <a href="{% url 'core:exeat_list' %}"
+               class="self-start sm:self-auto px-3 py-2 border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 rounded-lg text-xs font-medium transition shadow-2xs">
+                ← Back to Register
+            </a>
+            {% endif %}
         </div>
-
-        {% if exeat.status != 'Approved' %}
-        <a href="{% url 'core:exeat_list' %}"
-           class="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 rounded-lg text-xs font-medium transition shadow-2xs">
-            ← Back to Register
-        </a>
-        {% endif %}
-    </div>
+    </header>
 
     <!-- =========================================================== -->
     <!-- STEP-2 DECISION RIBBON (Two-Step Workflow: Review actions)  -->
     <!-- =========================================================== -->
     {% if exeat.status == 'Pending' and can_approve_exeat %}
     <div x-data="{ showReject: false }"
-         class="bg-amber-50/80 border border-amber-200 rounded-2xl shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start gap-4">
+         class="bg-amber-50/80 dark:!bg-amber-950 border border-amber-200 rounded-2xl shadow-2xs p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start gap-4">
         <div class="w-11 h-11 shrink-0 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
@@ -190,10 +196,10 @@
             <div class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full {% if exeat.current_state == 'OVERDUE (Student Out)' or exeat.current_state == 'OVERDUE (Reconciled)' %}bg-rose-100 text-rose-700 border-rose-200{% elif exeat.current_state == 'Pass Unresolved' or exeat.current_state == 'Departure Not Recorded' %}bg-amber-100 text-amber-700 border-amber-200{% elif exeat.current_state == 'Active (Student Out)' or exeat.current_state == 'Student Out (Reconciled)' %}bg-blue-100 text-blue-700 border-blue-200{% else %}bg-emerald-100 text-emerald-700 border-emerald-200{% endif %} border mb-1.5">
                 {% if exeat.current_state == 'OVERDUE (Student Out)' or exeat.current_state == 'OVERDUE (Reconciled)' %}PASS OVERDUE{% elif exeat.current_state == 'Pass Unresolved' %}MOVEMENT UNRESOLVED{% elif exeat.current_state == 'Departure Not Recorded' %}DEPARTURE NOT RECORDED{% elif exeat.current_state == 'Returned' or exeat.current_state == 'Returned (Reconciled)' %}PASS COMPLETED{% elif exeat.current_state == 'Active (Student Out)' or exeat.current_state == 'Student Out (Reconciled)' %}STUDENT OUT{% else %}PASS ISSUED · VALID{% endif %}
             </div>
-            <h3 class="text-sm font-bold {% if exeat.current_state == 'OVERDUE (Student Out)' or exeat.current_state == 'OVERDUE (Reconciled)' %}text-rose-900{% elif exeat.current_state == 'Pass Unresolved' or exeat.current_state == 'Departure Not Recorded' %}text-amber-900{% elif exeat.current_state == 'Active (Student Out)' or exeat.current_state == 'Student Out (Reconciled)' %}text-blue-900{% else %}text-emerald-900{% endif %} tracking-tight">
+            <h3 class="text-sm font-bold {% if exeat.current_state == 'OVERDUE (Student Out)' or exeat.current_state == 'OVERDUE (Reconciled)' %}text-rose-900{% elif exeat.current_state == 'Pass Unresolved' or exeat.current_state == 'Departure Not Recorded' %}text-amber-900 dark:text-slate-100{% elif exeat.current_state == 'Active (Student Out)' or exeat.current_state == 'Student Out (Reconciled)' %}text-blue-900{% else %}text-emerald-900{% endif %} tracking-tight">
                 Status: {{ exeat.current_state }}
             </h3>
-            <p class="text-[11px] {% if exeat.current_state == 'OVERDUE (Student Out)' or exeat.current_state == 'OVERDUE (Reconciled)' %}text-rose-800/90{% elif exeat.current_state == 'Pass Unresolved' or exeat.current_state == 'Departure Not Recorded' %}text-amber-800/90{% elif exeat.current_state == 'Active (Student Out)' or exeat.current_state == 'Student Out (Reconciled)' %}text-blue-800/90{% else %}text-emerald-800/90{% endif %} mt-0.5">
+            <p class="text-[11px] {% if exeat.current_state == 'OVERDUE (Student Out)' or exeat.current_state == 'OVERDUE (Reconciled)' %}text-rose-800/90{% elif exeat.current_state == 'Pass Unresolved' or exeat.current_state == 'Departure Not Recorded' %}text-amber-800/90 dark:text-slate-200{% elif exeat.current_state == 'Active (Student Out)' or exeat.current_state == 'Student Out (Reconciled)' %}text-blue-800/90{% else %}text-emerald-800/90{% endif %} mt-0.5">
                 Gate log entry created. <strong>Approved by {{ exeat.approver_display|default:"Senior Housemaster" }}</strong>{% if exeat.approved_by and exeat.approved_by.is_senior_housemaster %} (Senior Housemaster){% endif %}{% if exeat.is_emergency_override %} · emergency override{% endif %}.
             </p>
             <div class="flex flex-wrap items-center gap-2 pt-2">
@@ -236,9 +242,9 @@
                 LOGO
             </div>
             {% endif %}
-            <h1 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-wide uppercase">
+            <h2 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-wide uppercase">
                 {{ school_configuration.name }}
-            </h1>
+            </h2>
             <p class="text-2xs text-slate-500 font-medium uppercase tracking-wider">
                 Official Boarding Student Leave Authorization & Gate Movement Pass
             </p>
@@ -255,33 +261,52 @@
             </div>
         </div>
 
-        <!-- Student Profile & Boarding Placement Grid -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50/80 p-4 rounded-xl border border-slate-200/70">
-            <div>
-                <span class="text-2xs text-slate-400 font-semibold uppercase">Student Full Name</span>
-                <div class="text-sm font-bold text-slate-900 mt-0.5">{{ exeat.student.full_name }}</div>
-                <div class="text-2xs text-slate-500 mt-0.5">
-                    Admission No: <strong class="font-mono text-slate-800">{{ exeat.student.admission_no }}</strong>
-                    {% if exeat.student.class_group %}
-                        · Class: <strong>{{ exeat.student.class_group.name }}</strong>
-                    {% endif %}
+        <section aria-labelledby="student-details-heading" class="space-y-3">
+            <div class="flex items-start gap-3">
+                <span aria-hidden="true" class="shrink-0 w-8 h-8 rounded-lg bg-sky-50 text-sky-700 border border-sky-100 flex items-center justify-center text-[11px] font-bold">01</span>
+                <div>
+                    <h2 id="student-details-heading" class="text-sm font-bold text-slate-900">Student and boarding details</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Confirm the student's identity and house before reviewing the leave plan.</p>
                 </div>
             </div>
 
-            <div>
-                <span class="text-2xs text-slate-400 font-semibold uppercase">House & Dormitory</span>
-                <div class="text-sm font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
-                    <span class="w-2 h-2 rounded-full bg-slate-400"></span>
-                    <span>{{ exeat.student.house.name|default:"Unassigned House" }}</span>
+            <!-- Student Profile & Boarding Placement Grid -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50/80 p-4 rounded-xl border border-slate-200/70">
+                <div>
+                    <span class="text-2xs text-slate-400 font-semibold uppercase">Student Full Name</span>
+                    <div class="text-sm font-bold text-slate-900 mt-0.5">{{ exeat.student.full_name }}</div>
+                    <div class="text-2xs text-slate-500 mt-0.5">
+                        Admission No: <strong class="font-mono text-slate-800">{{ exeat.student.admission_no }}</strong>
+                        {% if exeat.student.class_group %}
+                            · Class: <strong>{{ exeat.student.class_group.name }}</strong>
+                        {% endif %}
+                    </div>
                 </div>
-                <div class="text-2xs text-slate-500 mt-0.5">
-                    Block: <strong>{{ exeat.student.dormitory.name|default:"Not Allocated" }}</strong>
+
+                <div>
+                    <span class="text-2xs text-slate-400 font-semibold uppercase">House & Dormitory</span>
+                    <div class="text-sm font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full bg-slate-400"></span>
+                        <span>{{ exeat.student.house.name|default:"Unassigned House" }}</span>
+                    </div>
+                    <div class="text-2xs text-slate-500 mt-0.5">
+                        Block: <strong>{{ exeat.student.dormitory.name|default:"Not Allocated" }}</strong>
+                    </div>
                 </div>
             </div>
-        </div>
+        </section>
 
-        <!-- Leave Details Table -->
-        <div class="border border-slate-200 rounded-xl overflow-hidden text-xs">
+        <section aria-labelledby="leave-plan-heading" class="space-y-3">
+            <div class="flex items-start gap-3">
+                <span aria-hidden="true" class="shrink-0 w-8 h-8 rounded-lg bg-sky-50 text-sky-700 border border-sky-100 flex items-center justify-center text-[11px] font-bold">02</span>
+                <div>
+                    <h2 id="leave-plan-heading" class="text-sm font-bold text-slate-900">Leave plan</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Check the destination, reason, and scheduled departure and return.</p>
+                </div>
+            </div>
+
+            <!-- Leave Details Table -->
+            <div class="border border-slate-200 rounded-xl overflow-hidden text-xs">
             <div class="grid grid-cols-2 sm:grid-cols-4 divide-x divide-y sm:divide-y-0 divide-slate-200 bg-slate-50/50">
                 <div class="p-3">
                     <div class="text-2xs text-slate-400 font-semibold uppercase">Leave Type</div>
@@ -323,11 +348,21 @@
                 </div>
                 {% endif %}
             </div>
-        </div>
+            </div>
+        </section>
 
-        <!-- Gate Movement & Verification Post Status -->
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-            <h3 class="font-bold text-xs text-slate-900 uppercase tracking-wide">Campus Gate Log (Security Post)</h3>
+        <section aria-labelledby="gate-activity-heading" class="space-y-3">
+            <div class="flex items-start gap-3">
+                <span aria-hidden="true" class="shrink-0 w-8 h-8 rounded-lg bg-sky-50 text-sky-700 border border-sky-100 flex items-center justify-center text-[11px] font-bold">03</span>
+                <div>
+                    <h2 id="gate-activity-heading" class="text-sm font-bold text-slate-900">Gate activity</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">Actual departure and return times are recorded by gate security.</p>
+                </div>
+            </div>
+
+            <!-- Gate Movement & Verification Post Status -->
+            <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+                <h3 class="font-bold text-xs text-slate-900 uppercase tracking-wide">Campus Gate Log (Security Post)</h3>
             
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 <div class="p-2.5 bg-white rounded-lg border border-slate-200/80">
@@ -350,33 +385,34 @@
                     {% endif %}
                 </div>
             </div>
-        </div>
+            </div>
 
-        {% if exeat.reconciliation %}
-        <div class="bg-orange-50 border border-orange-200 rounded-xl p-4 space-y-2 text-xs">
-            <h3 class="font-bold text-xs text-orange-900 uppercase tracking-wide">Movement Reconciliation</h3>
-            <p class="font-semibold text-orange-900">{{ exeat.reconciliation.get_outcome_display }}</p>
-            {% if exeat.reconciliation.actual_departure %}
-            <p>Best-known departure: {{ exeat.reconciliation.actual_departure|date:"d M Y, H:i" }}</p>
-            {% endif %}
-            {% if exeat.reconciliation.actual_return %}
-            <p>Best-known return: {{ exeat.reconciliation.actual_return|date:"d M Y, H:i" }}</p>
-            {% endif %}
-            <p class="whitespace-pre-line">{{ exeat.reconciliation.reason }}</p>
-            <p class="text-orange-800">
-                Reconciled by
-                {% if exeat.reconciliation.reconciled_by %}
-                    {{ exeat.reconciliation.reconciled_by.get_full_name|default:exeat.reconciliation.reconciled_by.username }}
-                {% else %}
-                    Unknown
+            {% if exeat.reconciliation %}
+            <div class="bg-orange-50 border border-orange-200 rounded-xl p-4 space-y-2 text-xs">
+                <h3 class="font-bold text-xs text-orange-900 uppercase tracking-wide">Movement Reconciliation</h3>
+                <p class="font-semibold text-orange-900">{{ exeat.reconciliation.get_outcome_display }}</p>
+                {% if exeat.reconciliation.actual_departure %}
+                <p>Best-known departure: {{ exeat.reconciliation.actual_departure|date:"d M Y, H:i" }}</p>
                 {% endif %}
-                at {{ exeat.reconciliation.created_at|date:"d M Y, H:i" }}.
-                {% if exeat.reconciliation.return_recorded_by %}
-                Return logged by {{ exeat.reconciliation.return_recorded_by.get_full_name|default:exeat.reconciliation.return_recorded_by.username }}.
+                {% if exeat.reconciliation.actual_return %}
+                <p>Best-known return: {{ exeat.reconciliation.actual_return|date:"d M Y, H:i" }}</p>
                 {% endif %}
-            </p>
-        </div>
-        {% endif %}
+                <p class="whitespace-pre-line">{{ exeat.reconciliation.reason }}</p>
+                <p class="text-orange-800">
+                    Reconciled by
+                    {% if exeat.reconciliation.reconciled_by %}
+                        {{ exeat.reconciliation.reconciled_by.get_full_name|default:exeat.reconciliation.reconciled_by.username }}
+                    {% else %}
+                        Unknown
+                    {% endif %}
+                    at {{ exeat.reconciliation.created_at|date:"d M Y, H:i" }}.
+                    {% if exeat.reconciliation.return_recorded_by %}
+                    Return logged by {{ exeat.reconciliation.return_recorded_by.get_full_name|default:exeat.reconciliation.return_recorded_by.username }}.
+                    {% endif %}
+                </p>
+            </div>
+            {% endif %}
+        </section>
 
         <!-- Official Signatures & Stamps Footer -->
         <div class="pt-6 border-t border-slate-200 grid grid-cols-2 gap-8 text-center text-xs">

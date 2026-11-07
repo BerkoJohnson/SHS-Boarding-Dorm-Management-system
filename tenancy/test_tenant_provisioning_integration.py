@@ -86,6 +86,9 @@ class TenantProvisioningMigrationTests(TransactionTestCase):
                     "",
                     "",
                     "11",
+                    "1",
+                    "1",
+                    "12",
                 ],
             ),
             patch(

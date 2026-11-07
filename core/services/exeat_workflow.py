@@ -13,11 +13,14 @@ from core.models import (
     ExeatReconciliation,
     ExeatReview,
     ExeatScheduleChange,
+    SMSDelivery,
     StaffNotification,
     StaffRole,
     UserProfile,
     get_user_profile,
 )
+from core.services.guardian_decisions import guardian_rejected
+from core.services.sms import enqueue_exeat_event_sms
 
 
 def _display_name(user):
@@ -144,6 +147,46 @@ def reschedule_exeat(exeat, *, new_departure, new_return, reason, actor):
         },
     )
     return change
+
+
+@transaction.atomic
+def approve_exeat(exeat, *, actor, approved_by=None, remarks=None):
+    """Approve one ordinary pass and create its movement and SMS outbox rows."""
+    locked = (
+        Exeat.objects.select_for_update(of=("self",))
+        .select_related("student", "student__house")
+        .get(pk=exeat.pk)
+    )
+    if locked.status != Exeat.Status.PENDING:
+        raise ValueError("Only pending requests can be approved.")
+    if locked.exeat_type == Exeat.ExeatType.EMERGENCY:
+        raise ValueError(
+            "General emergency passes must use the emergency override workflow."
+        )
+    if guardian_rejected(locked):
+        raise ValueError("A guardian rejection blocks ordinary approval.")
+
+    profile = get_user_profile(actor)
+    if profile is None or not profile.can_approve_exeat(locked):
+        raise ValueError("This account is not authorized to approve this pass.")
+
+    if approved_by is None:
+        linked_housemaster = getattr(actor, "housemaster", None)
+        if linked_housemaster is not None and (
+            linked_housemaster.is_senior_housemaster
+            or linked_housemaster.house_id == locked.student.house_id
+        ):
+            approved_by = linked_housemaster
+
+    locked.approved_by = approved_by
+    locked.approved_by_user = actor
+    locked.status = Exeat.Status.APPROVED
+    if remarks is not None:
+        locked.approval_remarks = remarks
+    locked.save()
+    _movement, movement_created = ExeatMovement.objects.get_or_create(exeat=locked)
+    enqueue_exeat_event_sms(locked, SMSDelivery.EventType.APPROVED)
+    return locked, movement_created
 
 
 @transaction.atomic

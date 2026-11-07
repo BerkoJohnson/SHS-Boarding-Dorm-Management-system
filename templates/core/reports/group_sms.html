@@ -131,7 +131,7 @@
           <button type="submit" name="action" value="submit" class="rounded-md bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800">Submit for approval</button>
         </div>
         {% if estimated_recipients != None %}
-          <p class="text-sm font-semibold text-slate-800">{{ recipient_group_label }}: {{ estimated_recipients }} unique guardian numbers. <span class="font-normal text-slate-600">Approval rechecks the group and monthly quota.</span></p>
+          <p class="!mt-6 text-sm font-semibold text-slate-800">{{ recipient_group_label }}: {{ estimated_recipients }} unique guardian numbers. <span class="font-normal text-slate-600">Approval rechecks the group and monthly quota.</span></p>
           {% if unreachable_students %}
             <p class="text-xs text-amber-800">{{ unreachable_students }} active student{{ unreachable_students|pluralize }} ha{{ unreachable_students|pluralize:"s,ve" }} no class group, so no form message reaches {{ unreachable_students|pluralize:"it,them" }}.</p>
           {% endif %}

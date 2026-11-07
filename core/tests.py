@@ -525,6 +525,20 @@ class ExeatCreateViewTests(TestCase):
         response = self.client.get(f'/exeats/{exeat.pk}/')
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'Official Boarding Student Leave Authorization', response.content)
+        self.assertContains(response, 'Exeat request')
+        self.assertContains(response, 'aria-label="Breadcrumb"')
+        self.assertContains(response, 'id="student-details-heading"')
+        self.assertContains(response, 'id="leave-plan-heading"')
+        self.assertContains(response, 'id="gate-activity-heading"')
+        content = response.content.decode()
+        self.assertLess(
+            content.index('id="student-details-heading"'),
+            content.index('id="leave-plan-heading"'),
+        )
+        self.assertLess(
+            content.index('id="leave-plan-heading"'),
+            content.index('id="gate-activity-heading"'),
+        )
         self.assertContains(response, 'EDEN SENIOR HIGH SCHOOL')
         self.assertContains(response, 'School Road, Atebubu')
         self.assertContains(response, '+233 20 123 4567')

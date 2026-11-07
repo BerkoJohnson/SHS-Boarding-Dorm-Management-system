@@ -563,12 +563,6 @@ class ExeatApprovalForm(forms.ModelForm):
                 self.instance.approved_by = None
                 self.fields["approved_by"].widget = forms.HiddenInput()
             hm = getattr(reviewing_user, "housemaster", None)
-            if hm is None:
-                # Backwards-compat fallback used elsewhere in the app
-                hm = HouseMaster.objects.filter(
-                    models.Q(staff_id__iexact=reviewing_user.username)
-                    | models.Q(full_name__icontains=reviewing_user.username)
-                ).first()
             if (
                 hm is not None
                 and not self.medical_authorizer

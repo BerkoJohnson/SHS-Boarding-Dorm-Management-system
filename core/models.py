@@ -695,16 +695,6 @@ class UserProfile(BaseModel):
                 return True
             if hm.house and exeat.student and exeat.student.house_id == hm.house_id:
                 return True
-        # Backwards-compatibility fallback: lookup by staff_id or username
-        hm = HouseMaster.objects.filter(
-            models.Q(staff_id__iexact=self.user.username)
-            | models.Q(full_name__icontains=self.user.username)
-        ).first()
-        if hm:
-            if hm.is_senior_housemaster:
-                return True
-            if hm.house and exeat.student and exeat.student.house_id == hm.house_id:
-                return True
         return False
 
     def can_manage_conduct(self, student=None) -> bool:
@@ -1372,9 +1362,10 @@ class ParentConversation(BaseModel):
         if not self.student_id:
             return
 
-        from core.services.calendar_guard import resolve_operational_term
+        if self._state.adding:
+            from core.services.calendar_guard import resolve_operational_term
 
-        resolve_operational_term(self, student=self.student)
+            resolve_operational_term(self, student=self.student)
 
     def save(self, *args, **kwargs):
         # The term is a required field, so bind it before full_clean() performs
@@ -1578,7 +1569,7 @@ class Exeat(BaseModel):
 
     def clean(self):
         super().clean()
-        if self.student_id:
+        if self.student_id and self._state.adding:
             from core.services.calendar_guard import resolve_operational_term
 
             resolve_operational_term(self, student=self.student)
@@ -3333,7 +3324,7 @@ class DisciplinaryRecord(BaseModel):
 
     def clean(self):
         super().clean()
-        if self.student_id:
+        if self.student_id and self._state.adding:
             from core.services.calendar_guard import resolve_operational_term
 
             resolve_operational_term(self, student=self.student)

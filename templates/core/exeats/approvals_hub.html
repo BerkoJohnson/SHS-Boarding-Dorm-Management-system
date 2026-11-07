@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Pending Approvals Hub | SHS Management System{% endblock %}
 
@@ -169,7 +170,8 @@
   <form id="bulk-approve-form" method="post" action="{% url 'core:exeat_bulk_approve' %}">
     {% csrf_token %}
     <div class="flex items-center gap-2 mb-3">
-      <button type="submit" class="inline-flex min-h-10 items-center px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs">Bulk Approve Selected</button>
+      <button id="bulk-approve-submit" type="submit" disabled
+              class="inline-flex min-h-10 items-center px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs">Bulk Approve Selected</button>
     </div>
   </form>
   <div id="approvals-card-grid-wrapper" class="space-y-3">
@@ -414,4 +416,8 @@
     {% endif %}
   </div><!-- /#approvals-card-grid-wrapper -->
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+  <script src="{% static 'js/exeat_approvals.js' %}" defer></script>
 {% endblock %}

@@ -46,9 +46,11 @@ Do not use this as a second task plan or copy unrelated task details into it.
 | File | Existing responsibility / preserve |
 |---|---|
 | `templates/core/exeats/create.html` | Create-request form, student search/selection, leave details and approval messaging. UI simplified on 2026-11-05 to one column and one “Submit for approval” action. |
+| `templates/core/exeats/detail.html` | Exeat review and printable pass; retain status-dependent actions, consent/audit details, gate records, and print behavior. The screen presents student, leave-plan, and gate-activity sections in that order. |
 | `core/views.py` — `exeat_create_view` | Saves a submitted request as pending, sends request notification, and does not create gate movement at submission. |
 | `core/forms.py` — `ExeatRequestForm` | Request fields, boarding-student validation, date-order validation, and server-side coercion to pending. |
 | `core/tests.py` — `ExeatCreateViewTests` | Create-page, student search, valid pending submission, and day-student rejection integration coverage. UI assertions updated with the 2026-11-05 simplification. |
+| `core/tests.py` — `ExeatCreateViewTests.test_exeat_detail_view` | Confirms detail sections render in student → leave plan → gate activity order. |
 | `core/views.py` — `exeat_action_view` | Approval transition; gate movement is created after approval, not when a request is submitted. |
 
 **Workflow invariant:** staff submit requests; the assigned Housemaster/Housemistress
@@ -59,6 +61,9 @@ by changing authorization, approval, status, notification, or gate-movement beha
 **Verified 2026-11-05:** `ExeatCreateViewTests` passed (16 tests) against a unique,
 isolated test database. `git diff --check` passed for `templates/core/exeats/create.html`
 and `core/tests.py`.
+**Verified 2026-11-07:** `test_exeat_detail_view` and
+`test_rejected_exeat_detail_renders_rejection_reason` passed (2 tests) with the
+isolated `shs_scratch7_settings` module.
 
 ## Exeat consent, attribution, and unresolved passes
 
@@ -191,16 +196,6 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   `core.tests.ExeatCreateViewTests.test_rejected_exeat_detail_renders_rejection_reason`;
   generated CSS includes the `html.dark` rose background remap.
 
-## Academic year activation guard
-
-- `core/models.py` keeps the final current `AcademicYear` current when save-time
-  deactivation runs; the calendar guard requires an active year.
-- Focused coverage: `core.test_academic_year_activation.AcademicYearActivationTests`
-  and the previously affected report, roll-call correction/API, exeat API, and gate
-  API test classes.
-- **Verified 2026-11-07:** 85 tests passed with `shs_scratch_cifix_settings` (private
-  PostgreSQL test DB); Django system checks reported no issues.
-
 ## Configuration hub
 
 - `templates/core/config/hub.html` organizes admin controls into Academic Management,
@@ -242,31 +237,6 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   `core.test_exeat_approvals_hub_roles`, `core.test_retry_stuck_sms`,
   `core.test_guardian_exeat_decision`, `core.test_student_records`,
   `core.test_student_registry`, and `core.test_house_access`; `manage.py check` was clean.
-
-## Student registry information completeness
-
-- `core/services/student_completeness.py` derives the scored model fields from
-  `StudentRegistrationForm.base_fields`; only form-required fields count
-  (`admission_no`, `index_number`, `full_name`, `gender`, `programme`, `residency`,
-  `status`). Empty and whitespace-only strings are incomplete. The integer percentage
-  is computed per request, not stored.
-- `student_registry_view` attaches the score to each paginated student; the shared
-  registry table renders it as a numeric percent and native progress element in both
-  full-page and HTMX responses. `student_record_view` passes the same derived score to
-  the student profile summary.
-- This score intentionally differs from the Reports “Data Completeness / Register
-  Hygiene” report, which checks optional guardian, date-of-birth, photo, and boarding
-  placement information.
-- Focused coverage: `StudentInformationCompletenessTests` and the registry/HTMX tests
-  in `core.test_student_registry`, plus the student-profile score assertion in
-  `core.test_student_records.StudentRecordViewTests`.
-- **Verified 2026-11-07:** 4 focused tests passed against the isolated
-  `shs_scratch7_settings` test database; `manage.py check`,
-  `makemigrations --check --dry-run`, Tailwind build, and `git diff --check` passed.
-- **Verified 2026-11-07 profile follow-up:** all 7
-  `core.test_student_records.StudentRecordViewTests` passed against the isolated
-  `shs_scratch7_settings` test database; `manage.py check` and `git diff --check`
-  passed.
 
 ## Student promotion preview and confirmation
 
@@ -320,3 +290,29 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   blur, scale, width, brand, and focus-outline rules. The isolated
   `EmergencyBroadcastPageTests.test_a_senior_housemaster_can_open_the_broadcast_page`
   passed; `git diff --check` passed.
+
+## Cross-surface workflow guarantees
+
+- `core.services.exeat_workflow.approve_exeat` is the canonical ordinary approval
+  transition for bulk, quick-action, review-form, and API routes. It locks and
+  validates the pending pass, writes the movement and SMS outbox entry atomically,
+  and keeps emergency approvals on the separate override workflow.
+- Approval authority comes from the authenticated account's linked role and
+  HouseMaster assignment; username/display-name matches do not establish identity.
+- `DynamicCsrfMiddleware` trusts verified tenant domains only when their tenant ID
+  matches `request.tenant`. In-process cache invalidation signal receivers must use
+  `weak=False` because their callback is local to `AppConfig.ready()`.
+- Attendance, gate-conflict, and welfare reports exclude voided roll-call sessions
+  while retaining in-progress sessions where the report previously included them.
+- Active-calendar binding is required when creating term-scoped records, not when
+  updating records already attached to an earlier term. API gate departure and
+  return actions use the same configured gate-duty authorization as web actions.
+- Offline roll-call marks use an idempotency fallback when `crypto.randomUUID` is
+  unavailable, retain failed replays, and report local queue persistence failures.
+- **Verified 2026-11-07:** 20 exeat API tests passed; focused web approval, atomic
+  rollback, linked-authorizer, term-rollover, report-filter, gate-duty, and offline
+  queue regressions passed. The isolated single-school provisioning tests passed
+  (8), as did the isolated tenancy-scoped CSRF and signal tests. No migration is
+  required. The full tenancy suite still needs PostgreSQL 16 client tools for its
+  backup/restore integration test; local `pg_restore` is version 18, while
+  `.github/workflows/tenant-postgres-integration.yml` installs and pins version 16.

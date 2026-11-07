@@ -48,6 +48,7 @@ from core.permissions import (
     filter_queryset_by_house,
 )
 from core.services.exeat_workflow import (
+    approve_exeat as approve_exeat_service,
     approve_with_override,
     cancel_exeat,
     decide_exeat_review,
@@ -363,20 +364,14 @@ def approve_exeat(request, exeat_id):
         )
 
     remarks = str(payload.get("approval_remarks") or "").strip()
-    exeat.approved_by_user = request.api_user
-    current_hm = getattr(request.api_user, "housemaster", None)
-    if current_hm is not None and (
-        current_hm.is_senior_housemaster
-        or current_hm.house_id == exeat.student.house_id
-    ):
-        exeat.approved_by = current_hm
-    exeat.status = Exeat.Status.APPROVED
-    if remarks:
-        exeat.approval_remarks = remarks
-
     try:
-        exeat.save()
-        ExeatMovement.objects.get_or_create(exeat=exeat)
+        exeat, _movement_created = approve_exeat_service(
+            exeat,
+            actor=request.api_user,
+            remarks=remarks,
+        )
+    except ValueError as error:
+        raise Conflict(str(error), code="approval_conflict")
     except DjangoValidationError as error:
         raise APIError(
             "validation_error",
@@ -391,7 +386,6 @@ def approve_exeat(request, exeat_id):
             code="active_pass_exists",
         )
 
-    enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.APPROVED)
     return success(request, _detail_payload(exeat))
 
 
