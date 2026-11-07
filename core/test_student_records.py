@@ -97,6 +97,15 @@ class StudentRecordViewTests(TestCase):
 
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.context["student"], self.student)
+                self.assertEqual(
+                    response.context[
+                        "student_information_completeness_percentage"
+                    ],
+                    100,
+                )
+                self.assertContains(response, "Information completeness")
+                self.assertContains(response, "information completeness")
+                self.assertContains(response, ">100%</span>")
                 self.assertContains(response, "View full record")
 
     @patch("core.views.feature_enabled", return_value=False)

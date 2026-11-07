@@ -106,6 +106,9 @@ from .forms import (
     available_dormitory_rooms,
     MovementConcernReportForm,
 )
+from .services.student_completeness import (
+    student_information_completeness_percentage,
+)
 from .permissions import (
     role_required,
     can_approve_exeat_check,
@@ -1174,6 +1177,10 @@ def student_registry_view(request):
         students.order_by("full_name", "admission_no"),
         request,
     )
+    for student in students_page:
+        student.information_completeness_percentage = (
+            student_information_completeness_percentage(student)
+        )
     context = {
         "students_page": students_page,
         "pagination_query": pagination_query,
@@ -1552,6 +1559,9 @@ def student_record_view(request, student_pk):
 
     context = {
         "student": student,
+        "student_information_completeness_percentage": (
+            student_information_completeness_percentage(student)
+        ),
         "exeats": exeats,
         "disciplinary_records": disciplinary_records,
         "roll_call_entries": roll_call_entries,

@@ -12,6 +12,7 @@
         <th class="px-4 py-3">Identifiers</th>
         <th class="px-4 py-3">Residency</th>
         <th class="px-4 py-3">Programme / Class</th>
+        <th scope="col" class="px-4 py-3">Info complete</th>
         <th class="px-4 py-3 text-right">Actions</th>
       </tr>
     </thead>
@@ -39,6 +40,15 @@
         <td class="px-4 py-3 text-slate-600">
           {{ student.programme.name }}
           <div class="mt-1 text-[10px] text-slate-400">{{ student.class_group.name|default:"No class assigned" }}</div>
+        </td>
+        <td class="px-4 py-3">
+          <div class="flex items-center gap-2">
+            <progress aria-label="{{ student.full_name }} information completeness"
+                      value="{{ student.information_completeness_percentage }}"
+                      max="100"
+                      class="h-2 w-20 accent-brand-600">{{ student.information_completeness_percentage }}%</progress>
+            <span class="font-semibold text-slate-700">{{ student.information_completeness_percentage }}%</span>
+          </div>
         </td>
         <td class="px-4 py-3">
           <div class="flex justify-end gap-1.5">

@@ -243,6 +243,31 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   `core.test_guardian_exeat_decision`, `core.test_student_records`,
   `core.test_student_registry`, and `core.test_house_access`; `manage.py check` was clean.
 
+## Student registry information completeness
+
+- `core/services/student_completeness.py` derives the scored model fields from
+  `StudentRegistrationForm.base_fields`; only form-required fields count
+  (`admission_no`, `index_number`, `full_name`, `gender`, `programme`, `residency`,
+  `status`). Empty and whitespace-only strings are incomplete. The integer percentage
+  is computed per request, not stored.
+- `student_registry_view` attaches the score to each paginated student; the shared
+  registry table renders it as a numeric percent and native progress element in both
+  full-page and HTMX responses. `student_record_view` passes the same derived score to
+  the student profile summary.
+- This score intentionally differs from the Reports “Data Completeness / Register
+  Hygiene” report, which checks optional guardian, date-of-birth, photo, and boarding
+  placement information.
+- Focused coverage: `StudentInformationCompletenessTests` and the registry/HTMX tests
+  in `core.test_student_registry`, plus the student-profile score assertion in
+  `core.test_student_records.StudentRecordViewTests`.
+- **Verified 2026-11-07:** 4 focused tests passed against the isolated
+  `shs_scratch7_settings` test database; `manage.py check`,
+  `makemigrations --check --dry-run`, Tailwind build, and `git diff --check` passed.
+- **Verified 2026-11-07 profile follow-up:** all 7
+  `core.test_student_records.StudentRecordViewTests` passed against the isolated
+  `shs_scratch7_settings` test database; `manage.py check` and `git diff --check`
+  passed.
+
 ## Student promotion preview and confirmation
 
 - `templates/core/students/promotion.html` presents the cohort summary and accessible

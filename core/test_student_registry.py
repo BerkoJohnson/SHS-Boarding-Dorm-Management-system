@@ -4,6 +4,7 @@ import tempfile
 from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+from uuid import UUID
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -39,6 +40,50 @@ from core.services.student_import import (
     import_student_roster,
     validate_student_roster,
 )
+from core.services.student_completeness import (
+    REQUIRED_STUDENT_INFORMATION_FIELDS,
+    student_information_completeness_percentage,
+)
+
+
+class StudentInformationCompletenessTests(SimpleTestCase):
+    def test_only_required_registration_fields_count(self):
+        self.assertEqual(
+            tuple(field.name for field in REQUIRED_STUDENT_INFORMATION_FIELDS),
+            (
+                "admission_no",
+                "index_number",
+                "full_name",
+                "gender",
+                "programme",
+                "residency",
+                "status",
+            ),
+        )
+
+    def test_percentage_reflects_populated_required_fields(self):
+        student = Student(
+            admission_no="",
+            index_number="",
+            full_name="",
+            gender="",
+            programme_id=None,
+            residency="",
+            status="",
+        )
+
+        self.assertEqual(student_information_completeness_percentage(student), 0)
+
+        student.admission_no = "ADM-001"
+        student.index_number = "IDX-001"
+        student.full_name = "Student Example"
+        self.assertEqual(student_information_completeness_percentage(student), 43)
+
+        student.gender = Student.Gender.FEMALE
+        student.programme_id = UUID("00000000-0000-0000-0000-000000000001")
+        student.residency = Student.ResidencyStatus.DAY
+        student.status = Student.EnrollmentStatus.ENROLLED
+        self.assertEqual(student_information_completeness_percentage(student), 100)
 
 
 class ImportRosterCommandTenantTests(SimpleTestCase):
@@ -274,6 +319,23 @@ class StudentRegistryTests(TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertContains(response, student.full_name)
 
+    def test_registry_displays_student_information_completeness(self):
+        student = self.create_boarding_student("COMPLETE-001")
+
+        response = self.client.get(reverse("core:student_registry"))
+
+        self.assertEqual(response.status_code, 200)
+        page_students = {
+            row.pk: row for row in response.context["students_page"]
+        }
+        self.assertEqual(
+            page_students[student.pk].information_completeness_percentage,
+            100,
+        )
+        self.assertContains(response, "Info complete")
+        self.assertContains(response, "Registry Student information completeness")
+        self.assertContains(response, ">100%</span>")
+
     @patch("core.views.feature_enabled", return_value=False)
     def test_registry_hides_id_card_action_when_feature_is_disabled(self, _enabled):
         self.create_boarding_student("NO-ID-CARD-001")
@@ -314,6 +376,7 @@ class StudentRegistryTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, student.full_name)
+        self.assertContains(response, "information completeness")
         self.assertNotContains(response, "Student Registry")
 
     def test_registry_filters_can_be_combined(self):

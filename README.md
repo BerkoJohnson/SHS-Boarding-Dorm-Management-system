@@ -53,7 +53,7 @@ and the accessibility/training checklists are in [`docs/`](docs/):
 | Area | What the system does |
 | :--- | :--- |
 | **Houses & dormitories** | Records houses, dormitory blocks (male/female), rooms and capacities. |
-| **Student records** | Admission number, index number, programme, class group, house, dormitory, room, guardian, photo. Imports from Excel/CSV. |
+| **Student records** | Admission number, index number, programme, class group, house, dormitory, room, guardian, photo. The registry and student record show each student's completion percentage for registration fields marked required. Imports from Excel/CSV. |
 | **Exeat life cycle** | Staff request leave for a student, a housemaster approves or rejects it, the main gate records departure and return, and guardians receive SMS updates at each stage. |
 | **Roll call** | Housemasters and house tutors start an attendance session, mark students present/absent/on-exeat, and follow up absences. Unfinished sessions expire automatically and are retained for review. |
 | **Discipline** | Records disciplinary incidents against students. |
