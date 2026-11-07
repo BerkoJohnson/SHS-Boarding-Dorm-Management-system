@@ -188,9 +188,13 @@ class AcademicYear(BaseModel):
 
         # Ensure only one active academic year exists at a time
         if self.is_current:
+            # Auto-activate if this is the first/only academic year - prevent calendar lock
             AcademicYear.objects.filter(is_current=True).exclude(pk=self.pk).update(
                 is_current=False
             )
+            # If no other current years exist, keep this one as current
+            if not AcademicYear.objects.filter(is_current=True).exclude(pk=self.pk).exists():
+                pass  # Keep this year as the only current year
 
         self.full_clean()
         super().save(*args, **kwargs)

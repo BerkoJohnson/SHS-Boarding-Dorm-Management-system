@@ -22,7 +22,7 @@
 
   <section class="border-b border-slate-200 pb-6">
     <h2 class="text-base font-bold text-slate-900">Record a request</h2>
-    <form method="post" class="mt-4 max-w-2xl space-y-4">
+    <form method="post" class="mt-4 max-w-2xl space-y-4" data-dirty-form>
       {% csrf_token %}
       {% if form.non_field_errors %}
         <div class="text-sm text-rose-700" role="alert">{{ form.non_field_errors }}</div>
@@ -44,7 +44,10 @@
         silenced on its own, so an alternate number keeps receiving messages
         unless it is listed too.
       </p>
-      <button type="submit" name="action" value="record" class="rounded-md bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800">Add to register</button>
+      <div class="flex flex-wrap items-center gap-3">
+        <button type="button" data-save-draft data-draft-toast="true" class="rounded-md border border-slate-300 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Save draft</button>
+        <button type="submit" name="action" value="record" class="rounded-md bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800">Add to register</button>
+      </div>
     </form>
   </section>
 

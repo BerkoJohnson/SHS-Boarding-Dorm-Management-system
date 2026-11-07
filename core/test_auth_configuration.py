@@ -65,6 +65,16 @@ class LogoutMethodTests(TestCase):
         self.assertRedirects(response, reverse("core:login"))
         self.assertNotIn("_auth_user_id", self.client.session)
 
+    def test_logout_flash_message_is_rendered_as_login_toast(self):
+        response = self.client.post(reverse("core:logout"), follow=True)
+
+        self.assertEqual(response.redirect_chain, [(reverse("core:login"), 302)])
+        self.assertContains(response, 'id="toast-container"')
+        self.assertContains(
+            response,
+            "You have been signed out successfully. Goodbye, logout-user!",
+        )
+
 
 class SchoolConfigurationTests(TestCase):
     def test_development_media_route_does_not_serve_roster_files(self):

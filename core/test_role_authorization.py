@@ -630,16 +630,20 @@ class HousemasterAuthorizationBoundaryTests(TestCase):
         )
 
     def test_housemaster_cannot_view_or_change_schoolwide_configuration(self):
+        # An inactive calendar to try to promote. AcademicYear.name is generated
+        # from its start and end years and is unique, and setUp's helper year
+        # always spans today's year, so this deliberately historic pair can never
+        # collide with it whatever month the suite runs in.
         academic_year = AcademicYear.objects.create(
-            start_date=date(2026, 9, 1),
-            end_date=date(2027, 8, 31),
+            start_date=date(2019, 9, 1),
+            end_date=date(2020, 8, 31),
         )
         term = AcademicTerm.objects.create(
             academic_year=academic_year,
             term=AcademicTerm.TermChoice.TERM_1,
             level=AcademicTerm.LevelChoice.ALL,
-            start_date=date(2026, 9, 1),
-            end_date=date(2026, 12, 15),
+            start_date=date(2019, 9, 1),
+            end_date=date(2019, 12, 15),
         )
         sms_configuration, _created = SMSConfiguration.objects.get_or_create(
             pk=1,

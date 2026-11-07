@@ -533,6 +533,27 @@ class ExeatCreateViewTests(TestCase):
         self.assertIn(exeat.exeat_number.encode(), response.content)
         self.assertIn(b'Unknown', response.content)
 
+    def test_rejected_exeat_detail_renders_rejection_reason(self):
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.boarder,
+            exeat_type=Exeat.ExeatType.WEEKEND,
+            expected_departure=now,
+            expected_return=now + timezone.timedelta(days=2),
+            destination='Kumasi',
+            reason='Family wedding',
+            status=Exeat.Status.REJECTED,
+            approved_by=self.housemaster,
+            approval_remarks='Schedule conflicts with examinations.',
+        )
+
+        response = self.client.get(f'/exeats/{exeat.pk}/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'REQUEST REJECTED')
+        self.assertContains(response, 'bg-rose-50/80')
+        self.assertContains(response, 'Schedule conflicts with examinations.')
+
     def test_overdue_exeat_detail_uses_warning_colors(self):
         """An overdue student-out pass is not presented as a valid green pass."""
         now = timezone.now()
@@ -1489,6 +1510,7 @@ class HeaderComponentsTests(TestCase):
 
         # Verify toast container and message rendered in response HTML
         self.assertIn(b'id="toast-container"', action_resp.content)
+        self.assertIn(b"new CustomEvent('showToast'", action_resp.content)
         self.assertIn(b'was cancelled', action_resp.content)
         self.assertIn(b'Update', action_resp.content)
 

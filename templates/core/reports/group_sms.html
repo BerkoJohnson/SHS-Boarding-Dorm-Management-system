@@ -126,6 +126,7 @@
           {% for error in form.message.errors %}<p class="mt-1 text-xs text-rose-700">{{ error }}</p>{% endfor %}
         </div>
         <div class="flex flex-wrap items-center gap-3">
+          <button type="button" data-save-draft data-draft-toast="true" class="rounded-md border border-slate-300 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Save draft</button>
           <button type="submit" name="action" value="preview" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-800 hover:bg-slate-50">Preview recipients</button>
           <button type="submit" name="action" value="submit" class="rounded-md bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800">Submit for approval</button>
         </div>
@@ -184,6 +185,7 @@
           {% for error in emergency_form.reason.errors %}<p class="mt-1 text-xs text-rose-700">{{ error }}</p>{% endfor %}
         </div>
         <div class="flex flex-wrap items-center gap-3">
+          <button type="button" data-save-draft data-draft-toast="true" class="rounded-md border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-semibold text-rose-700 hover:bg-rose-100">Save draft</button>
           <button type="submit" class="rounded-md bg-rose-700 px-4 py-2 text-sm font-semibold text-white hover:bg-rose-800">Send to guardians now</button>
           <p class="text-xs text-rose-700">This cannot be undone — there is no second approver in this path.</p>
         </div>
@@ -219,7 +221,7 @@
               <td class="py-3 pr-4">{{ campaign.get_status_display }}{% if campaign.decision_note %}<span class="block text-xs text-slate-500">{{ campaign.decision_note }}</span>{% endif %}</td>
               <td class="py-3">
                 {% if campaign.status == "pending" and campaign.created_by_id != user.id %}
-                  <form method="post" class="flex min-w-48 flex-col gap-2">
+                  <form method="post" class="flex min-w-48 flex-col gap-2" data-dirty-form data-dirty-message="You have unsaved approval details. Leave without submitting your decision?">
                     {% csrf_token %}
                     <input type="hidden" name="campaign_id" value="{{ campaign.pk }}">
                     <input type="text" name="decision_note" maxlength="240" aria-label="Decision note" placeholder="Decision note" class="rounded-md border border-slate-300 px-2 py-1 text-xs">

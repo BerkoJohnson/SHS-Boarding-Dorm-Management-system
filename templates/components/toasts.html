@@ -2,7 +2,8 @@
 <div id="toast-container" 
      class="fixed top-16 right-5 z-[100] flex flex-col gap-2.5 max-w-md w-full pointer-events-none px-4 sm:px-0"
      aria-live="polite"
-     aria-atomic="true">
+    aria-atomic="false"
+    aria-relevant="additions text">
 
     {% if messages %}
         {% for message in messages %}
@@ -41,6 +42,7 @@
              x-transition:leave="transition ease-in duration-200"
              x-transition:leave-start="opacity-100 scale-100"
              x-transition:leave-end="opacity-0 scale-95 translate-x-2"
+             role="{% if message.tags == 'error' or 'error' in message.tags %}alert{% else %}status{% endif %}"
              class="pointer-events-auto relative overflow-hidden w-full bg-white/95 backdrop-blur-md rounded-xl shadow-xl border 
                     {% if message.tags == 'error' or 'error' in message.tags %}
                         border-rose-200/90 shadow-rose-500/5
@@ -143,16 +145,35 @@
     const level = event.detail.level || "success";
     const toast = document.createElement("div");
     const colors = {
-      error: "border-rose-200 text-rose-700",
-      warning: "border-amber-200 text-amber-700",
-      info: "border-sky-200 text-sky-700",
-      success: "border-emerald-200 text-emerald-700",
+            error: "border-rose-200 text-rose-700",
+            warning: "border-amber-200 text-amber-700",
+            info: "border-sky-200 text-sky-700",
+            success: "border-emerald-200 text-emerald-700",
     };
-    toast.className = `pointer-events-auto rounded-xl border bg-white/95 px-4 py-3 text-xs font-medium shadow-xl ${colors[level] || colors.success}`;
+        toast.className = `pointer-events-auto flex items-start justify-between gap-3 rounded-xl border bg-white/95 px-4 py-3 text-xs font-medium shadow-xl ${colors[level] || colors.success}`;
     toast.setAttribute("role", level === "error" ? "alert" : "status");
-    toast.textContent = event.detail.message;
+        const message = document.createElement("span");
+        message.className = "min-w-0 break-words";
+        message.textContent = event.detail.message;
+        const dismiss = document.createElement("button");
+        dismiss.type = "button";
+        dismiss.className = "shrink-0 font-semibold text-slate-500 hover:text-slate-800";
+        dismiss.setAttribute("aria-label", "Dismiss notification");
+        dismiss.textContent = "Dismiss";
+        toast.append(message, dismiss);
     container.appendChild(toast);
-    window.setTimeout(() => toast.remove(), 4500);
+        let timer;
+        const removeToast = () => {
+            window.clearTimeout(timer);
+            toast.remove();
+        };
+        const startTimer = () => {
+            timer = window.setTimeout(removeToast, 4500);
+        };
+        dismiss.addEventListener("click", removeToast);
+        toast.addEventListener("mouseenter", () => window.clearTimeout(timer));
+        toast.addEventListener("mouseleave", startTimer);
+        startTimer();
   });
 
   document.body.addEventListener("htmx:response:error", (event) => {

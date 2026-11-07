@@ -6,7 +6,7 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-06
+**Last updated:** 2026-11-07
 
 ## Repository
 
@@ -163,6 +163,43 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
 - `npm run test:js` must name the file (`node --test static/js/roll_call_offline.test.mjs`);
   on this Windows/Node 24 pair both the quoted glob and the directory argument silently
   report `tests 0`.
+
+## Notifications and flash toasts
+
+- `templates/components/toasts.html` listens for `showToast` events with `{level, message}`;
+  `templates/base.html` uses that same event for local draft-save feedback. Dynamic toasts
+  have an explicit dismiss action, pause their timeout while hovered, and are announced
+  through the live region.
+- `templates/registration/login.html` includes the shared toast component so Django's
+  post-logout flash message is visible after the session is ended. Logout remains a POST-only
+  action in `core/views.py`.
+- `templates/components/header_notifications.html` omits the summary row when all summary
+  counts are zero and lets alert titles/details wrap instead of hiding them in a single line.
+- Focused coverage: `core.tests.HeaderComponentsTests` and
+  `core.test_auth_configuration.LogoutMethodTests`. Run with the isolated
+  `shs_scratch7_settings` module using `PYTHONPATH=C:\RebuildEden\django\shs-scratch`.
+- **Verified 2026-11-07:** both selectors passed (8 tests) against its private scratch test
+  database.
+
+## Dark-mode palette
+
+- `static/src/input.css` contains class-based dark-theme color remaps; rebuild
+  `static/css/output.css` with `npm run build` after changing those mappings. Keep the
+  supported utility variants aligned with classes used in templates (for example,
+  rejected exeat cards use `bg-rose-50/80`).
+- **Verified 2026-11-07:** rejected exeat detail rendering passed with
+  `core.tests.ExeatCreateViewTests.test_rejected_exeat_detail_renders_rejection_reason`;
+  generated CSS includes the `html.dark` rose background remap.
+
+## Academic year activation guard
+
+- `core/models.py` keeps the final current `AcademicYear` current when save-time
+  deactivation runs; the calendar guard requires an active year.
+- Focused coverage: `core.test_academic_year_activation.AcademicYearActivationTests`
+  and the previously affected report, roll-call correction/API, exeat API, and gate
+  API test classes.
+- **Verified 2026-11-07:** 85 tests passed with `shs_scratch_cifix_settings` (private
+  PostgreSQL test DB); Django system checks reported no issues.
 
 ## Configuration hub
 

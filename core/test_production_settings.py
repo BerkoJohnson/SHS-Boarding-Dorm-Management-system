@@ -20,6 +20,12 @@ _ENVIRONMENT_READ = re.compile(
     ) \s* \( \s* ["']([A-Za-z_][A-Za-z0-9_]*)["']
     |
     os\.environ \s* \[ \s* ["']([A-Za-z_][A-Za-z0-9_]*)["'] \s* \]
+    |
+    # A reader that receives the variable *name* as an argument
+    # (``_environment_flag("SECURE_HSTS_PRELOAD")``) hides it from the two
+    # patterns above, so any lowercase helper called with an all-uppercase string
+    # is treated as an environment read.
+    \b [a-z_][a-z0-9_]* \s* \( \s* ["']([A-Z][A-Z0-9_]*)["']
     """,
     re.VERBOSE,
 )
@@ -66,6 +72,16 @@ REQUIRED_PRODUCTION_VARIABLES = {
 }
 
 
+# Blanking a variable only reproduces a CI checkout while the settings code
+# treats an empty value the same as an absent one, which ``env_int``/``env_bool``
+# and the ``os.getenv(NAME, default) or default`` idiom guarantee (see the
+# ``env_int`` docstring in ``settings.base``). ``MEDIA_STORAGE_BACKEND`` is the
+# one read that instead aborts on an empty value, so it has to carry its real
+# default here; blanking it would have every hermetic subprocess fail for a
+# configuration no CI environment produces.
+BASELINE_ENVIRONMENT_VARIABLES = {"MEDIA_STORAGE_BACKEND": "filesystem"}
+
+
 def host_independent_environment(**overrides):
     """A subprocess environment that cannot borrow values from the host.
 
@@ -79,6 +95,7 @@ def host_independent_environment(**overrides):
     environment = os.environ.copy()
     for name in CONTROLLED_ENVIRONMENT_VARIABLES:
         environment[name] = ""
+    environment.update(BASELINE_ENVIRONMENT_VARIABLES)
     environment.update(overrides)
     return environment
 
