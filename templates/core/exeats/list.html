@@ -66,11 +66,12 @@
 
             <a href="{% url 'core:exeat_list' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}"
                class="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 shadow-2xs transition hover:bg-slate-50 hover:text-slate-800"
-               title="Refresh exeat statuses">
+               title="Refresh exeat statuses"
+               aria-label="Refresh exeat statuses">
                 <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7v5h-5M4 17v-5h5m-4.5-3a8 8 0 0113.2-3L20 12M4 12l2.3 2.5A8 8 0 0019.5 14"/>
                 </svg>
-                <span>Refresh statuses</span>
+                <span class="hidden sm:inline">Refresh statuses</span>
             </a>
 
             <!-- Interactive Filters Toggle Button -->

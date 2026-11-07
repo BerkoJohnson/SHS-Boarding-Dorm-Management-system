@@ -3563,6 +3563,17 @@ class HouseScopedAccessTests(TestCase):
             self.assertFalse(response.context['can_send_guardian_sms'])
             self.assertNotContains(response, 'Message Guardians')
 
+    def test_exeat_subpage_keeps_main_sidebar_entry_active(self):
+        self.client.force_login(self.hm_user)
+        response = self.client.get('/exeats/new/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response,
+            'href="/exeats/"',
+        )
+        self.assertContains(response, 'aria-current="page"', count=1)
+
     def test_housemaster_reports_and_printable_output_stay_in_assigned_house(self):
         for student, suffix in ((self.student_a, 'A'), (self.student_b, 'B')):
             DisciplinaryRecord.objects.create(

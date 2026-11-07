@@ -316,3 +316,9 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   required. The full tenancy suite still needs PostgreSQL 16 client tools for its
   backup/restore integration test; local `pg_restore` is version 18, while
   `.github/workflows/tenant-postgres-integration.yml` installs and pins version 16.
+- Shared sidebar active states in `templates/base.html` use the resolved Django URL
+  name and cover nested create/detail/approval/action routes. Active links include
+  `aria-current="page"` and a left accent marker.
+- **Verified 2026-11-07:** focused
+  `core.tests.HouseScopedAccessTests.test_exeat_subpage_keeps_main_sidebar_entry_active`
+  passed under `schoolsystem.settings.test`; Django system check also passed.
