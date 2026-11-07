@@ -52,6 +52,74 @@
   <script src="{% static 'js/htmx.min.js' %}" defer></script>
   <script src="{% static 'js/alpine.min.js' %}" defer></script>
 
+  <script nonce="{{ request.csp_nonce }}">
+    (function () {
+      function getFormSignature(form) {
+        const entries = [];
+        const formData = new FormData(form);
+        for (const [name, value] of formData.entries()) {
+          if (name === 'csrfmiddlewaretoken') continue;
+          if (typeof File !== 'undefined' && value instanceof File) continue;
+          entries.push([name, String(value)]);
+        }
+        return JSON.stringify(entries);
+      }
+
+      document.addEventListener('DOMContentLoaded', function () {
+        const forms = document.querySelectorAll('form[data-dirty-form]');
+
+        forms.forEach(function (form) {
+          const message = form.dataset.dirtyMessage || 'You have unsaved changes. Leave this page without saving?';
+          const initialSignature = getFormSignature(form);
+          let isDirty = false;
+
+          const updateDirtyState = function () {
+            isDirty = getFormSignature(form) !== initialSignature;
+            form.dataset.dirty = isDirty ? 'true' : 'false';
+          };
+
+          const clearDirtyState = function () {
+            isDirty = false;
+            form.dataset.dirty = 'false';
+          };
+
+          form.addEventListener('input', updateDirtyState);
+          form.addEventListener('change', updateDirtyState);
+          form.addEventListener('reset', function () {
+            setTimeout(function () {
+              clearDirtyState();
+            }, 0);
+          });
+          form.addEventListener('submit', function () {
+            clearDirtyState();
+          });
+
+          form.addEventListener('click', function (event) {
+            const link = event.target.closest('a');
+            if (!link || link.closest('[data-no-dirty-check]') || !isDirty) {
+              return;
+            }
+
+            const shouldLeave = window.confirm(message);
+            if (!shouldLeave) {
+              event.preventDefault();
+              event.stopPropagation();
+            }
+          });
+
+          window.addEventListener('beforeunload', function (event) {
+            if (!isDirty) {
+              return;
+            }
+
+            event.preventDefault();
+            event.returnValue = message;
+          });
+        });
+      });
+    })();
+  </script>
+
   <style nonce="{{ request.csp_nonce }}">
     [x-cloak] { display: none !important; }
     .skip-link {
