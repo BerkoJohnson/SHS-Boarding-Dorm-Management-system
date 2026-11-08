@@ -15,6 +15,7 @@ from .models import (
     DisputeCase,
     DormitoryCapacityException,
     Exeat,
+    ExeatCategory,
     ExeatReconciliation,
     ExeatReview,
     GroupSMSCampaign,
@@ -234,6 +235,7 @@ class ExeatRequestForm(forms.ModelForm):
         fields = [
             "student",
             "exeat_type",
+            "category",
             "expected_departure",
             "expected_return",
             "destination",
@@ -286,9 +288,29 @@ class ExeatRequestForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+
+        # Backward compatibility: older clients submit exeat_type without category.
+        # Resolve a matching active category so legacy and new request payloads
+        # both use the same policy path.
+        if self.is_bound and not self.data.get(self.add_prefix("category")):
+            legacy_type = self.data.get(self.add_prefix("exeat_type"))
+            if legacy_type:
+                category = ExeatCategory.objects.filter(
+                    is_active=True,
+                    legacy_exeat_type=legacy_type,
+                ).order_by("name").first()
+                if category:
+                    data = self.data.copy()
+                    data[self.add_prefix("category")] = str(category.pk)
+                    self.data = data
+
         self.fields["student"].queryset = Student.objects.exclude(
             status=Student.EnrollmentStatus.COMPLETED
         )
+        self.fields["category"].queryset = ExeatCategory.objects.filter(
+            is_active=True
+        ).order_by("name")
+        self.fields["category"].required = True
 
         # Force status to PENDING — this form cannot approve a pass.
         # Disabled UI + backend override in clean() guarantee this.
@@ -358,6 +380,10 @@ class ExeatRequestForm(forms.ModelForm):
         student = cleaned_data.get("student")
         departure = cleaned_data.get("expected_departure")
         expected_return = cleaned_data.get("expected_return")
+        category = cleaned_data.get("category")
+
+        if category and category.legacy_exeat_type:
+            cleaned_data["exeat_type"] = category.legacy_exeat_type
 
         if student:
             from core.services.calendar_guard import get_active_academic_term

@@ -244,6 +244,9 @@ def exeat_summary(exeat):
 
 def exeat_detail(exeat):
     payload = exeat_summary(exeat)
+    from core.services.exeat_policy import evaluate_exeat_policy
+
+    policy = evaluate_exeat_policy(exeat)
     approver = None
     if exeat.approved_by_id:
         approver = exeat.approved_by.full_name
@@ -264,6 +267,17 @@ def exeat_detail(exeat):
             "academic_term_id": (
                 str(exeat.academic_term_id) if exeat.academic_term_id else None
             ),
+            "category": (
+                {
+                    "id": str(exeat.category_id),
+                    "code": exeat.category.code,
+                    "name": exeat.category.name,
+                }
+                if exeat.category_id
+                else None
+            ),
+            "policy": policy,
+            "policy_override_reason": exeat.policy_override_reason,
             "reconciliation": reconciliation_payload(exeat),
         }
     )

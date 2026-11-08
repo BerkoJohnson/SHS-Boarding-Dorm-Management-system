@@ -288,6 +288,98 @@ class AcademicTerm(BaseModel):
         return f"{self.academic_year.name} - {self.get_term_display()}{level_str}"
 
 
+class AcademicPeriod(BaseModel):
+    """School calendar periods that constrain or permit exeat travel."""
+
+    class PeriodType(models.TextChoices):
+        MID_TERM_BREAK = "mid_term_break", "Mid-Term Break"
+        INSTRUCTIONAL = "instructional", "Instructional / Class Period"
+        EXAMINATION = "examination", "Examination Period"
+        HOLIDAY = "holiday", "School Holiday"
+        OTHER_RESTRICTION = "other_restriction", "Other Restricted Period"
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="academic_periods",
+    )
+    academic_term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="academic_periods",
+        help_text="Leave blank when the period applies to the whole year.",
+    )
+    name = models.CharField(max_length=100)
+    period_type = models.CharField(
+        max_length=20,
+        choices=PeriodType.choices,
+    )
+    start_date = models.DateField()
+    end_date = models.DateField()
+    applies_to_level = models.CharField(
+        max_length=10,
+        choices=AcademicTerm.LevelChoice.choices,
+        default=AcademicTerm.LevelChoice.ALL,
+    )
+    is_active = models.BooleanField(default=True, db_index=True)
+
+    class Meta:
+        ordering = ["start_date", "name"]
+        verbose_name = "Academic Period"
+        verbose_name_plural = "Academic Periods"
+        indexes = [
+            models.Index(fields=["period_type", "start_date", "end_date"]),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.end_date and self.start_date and self.end_date < self.start_date:
+            raise ValidationError(
+                {"end_date": "Period end date must be on or after its start date."}
+            )
+
+    def __str__(self):
+        return f"{self.name} ({self.get_period_type_display()})"
+
+
+class ExeatCategory(BaseModel):
+    """Configurable exeat category and restricted-period policy."""
+
+    code = models.CharField(max_length=40, unique=True)
+    name = models.CharField(max_length=100)
+    description = models.TextField(blank=True)
+    legacy_exeat_type = models.CharField(
+        max_length=20,
+        blank=True,
+        help_text="Optional legacy Exeat.exeat_type value to map to this category.",
+    )
+    allows_restricted_override = models.BooleanField(
+        default=False,
+        help_text="If enabled, the category may use an authorized exception.",
+    )
+    required_confirmation_roles = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Configured staff confirmation roles or labels required for exceptions.",
+    )
+    maximum_duration_hours = models.PositiveIntegerField(
+        default=72,
+        help_text="Maximum requested duration for this category.",
+    )
+    guardian_consent_required = models.BooleanField(default=False)
+    is_active = models.BooleanField(default=True, db_index=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "Exeat Category"
+        verbose_name_plural = "Exeat Categories"
+
+    def __str__(self):
+        return self.name
+
+
 class Programme(BaseModel):
     """Academic programmes offered in the Senior High School."""
 
@@ -613,6 +705,7 @@ class StaffRole(models.TextChoices):
 
     UNASSIGNED = "UNASSIGNED", "Unassigned"
     ADMIN = "ADMIN", "System Administrator"
+    TEACHER = "TEACHER", "Teacher"
     SENIOR_HOUSEMASTER = "SENIOR_HOUSEMASTER", "Senior Housemaster"
     HOUSEMASTER = "HOUSEMASTER", "Housemaster / Housemistress"
     HOUSE_TUTOR = "HOUSE_TUTOR", "House Tutor"
@@ -1433,6 +1526,14 @@ class Exeat(BaseModel):
     exeat_type = models.CharField(
         max_length=20, choices=ExeatType.choices, default=ExeatType.MEDICAL
     )
+    category = models.ForeignKey(
+        "ExeatCategory",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="exeats",
+        help_text="Optional configurable category. Legacy exeat_type remains for compatibility.",
+    )
     reason = models.TextField(help_text="Detailed reason for leave request.")
     destination = models.CharField(
         max_length=200, help_text="Destination address or town during leave."
@@ -1486,6 +1587,15 @@ class Exeat(BaseModel):
     is_emergency_override = models.BooleanField(
         default=False,
         help_text="True when approval used the documented emergency-override path.",
+    )
+    policy_override_reason = models.TextField(
+        blank=True,
+        help_text="Required explanation when an authorized exception overrides a restricted period.",
+    )
+    policy_evaluation = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Last evaluated category and academic-period restriction result.",
     )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -1607,6 +1717,7 @@ class Exeat(BaseModel):
                         "expected_return": "Expected return time must be after expected departure time."
                     }
                 )
+
 
         if not self.is_emergency_override:
             from core.services.exeat_times import (
@@ -2210,6 +2321,58 @@ class ExeatScheduleChange(BaseModel):
 
     def __str__(self):
         return f"{self.exeat.exeat_number}: {self.previous_departure} → {self.new_departure}"
+
+
+class ExeatConfirmation(BaseModel):
+    """A category-required confirmation attached to an exeat request."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        CONFIRMED = "confirmed", "Confirmed"
+        DECLINED = "declined", "Declined"
+        EXPIRED = "expired", "Expired"
+        NOT_REQUIRED = "not_required", "Not Required"
+
+    exeat = models.ForeignKey(
+        Exeat,
+        on_delete=models.CASCADE,
+        related_name="confirmations",
+    )
+    confirmation_type = models.CharField(max_length=40)
+    status = models.CharField(
+        max_length=12,
+        choices=Status.choices,
+        default=Status.PENDING,
+    )
+    requested_role = models.CharField(max_length=30, blank=True)
+    confirmed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="exeat_confirmations",
+    )
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    notes = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["exeat", "confirmation_type"],
+                name="unique_exeat_confirmation_type",
+            )
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.status == self.Status.CONFIRMED and self.confirmed_by_id is None:
+            raise ValidationError(
+                {"confirmed_by": "Confirmed confirmations must record the confirmer."}
+            )
+
+    def __str__(self):
+        return f"{self.exeat.exeat_number}: {self.confirmation_type} ({self.status})"
 
 
 class ExeatReview(BaseModel):
@@ -2997,6 +3160,8 @@ class AuditEvent(models.Model):
     class Action(models.TextChoices):
         EXEAT_CANCELLED = "exeat_cancelled", "Exeat cancelled"
         EXEAT_RESCHEDULED = "exeat_rescheduled", "Exeat rescheduled"
+        EXEAT_POLICY_EVALUATED = "exeat_policy_evaluated", "Exeat policy evaluated"
+        EXEAT_POLICY_OVERRIDE = "exeat_policy_override", "Exeat policy override granted"
         EMERGENCY_OVERRIDE = "emergency_override", "Emergency override used"
         EXEAT_REVIEW_DECIDED = "exeat_review_decided", "Exeat review decided"
         GATE_DUTY_CHANGED = "gate_duty_changed", "Gate duty assignment changed"

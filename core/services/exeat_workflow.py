@@ -9,6 +9,7 @@ from django.utils import timezone
 from core.models import (
     AuditEvent,
     Exeat,
+    ExeatConfirmation,
     ExeatMovement,
     ExeatReconciliation,
     ExeatReview,
@@ -20,6 +21,7 @@ from core.models import (
     get_user_profile,
 )
 from core.services.guardian_decisions import guardian_rejected
+from core.services.exeat_policy import evaluate_exeat_policy
 from core.services.sms import enqueue_exeat_event_sms
 
 
@@ -46,6 +48,59 @@ def _notify_roles(*, roles, kind, title, message, url=""):
     if notifications:
         StaffNotification.objects.bulk_create(notifications)
     return len(notifications)
+
+
+@transaction.atomic
+def decide_exeat_confirmation(exeat, *, confirmation_type, status, actor, notes=""):
+    """Teacher or authorized staff confirms an exeat category requirement."""
+    confirmation_type = str(confirmation_type or "").strip().lower()
+    if status not in (
+        ExeatConfirmation.Status.CONFIRMED,
+        ExeatConfirmation.Status.DECLINED,
+    ):
+        raise ValueError("Confirmation must be confirmed or declined.")
+
+    confirmation = exeat.confirmations.select_for_update().filter(
+        confirmation_type=confirmation_type
+    ).first()
+    if confirmation is None:
+        raise ValueError("This exeat does not require that confirmation.")
+
+    profile = get_user_profile(actor)
+    is_admin = bool(actor and actor.is_authenticated and actor.is_superuser)
+    if profile is not None and profile.role == StaffRole.ADMIN:
+        is_admin = True
+    if not is_admin:
+        role = getattr(profile, "role", "")
+        if role and role.lower() != confirmation_type:
+            raise ValueError("This account is not authorized to give this confirmation.")
+
+    confirmation.status = status
+    confirmation.confirmed_by = actor
+    confirmation.confirmed_at = timezone.now() if status == ExeatConfirmation.Status.CONFIRMED else None
+    confirmation.notes = str(notes or "").strip()
+    confirmation.save()
+
+    policy = evaluate_exeat_policy(exeat)
+    exeat.policy_evaluation = policy
+    exeat.save(update_fields=["policy_evaluation"])
+    AuditEvent.record(
+        actor=actor,
+        action=AuditEvent.Action.ADMIN_EDIT,
+        target_type="ExeatConfirmation",
+        target_id=confirmation.pk,
+        summary=(
+            f"{status.title()} confirmation '{confirmation_type}' "
+            f"for {exeat.exeat_number}"
+        ),
+        before={"status": ExeatConfirmation.Status.PENDING},
+        after={
+            "status": status,
+            "confirmation_type": confirmation_type,
+            "notes": confirmation.notes,
+        },
+    )
+    return confirmation, policy
 
 
 @transaction.atomic
@@ -150,7 +205,14 @@ def reschedule_exeat(exeat, *, new_departure, new_return, reason, actor):
 
 
 @transaction.atomic
-def approve_exeat(exeat, *, actor, approved_by=None, remarks=None):
+def approve_exeat(
+    exeat,
+    *,
+    actor,
+    approved_by=None,
+    remarks=None,
+    policy_override_reason=None,
+):
     """Approve one ordinary pass and create its movement and SMS outbox rows."""
     locked = (
         Exeat.objects.select_for_update(of=("self",))
@@ -165,6 +227,29 @@ def approve_exeat(exeat, *, actor, approved_by=None, remarks=None):
         )
     if guardian_rejected(locked):
         raise ValueError("A guardian rejection blocks ordinary approval.")
+
+    policy = evaluate_exeat_policy(locked)
+    locked.policy_evaluation = policy
+    if policy["status"] == "blocked":
+        raise ValueError(policy["reason"])
+    if policy["status"] == "exception_required":
+        override_reason = (
+            policy_override_reason or locked.policy_override_reason or ""
+        ).strip()
+        if not override_reason:
+            raise ValueError(
+                "A restricted-period exception reason is required before approval."
+            )
+        if policy["missing_confirmations"]:
+            raise ValueError(
+                "Required confirmations are pending: "
+                + ", ".join(policy["missing_confirmations"])
+            )
+        locked.policy_override_reason = override_reason
+        policy = evaluate_exeat_policy(locked)
+        locked.policy_evaluation = policy
+        if policy["status"] != "allowed_with_override":
+            raise ValueError(policy["reason"])
 
     profile = get_user_profile(actor)
     if profile is None or not profile.can_approve_exeat(locked):
@@ -184,6 +269,19 @@ def approve_exeat(exeat, *, actor, approved_by=None, remarks=None):
     if remarks is not None:
         locked.approval_remarks = remarks
     locked.save()
+    if locked.policy_override_reason:
+        AuditEvent.record(
+            actor=actor,
+            action=AuditEvent.Action.EXEAT_POLICY_OVERRIDE,
+            target_type="Exeat",
+            target_id=locked.pk,
+            summary=f"Authorized restricted-period exception for {locked.exeat_number}",
+            before={"policy_status": policy.get("status")},
+            after={
+                "policy_status": "allowed_with_override",
+                "policy_override_reason": locked.policy_override_reason,
+            },
+        )
     _movement, movement_created = ExeatMovement.objects.get_or_create(exeat=locked)
     enqueue_exeat_event_sms(locked, SMSDelivery.EventType.APPROVED)
     return locked, movement_created

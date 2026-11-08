@@ -29,6 +29,8 @@ from core.api.serializers import (
 from core.models import (
     AcademicTerm,
     Exeat,
+    ExeatCategory,
+    ExeatConfirmation,
     ExeatMovement,
     ExeatReconciliation,
     ExeatReview,
@@ -51,6 +53,7 @@ from core.services.exeat_workflow import (
     approve_exeat as approve_exeat_service,
     approve_with_override,
     cancel_exeat,
+    decide_exeat_confirmation,
     decide_exeat_review,
     reschedule_exeat,
 )
@@ -59,6 +62,7 @@ from core.services.guardian_decisions import (
     guardian_rejected,
     issue_decision_link_for_request,
 )
+from core.services.exeat_policy import ensure_required_confirmations, evaluate_exeat_policy
 from core.services.late_returns import open_late_return_incident
 from core.services.sms import enqueue_exeat_event_sms
 
@@ -299,6 +303,23 @@ def _create_exeat(request):
             fields=field_errors,
         )
 
+    category = None
+    category_id = payload.get("category_id")
+    category_code = str(payload.get("category") or "").strip()
+    if category_id or category_code:
+        category_queryset = ExeatCategory.objects.filter(is_active=True)
+        category = (
+            category_queryset.filter(pk=category_id).first()
+            if category_id
+            else category_queryset.filter(code=category_code).first()
+        )
+        if category is None:
+            raise APIError(
+                "validation_error",
+                "Choose a valid exeat category.",
+                fields={"category": ["Unknown or inactive exeat category."]},
+            )
+
     term = None
     term_id = payload.get("academic_term_id")
     if term_id:
@@ -313,6 +334,7 @@ def _create_exeat(request):
     exeat = Exeat(
         student=student,
         exeat_type=exeat_type,
+        category=category,
         expected_departure=departure,
         expected_return=return_at,
         destination=destination,
@@ -326,6 +348,9 @@ def _create_exeat(request):
         exeat.save()
     except DjangoValidationError:
         raise
+    ensure_required_confirmations(exeat)
+    exeat.policy_evaluation = evaluate_exeat_policy(exeat)
+    exeat.save(update_fields=["policy_evaluation"])
     guardian_link = issue_decision_link_for_request(exeat, request)
     enqueue_exeat_event_sms(
         exeat,
@@ -364,11 +389,13 @@ def approve_exeat(request, exeat_id):
         )
 
     remarks = str(payload.get("approval_remarks") or "").strip()
+    policy_override_reason = str(payload.get("policy_override_reason") or "").strip()
     try:
         exeat, _movement_created = approve_exeat_service(
             exeat,
             actor=request.api_user,
             remarks=remarks,
+            policy_override_reason=policy_override_reason,
         )
     except ValueError as error:
         raise Conflict(str(error), code="approval_conflict")
@@ -387,6 +414,58 @@ def approve_exeat(request, exeat_id):
         )
 
     return success(request, _detail_payload(exeat))
+
+
+@api_endpoint(
+    ["POST"],
+    roles=(StaffRole.TEACHER, StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    features=("exeat_gate",),
+)
+@idempotent
+def confirm_exeat(request, exeat_id):
+    exeat = _get_exeat(request.api_user, exeat_id)
+    payload = parse_json(request)
+    confirmation_type = str(payload.get("confirmation_type") or "").strip().lower()
+    requested_status = str(payload.get("status") or "").strip().lower()
+    status = {
+        "confirmed": ExeatConfirmation.Status.CONFIRMED,
+        "declined": ExeatConfirmation.Status.DECLINED,
+    }.get(requested_status)
+    if not confirmation_type:
+        raise APIError(
+            "validation_error",
+            "A confirmation type is required.",
+            fields={"confirmation_type": ["This field is required."]},
+        )
+    if status is None:
+        raise APIError(
+            "validation_error",
+            "Status must be confirmed or declined.",
+            fields={"status": ["Choose confirmed or declined."]},
+        )
+    try:
+        confirmation, policy = decide_exeat_confirmation(
+            exeat,
+            confirmation_type=confirmation_type,
+            status=status,
+            actor=request.api_user,
+            notes=str(payload.get("notes") or ""),
+        )
+    except ValueError as error:
+        raise Conflict(str(error), code="confirmation_conflict")
+    data = _detail_payload(exeat)
+    data["confirmation"] = {
+        "id": str(confirmation.pk),
+        "confirmation_type": confirmation.confirmation_type,
+        "status": confirmation.status,
+        "confirmed_at": (
+            confirmation.confirmed_at.isoformat()
+            if confirmation.confirmed_at else None
+        ),
+        "notes": confirmation.notes,
+    }
+    data["policy"] = policy
+    return success(request, data)
 
 
 @api_endpoint(["POST"], roles=EXEAT_APPROVAL_ROLES, features=("exeat_gate",))

@@ -62,6 +62,7 @@ EXEAT_ROLES = (
     StaffRole.HOUSEMASTER,
     StaffRole.HOUSE_TUTOR,
     StaffRole.MEDICAL,
+    StaffRole.TEACHER,
 )
 
 # Exeat Approval: senior staff plus the scoped Medical/Infirmary Lead.
@@ -139,6 +140,8 @@ def filter_queryset_by_house(user, queryset, house_lookup):
 def filter_exeats_for_user(user, queryset):
     """Apply the correct exeat scope, including the medical-only role."""
     profile = get_user_profile(user)
+    if profile and profile.role == StaffRole.TEACHER and not user.is_superuser:
+        return queryset
     if profile and profile.role == StaffRole.MEDICAL and not user.is_superuser:
         return queryset.filter(exeat_type=Exeat.ExeatType.MEDICAL)
     return filter_queryset_by_house(user, queryset, "student__house_id")

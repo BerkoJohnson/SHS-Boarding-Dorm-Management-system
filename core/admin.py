@@ -16,7 +16,10 @@ from .models import (
     Guardian,
     AcademicYear,
     AcademicTerm,
+    AcademicPeriod,
     Exeat,
+    ExeatCategory,
+    ExeatConfirmation,
     ExeatMovement,
     ExeatReconciliation,
     SMSConfiguration,
@@ -488,6 +491,40 @@ class SMSConfigurationAdmin(admin.ModelAdmin):
 
             return redirect(reverse("admin:core_smsconfiguration_change", args=[1]))
         return super().changelist_view(request, extra_context)
+
+
+@admin.register(AcademicPeriod)
+class AcademicPeriodAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "period_type",
+        "start_date",
+        "end_date",
+        "applies_to_level",
+        "is_active",
+    )
+    list_filter = ("period_type", "applies_to_level", "is_active")
+    search_fields = ("name",)
+
+
+@admin.register(ExeatCategory)
+class ExeatCategoryAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "code",
+        "allows_restricted_override",
+        "maximum_duration_hours",
+        "is_active",
+    )
+    list_filter = ("allows_restricted_override", "is_active")
+    search_fields = ("name", "code", "legacy_exeat_type")
+
+
+@admin.register(ExeatConfirmation)
+class ExeatConfirmationAdmin(_ReadOnlyAdmin):
+    list_display = ("exeat", "confirmation_type", "status", "requested_role", "confirmed_at")
+    list_filter = ("status", "requested_role")
+    search_fields = ("exeat__exeat_number", "confirmation_type")
 
 
 @admin.register(AcademicTerm)

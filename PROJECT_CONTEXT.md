@@ -64,6 +64,11 @@ and `core/tests.py`.
 **Verified 2026-11-07:** `test_exeat_detail_view` and
 `test_rejected_exeat_detail_renders_rejection_reason` passed (2 tests) with the
 isolated `shs_scratch7_settings` module.
+**Verified 2026-11-08:** academic-policy frontend/API verification found and fixed
+a legacy-POST compatibility case in `core/forms.py`: bound requests that submit
+`exeat_type` without `category` now resolve the matching active category before
+validation. Django check and migration checks are clean; 26 create/night-window
+tests and 20 exeat API lifecycle tests pass.
 
 ## Exeat consent, attribution, and unresolved passes
 

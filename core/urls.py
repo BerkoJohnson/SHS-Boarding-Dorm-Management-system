@@ -31,6 +31,11 @@ urlpatterns = [
         name="exeat_action",
     ),
     path(
+        "exeats/<uuid:pk>/confirmation/",
+        views.exeat_confirmation_view,
+        name="exeat_confirmation",
+    ),
+    path(
         "exeats/<uuid:pk>/reconcile/",
         views.exeat_reconcile_view,
         name="exeat_reconcile",

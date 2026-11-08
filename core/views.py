@@ -38,6 +38,7 @@ from tenancy.entitlements import feature_enabled, tenant_feature_required
 from .models import (
     Student,
     Exeat,
+    ExeatConfirmation,
     ExeatMovement,
     ExeatReconciliation,
     SMSConfiguration,
@@ -175,8 +176,10 @@ from .services.exeat_workflow import (
     approve_with_override,
     cancel_exeat,
     decide_exeat_review,
+    decide_exeat_confirmation,
     reschedule_exeat,
 )
+from .services.exeat_policy import ensure_required_confirmations, evaluate_exeat_policy
 from .services.gate_movements import record_gate_departure, record_gate_return
 from .services.exeat_times import (
     exeat_window_label,
@@ -503,6 +506,43 @@ def dashboard_view(request):
 
 
 @login_required
+@role_required(
+    StaffRole.TEACHER,
+    StaffRole.ADMIN,
+    StaffRole.SENIOR_HOUSEMASTER,
+)
+@require_POST
+@tenant_feature_required("exeat_gate")
+def exeat_confirmation_view(request, pk):
+    exeat = get_object_or_404(Exeat, pk=pk)
+    confirmation_type = str(
+        request.POST.get("confirmation_type") or ""
+    ).strip().lower()
+    status = {
+        "confirmed": ExeatConfirmation.Status.CONFIRMED,
+        "declined": ExeatConfirmation.Status.DECLINED,
+    }.get(str(request.POST.get("status") or "").strip().lower())
+    if status is None:
+        messages.error(request, "Choose Confirmed or Declined.")
+        return redirect("core:exeat_detail", pk=pk)
+    try:
+        _confirmation, _policy = decide_exeat_confirmation(
+            exeat,
+            confirmation_type=confirmation_type,
+            status=status,
+            actor=request.user,
+            notes=request.POST.get("notes") or "",
+        )
+        messages.success(
+            request,
+            f"Confirmation {confirmation_type} was {status} for {exeat.exeat_number}.",
+        )
+    except ValueError as error:
+        messages.error(request, str(error))
+    return redirect("core:exeat_detail", pk=pk)
+
+
+@login_required
 @role_required(*EXEAT_ROLES)
 @tenant_feature_required("exeat_gate")
 def exeat_list_view(request):
@@ -821,6 +861,8 @@ def exeat_approvals_hub_view(request):
         # High risk: departure scheduled in the past or within 2 hours
         exeat.is_high_risk = exeat.expected_departure <= now or (exeat.expected_departure - now).total_seconds() < 7200
         exeat.has_placement_gap = not exeat.student.house_id or not exeat.student.dormitory_id
+        ensure_required_confirmations(exeat)
+        exeat.policy_evaluation = evaluate_exeat_policy(exeat)
 
     # Step 5: Hub header stats (run aggregations against filtered queue so
     # the KPI cards reflect the current subset the user is looking at)
@@ -2193,6 +2235,9 @@ def exeat_create_view(request):
             # Audit trail (Phase 1): record WHO drafted / submitted this leave request.
             exeat.created_by = request.user
             exeat.save()
+            ensure_required_confirmations(exeat)
+            exeat.policy_evaluation = evaluate_exeat_policy(exeat)
+            exeat.save(update_fields=["policy_evaluation"])
             guardian_link = issue_decision_link_for_request(exeat, request)
             enqueue_exeat_event_sms(
                 exeat,
@@ -2312,6 +2357,10 @@ def exeat_detail_view(request, pk):
         pk=pk,
     )
     can_approve_exeat = can_approve_exeat_check(request.user, exeat)
+    ensure_required_confirmations(exeat)
+    policy = evaluate_exeat_policy(exeat)
+    exeat.policy_evaluation = policy
+    Exeat.objects.filter(pk=exeat.pk).update(policy_evaluation=policy)
 
     return render(
         request,
@@ -2320,6 +2369,10 @@ def exeat_detail_view(request, pk):
             "exeat": exeat,
             "can_approve_exeat": can_approve_exeat,
             "current_time": timezone.now(),
+            "exeat_policy": policy,
+            "exeat_confirmations": exeat.confirmations.select_related(
+                "confirmed_by"
+            ).all(),
         },
     )
 
@@ -2448,6 +2501,9 @@ def exeat_approval_review_view(request, pk):
                         actor=request.user,
                         approved_by=reviewed.approved_by,
                         remarks=reviewed.approval_remarks,
+                        policy_override_reason=(
+                            request.POST.get("policy_override_reason") or ""
+                        ),
                     )
                 except ValueError as error:
                     messages.error(request, str(error))
@@ -2802,6 +2858,9 @@ def exeat_action_view(request, pk, action):
                     approved_exeat, _movement_created = approve_exeat(
                         exeat,
                         actor=request.user,
+                        policy_override_reason=(
+                            request.POST.get("policy_override_reason") or ""
+                        ),
                     )
                 except ValueError as error:
                     messages.error(request, str(error))

@@ -100,6 +100,11 @@ urlpatterns = [
         name="exeat_reject",
     ),
     path(
+        "exeats/<uuid:exeat_id>/confirm/",
+        exeats.confirm_exeat,
+        name="exeat_confirm",
+    ),
+    path(
         "exeats/<uuid:exeat_id>/override/",
         exeats.override_exeat,
         name="exeat_override",

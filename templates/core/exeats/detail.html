@@ -230,6 +230,70 @@
     </div>
     {% endif %}
 
+    <section class="bg-white border border-slate-200/90 rounded-2xl shadow-2xs p-4 print:hidden" aria-labelledby="policy-heading">
+        <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+            <div>
+                <p class="text-[10px] font-bold uppercase tracking-[0.14em] text-slate-500">Academic policy</p>
+                <h2 id="policy-heading" class="text-sm font-bold text-slate-900 mt-0.5">
+                    {{ exeat.category.name|default:exeat.get_exeat_type_display }}
+                </h2>
+            </div>
+            {% if exeat_policy %}
+            <span class="self-start px-2.5 py-1 rounded-full text-[10px] font-bold border
+                {% if exeat_policy.status == 'blocked' %}bg-rose-50 text-rose-700 border-rose-200
+                {% elif exeat_policy.status == 'exception_required' %}bg-amber-50 text-amber-700 border-amber-200
+                {% elif exeat_policy.status == 'allowed_with_override' %}bg-emerald-50 text-emerald-700 border-emerald-200
+                {% else %}bg-sky-50 text-sky-700 border-sky-200{% endif %}">
+                {{ exeat_policy.status|title }}
+            </span>
+            {% endif %}
+        </div>
+
+        {% if exeat_policy %}
+        <p class="mt-2 text-xs text-slate-600">{{ exeat_policy.reason }}</p>
+        {% if exeat_policy.conflicts %}
+        <div class="mt-3 flex flex-wrap gap-2">
+            {% for conflict in exeat_policy.conflicts %}
+            <span class="px-2 py-1 rounded-lg bg-slate-100 text-[10px] font-semibold text-slate-700 border border-slate-200">
+                {{ conflict.name }} · {{ conflict.start_date }} to {{ conflict.end_date }}
+            </span>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% endif %}
+
+        {% if exeat_confirmations %}
+        <div class="mt-3 space-y-2">
+            {% for confirmation in exeat_confirmations %}
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                <div>
+                    <div class="text-xs font-bold text-slate-800">{{ confirmation.confirmation_type|title }} confirmation</div>
+                    <div class="text-[10px] text-slate-500">{{ confirmation.get_status_display }}</div>
+                </div>
+                {% if exeat.status == 'Pending' and user_profile.role == 'TEACHER' and confirmation.status == 'pending' %}
+                <form method="post" action="{% url 'core:exeat_confirmation' exeat.pk %}" class="flex flex-wrap items-center gap-2">
+                    {% csrf_token %}
+                    <input type="hidden" name="confirmation_type" value="{{ confirmation.confirmation_type }}">
+                    <input type="text" name="notes" maxlength="500" placeholder="Confirmation note" class="px-2 py-1.5 text-xs rounded-lg border border-slate-200 bg-white">
+                    <button type="submit" name="status" value="confirmed" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Confirm</button>
+                    <button type="submit" name="status" value="declined" class="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold">Decline</button>
+                </form>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        {% if exeat_policy.status == 'exception_required' and can_approve_exeat %}
+        <form method="post" action="{% url 'core:exeat_action' exeat.id 'approve' %}" class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+            {% csrf_token %}
+            <label class="block text-xs font-bold text-amber-900 mb-1">Authorized exception reason <span class="text-rose-600">*</span></label>
+            <textarea name="policy_override_reason" rows="2" required placeholder="Record why the restricted-period exception is authorized..." class="w-full px-3 py-2 text-xs rounded-lg border border-amber-200 bg-white"></textarea>
+            <button type="submit" class="mt-2 px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-bold">Approve with exception</button>
+        </form>
+        {% endif %}
+    </section>
+
     <!-- Official Printable Exeat Pass Slip -->
     <div class="bg-white border border-slate-200/90 rounded-2xl shadow-sm p-6 sm:p-8 space-y-6 print:border-none print:shadow-none">
         
