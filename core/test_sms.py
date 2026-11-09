@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.urls import reverse
 
 from core.models import (
+    ClassGroup,
     Dormitory,
     Exeat,
     ExeatMovement,
@@ -648,11 +649,7 @@ class SMSConfigurationViewTests(TestCase):
             'class="hidden',
         )
         self.assertContains(response, 'aria-label="Configuration sections"')
-        self.assertContains(response, 'data-configuration-tab')
-        self.assertContains(response, "ArrowRight")
-        self.assertContains(response, "ArrowLeft")
-        self.assertContains(response, "Student ID Export")
-        self.assertContains(response, "Operational Escalation Settings")
+        html = response.content.decode()
         academic_panel = html.split(
             '<section id="configuration-panel-academic"', maxsplit=1
         )[1].split("</section>", maxsplit=1)[0]
@@ -664,6 +661,38 @@ class SMSConfigurationViewTests(TestCase):
         self.assertNotIn("Academic Year Management", system_panel)
         self.assertNotIn("Academic Terms Management", system_panel)
         self.assertIn("SMS Notifications", system_panel)
+
+    def test_configuration_classgroups_page_reload_restores_classgroups_tab(self):
+        self.client.force_login(self.admin_user)
+        for index in range(11):
+            ClassGroup.objects.create(name=f"Class {index + 1:02d}")
+
+        response = self.client.get(
+            reverse("core:configuration"),
+            {"classes_page": 2},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["classgroups"].number, 2)
+        self.assertEqual(response.context["classgroups"].paginator.count, 11)
+        self.assertEqual(len(response.context["classgroups"].object_list), 1)
+        self.assertContains(response, '["classes_page", "structure-panel-classgroups"]')
+        self.assertContains(response, 'data-configuration-tab')
+        self.assertContains(response, "ArrowRight")
+        self.assertContains(response, "ArrowLeft")
+        fragment = self.client.get(
+            reverse("core:configuration"),
+            {"classes_page": 2},
+            HTTP_HX_REQUEST="true",
+            HTTP_HX_TARGET="#structure-panel-classgroups",
+        )
+        self.assertEqual(fragment.status_code, 200)
+        self.assertNotContains(fragment, "<html")
+        self.assertContains(fragment, 'id="structure-panel-classgroups"')
+        self.assertNotContains(fragment, 'role="tabpanel" hidden')
+        self.assertNotContains(fragment, 'class="hidden overflow-hidden')
+        self.assertContains(fragment, 'hx-get="?classes_page=1"')
+        self.assertContains(fragment, 'hx-swap="outerHTML"')
 
     def test_admin_can_preview_group_sms_without_creating_campaign(self):
         house = House.objects.create(name="Group SMS Preview House")

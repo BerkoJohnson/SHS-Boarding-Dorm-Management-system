@@ -133,11 +133,12 @@ class InstitutionalRoleAuthorizationTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Configuration")
-        self.assertContains(response, "Configuration Audit Log")
+        self.assertContains(response, "Recent Configuration Changes")
         audit_response = self.client.get(
             reverse("admin:core_configurationauditlog_changelist"),
         )
-        self.assertEqual(audit_response.status_code, 200)
+        self.assertEqual(audit_response.status_code, 302)
+        self.assertIn("/admin/login/", audit_response["Location"])
 
     def test_configuration_is_not_available_to_senior_housemasters(self):
         user = User.objects.create_user(
@@ -224,7 +225,7 @@ class InstitutionalAdminAuthorizationTests(TestCase):
         self.assertEqual(response.status_code, 302)
         self.assertIn("/admin/login/", response["Location"])
 
-    def test_staff_with_an_administrative_role_and_model_permission_can_use_admin(self):
+    def test_staff_with_an_administrative_role_cannot_use_django_admin(self):
         user = User.objects.create_user(
             username="admin-staff",
             password="safe-password",
@@ -239,7 +240,8 @@ class InstitutionalAdminAuthorizationTests(TestCase):
 
         response = self.client.get(reverse("admin:core_student_changelist"))
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/admin/login/", response["Location"])
 
     def test_senior_housemaster_cannot_use_django_admin(self):
         user = User.objects.create_user(

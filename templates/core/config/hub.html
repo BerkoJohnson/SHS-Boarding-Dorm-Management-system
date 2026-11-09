@@ -6,7 +6,7 @@
 <div class="space-y-6">
   <div>
     <h1 class="text-2xl font-bold text-slate-900">System Configuration</h1>
-    <p class="mt-1 text-sm text-slate-500">Manage academic records, system settings, and administrative actions.</p>
+    <p class="mt-1 text-sm text-slate-500">Set up your school calendar, people, rooms, and day-to-day settings.</p>
   </div>
 
   <div>
@@ -15,17 +15,27 @@
         <button id="configuration-tab-academic" type="button" role="tab" aria-selected="true"
           aria-controls="configuration-panel-academic" tabindex="0" data-configuration-tab
           class="-mb-px min-h-11 border-b-2 border-emerald-500 px-3 py-3 text-sm font-semibold text-emerald-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 sm:px-4">
-          Academic Management
+          School Calendar
         </button>
         <button id="configuration-tab-system" type="button" role="tab" aria-selected="false"
           aria-controls="configuration-panel-system" tabindex="-1" data-configuration-tab
           class="-mb-px min-h-11 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 sm:px-4">
           System Settings
         </button>
+        <button id="configuration-tab-structure" type="button" role="tab" aria-selected="false"
+          aria-controls="configuration-panel-structure" tabindex="-1" data-configuration-tab
+          class="-mb-px min-h-11 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 sm:px-4">
+          School Structure
+        </button>
+        <button id="configuration-tab-people" type="button" role="tab" aria-selected="false"
+          aria-controls="configuration-panel-people" tabindex="-1" data-configuration-tab
+          class="-mb-px min-h-11 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 sm:px-4">
+          People
+        </button>
         <button id="configuration-tab-advanced" type="button" role="tab" aria-selected="false"
           aria-controls="configuration-panel-advanced" tabindex="-1" data-configuration-tab
           class="-mb-px min-h-11 border-b-2 border-transparent px-3 py-3 text-sm font-medium text-slate-600 hover:text-slate-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 sm:px-4">
-          Advanced Actions
+          IDs & Tools
         </button>
       </div>
     </div>
@@ -33,13 +43,11 @@
     <section id="configuration-panel-academic" role="tabpanel" aria-labelledby="configuration-tab-academic" tabindex="0" class="mt-6 grid gap-6 lg:grid-cols-2">
       <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
-          <h2 class="text-sm font-bold text-slate-800">Academic Year Management</h2>
-          <p class="mt-0.5 text-xs text-slate-500">Pick the year every attendance, exeat, discipline and SMS record is filed under.</p>
+          <div class="flex items-center justify-between gap-3"><div><h2 class="text-sm font-bold text-slate-800">School Years</h2><p class="mt-0.5 text-xs text-slate-500">Choose the school year used for attendance, leave, conduct, and messages.</p></div><button type="button" data-open-config-modal="year" aria-label="Add academic year" title="Add academic year" class="inline-flex w-9 h-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button></div>
         </div>
         {% if not active_academic_year %}
           <div class="p-4 border-b border-amber-100 bg-amber-50 text-xs text-amber-800">
-            No academic year is active, so the school is in an operational lock: roll call, exeats,
-            discipline and parent messages are all blocked until a year below is set as active.
+            Roll call, leave requests, conduct records, and guardian messages are paused until a school year is selected below.
           </div>
         {% endif %}
         <div class="divide-y divide-slate-100">
@@ -58,62 +66,141 @@
                 <form method="post" action="{% url 'core:set_active_year' year.id %}" hx-post="{% url 'core:set_active_year' year.id %}" hx-swap="none">
                   {% csrf_token %}
                   <button type="submit" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                    Set as Active
+                    Make active
                   </button>
                 </form>
-              {% else %}
-                <button type="button" disabled class="cursor-not-allowed rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 opacity-70">
-                  Currently Active
-                </button>
               {% endif %}
+              <div class="flex gap-1">
+                <button type="button" data-edit-config-modal="year" data-id="{{ year.pk }}" data-start_date="{{ year.start_date|date:'Y-m-d' }}" data-end_date="{{ year.end_date|date:'Y-m-d' }}" data-is_current="{{ year.is_current|yesno:'true,false' }}" aria-label="Edit {{ year.name }}" title="Edit" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                <button type="button" data-delete-config-modal="year" data-id="{{ year.pk }}" data-name="{{ year.name }}" aria-label="Remove {{ year.name }}" title="Remove" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button>
+              </div>
             </div>
           {% empty %}
             <div class="p-6 text-center text-sm text-slate-500">
-              No academic years configured. Create one with
-              <span class="font-mono text-xs">python manage.py create_academic_year --start-date YYYY-MM-DD --end-date YYYY-MM-DD --current</span>
-              or in Django Admin.
+              No academic years configured yet. Use "Add year" to create one.
             </div>
           {% endfor %}
         </div>
+        {% include "core/partials/pagination_controls.html" with pagination_page=academic_years pagination_parameter="years_page" only %}
       </div>
 
       <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         <div class="px-5 py-4 border-b border-slate-100 bg-slate-50">
-          <h2 class="text-sm font-bold text-slate-800">Academic Terms Management</h2>
-          <p class="mt-0.5 text-xs text-slate-500">Toggle the currently active semester or term.</p>
+          <div class="flex items-center justify-between gap-3"><div><h2 class="text-sm font-bold text-slate-800">School Calendar Periods</h2><p class="mt-0.5 text-xs text-slate-500">Set terms, semesters, exams, holidays, and other periods.</p></div><button type="button" data-open-config-modal="period" aria-label="Add calendar period" title="Add calendar period" class="inline-flex w-9 h-9 shrink-0 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button></div>
         </div>
         <div class="divide-y divide-slate-100">
-          {% for term in academic_terms %}
-            <div class="flex items-center justify-between gap-4 p-4 hover:bg-slate-50">
+          {% for period in academic_periods %}
+            <div class="flex items-center justify-between gap-3 px-5 py-3 text-sm">
               <div>
                 <div class="flex items-center gap-2">
-                  <span class="font-bold text-slate-800">{{ term.academic_year.name }}</span>
-                  <span class="text-sm text-slate-600">- {{ term.get_term_display }}</span>
-                  {% if term.is_current %}
-                    <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">ACTIVE</span>
-                  {% endif %}
+                  <span class="font-semibold text-slate-800">{{ period.name }}</span>
+                  <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">{{ period.get_period_type_display }}</span>
+                  {% if period.is_current %}<span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">CURRENT</span>{% endif %}
                 </div>
                 <div class="mt-1 text-xs text-slate-500">
-                  {{ term.start_date|date:"M d, Y" }} to {{ term.end_date|date:"M d, Y" }} · {{ term.get_level_display }}
+                  {{ period.academic_year.name }} · {{ period.start_date|date:"M d" }}–{{ period.end_date|date:"M d, Y" }} · {{ period.get_applies_to_level_display }}
                 </div>
               </div>
-              {% if not term.is_current %}
-                <form method="post" action="{% url 'core:set_active_term' term.id %}" hx-post="{% url 'core:set_active_term' term.id %}" hx-swap="none">
-                  {% csrf_token %}
-                  <button type="submit" class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
-                    Set as Active
-                  </button>
-                </form>
-              {% else %}
-                <button type="button" disabled class="cursor-not-allowed rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 opacity-70">
-                  Currently Active
-                </button>
-              {% endif %}
+              <div class="flex shrink-0 gap-1">
+                <button type="button" data-edit-config-modal="period" data-id="{{ period.pk }}" data-academic_year="{{ period.academic_year_id }}" data-name="{{ period.name }}" data-period_type="{{ period.period_type }}" data-start_date="{{ period.start_date|date:'Y-m-d' }}" data-end_date="{{ period.end_date|date:'Y-m-d' }}" data-applies_to_level="{{ period.applies_to_level }}" data-is_active="{{ period.is_active|yesno:'true,false' }}" data-is_current="{{ period.is_current|yesno:'true,false' }}" aria-label="Edit {{ period.name }}" title="Edit" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                <button type="button" data-delete-config-modal="period" data-id="{{ period.pk }}" data-name="{{ period.name }}" aria-label="Remove {{ period.name }}" title="Remove" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button>
+              </div>
             </div>
           {% empty %}
-            <div class="p-6 text-center text-sm text-slate-500">No academic terms configured. Add them via Django Admin.</div>
+            <p class="px-5 py-6 text-center text-sm text-slate-500">No calendar periods configured yet.</p>
           {% endfor %}
         </div>
+        {% include "core/partials/pagination_controls.html" with pagination_page=academic_periods pagination_parameter="periods_page" only %}
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4">
+          <div><h2 class="text-sm font-bold text-slate-800">Types of Leave</h2><p class="text-xs text-slate-500">Set reasons and rules for leaving school.</p></div>
+          <button type="button" data-open-config-modal="exeat_category" aria-label="Add exeat category" title="Add exeat category" class="inline-flex w-9 h-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
+        <div class="divide-y divide-slate-100">
+          {% for item in exeat_categories %}
+            <div class="flex items-center justify-between gap-3 px-5 py-3 text-sm">
+              <div><span class="font-semibold">{{ item.name }}</span></div>
+              <div class="flex shrink-0 items-center gap-2">
+                {% if item.is_active %}<span class="rounded-full bg-emerald-100 px-2 py-1 text-[10px] font-bold text-emerald-700">AVAILABLE</span>{% else %}<span class="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-bold text-slate-600">PAUSED</span>{% endif %}
+                <button type="button" data-edit-config-modal="exeat_category" data-id="{{ item.pk }}" data-code="{{ item.code }}" data-name="{{ item.name }}" data-description="{{ item.description }}" data-allows_restricted_override="{{ item.allows_restricted_override|yesno:'true,false' }}" data-maximum_duration_hours="{{ item.maximum_duration_hours }}" data-guardian_consent_required="{{ item.guardian_consent_required|yesno:'true,false' }}" data-is_active="{{ item.is_active|yesno:'true,false' }}" aria-label="Edit {{ item.name }}" title="Edit" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                <button type="button" data-delete-config-modal="exeat_category" data-id="{{ item.pk }}" data-name="{{ item.name }}" aria-label="Remove {{ item.name }}" title="Remove" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button>
+              </div>
+            </div>
+          {% empty %}
+            <p class="px-5 py-6 text-center text-sm text-slate-500">No leave types added yet.</p>
+          {% endfor %}
+        </div>
+        {% include "core/partials/pagination_controls.html" with pagination_page=exeat_categories pagination_parameter="exeat_categories_page" only %}
+      </div>
+    </section>
+
+    <section id="configuration-panel-structure" role="tabpanel" aria-labelledby="configuration-tab-structure" tabindex="0" hidden class="hidden mt-6">
+      <div class="grid gap-4 md:grid-cols-[180px_minmax(0,1fr)]">
+        <div role="tablist" aria-label="School structure sections" aria-orientation="vertical" class="flex gap-2 overflow-x-auto rounded-xl border border-slate-200 bg-slate-50 p-2 md:flex-col md:overflow-visible">
+          <button type="button" role="tab" aria-selected="true" aria-controls="structure-panel-houses" data-structure-tab tabindex="0" class="min-h-11 rounded-lg bg-white px-3 py-2 text-left text-sm font-semibold text-emerald-700 shadow-sm ring-1 ring-slate-200">Houses</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="structure-panel-dormitories" data-structure-tab tabindex="-1" class="min-h-11 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-900">Dormitories</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="structure-panel-rooms" data-structure-tab tabindex="-1" class="min-h-11 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-900">Rooms</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="structure-panel-programmes" data-structure-tab tabindex="-1" class="min-h-11 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-900">Programmes</button>
+          <button type="button" role="tab" aria-selected="false" aria-controls="structure-panel-classgroups" data-structure-tab tabindex="-1" class="min-h-11 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-600 hover:bg-white hover:text-slate-900">Classgroups</button>
+        </div>
+        <div>
+          <div id="structure-panel-houses" role="tabpanel" class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+            <div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4"><div><h2 class="text-sm font-bold text-slate-800">Houses</h2><p class="text-xs text-slate-500">Names and order</p></div><button type="button" data-open-config-modal="house" aria-label="Add house" title="Add house" class="inline-flex w-9 h-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button></div>
+            <div class="divide-y divide-slate-100">{% for item in houses %}<div class="flex items-center justify-between gap-3 px-5 py-3 text-sm"><div><span class="font-semibold">{{ item.name }}</span><span class="ml-2 text-xs text-slate-500">{{ item.motto|default:"No motto" }}</span></div><div class="flex shrink-0 gap-1"><button type="button" data-edit-config-modal="house" data-id="{{ item.pk }}" data-name="{{ item.name }}" data-display_order="{{ item.display_order }}" data-motto="{{ item.motto|default:'' }}" aria-label="Edit {{ item.name }}" title="Edit" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" data-delete-config-modal="house" data-id="{{ item.pk }}" data-name="{{ item.name }}" aria-label="Remove {{ item.name }}" title="Remove" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button></div></div>{% empty %}<p class="px-5 py-6 text-center text-sm text-slate-500">No houses yet.</p>{% endfor %}</div>
+            {% include "core/partials/pagination_controls.html" with pagination_page=houses pagination_parameter="houses_page" only %}
+          </div>
+          <div id="structure-panel-dormitories" role="tabpanel" hidden class="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4"><div><h2 class="text-sm font-bold text-slate-800">Dormitories</h2><p class="text-xs text-slate-500">Blocks and capacity</p></div><button type="button" data-open-config-modal="dormitory" aria-label="Add dormitory" title="Add dormitory" class="inline-flex w-9 h-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button></div><div class="divide-y divide-slate-100">{% for item in dormitories %}<div class="flex items-center justify-between gap-3 px-5 py-3 text-sm"><div><span class="font-semibold">{{ item.name }}</span></div><div class="flex shrink-0 items-center gap-2"><span class="text-xs text-slate-500">{{ item.capacity }} beds</span><button type="button" data-edit-config-modal="dormitory" data-id="{{ item.pk }}" data-house="{{ item.house_id }}" data-name="{{ item.name }}" data-gender="{{ item.gender }}" data-capacity="{{ item.capacity }}" aria-label="Edit {{ item.name }}" title="Edit" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" data-delete-config-modal="dormitory" data-id="{{ item.pk }}" data-name="{{ item.name }}" aria-label="Remove {{ item.name }}" title="Remove" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button></div></div>{% empty %}<p class="px-5 py-6 text-center text-sm text-slate-500">No dormitories yet.</p>{% endfor %}</div>{% include "core/partials/pagination_controls.html" with pagination_page=dormitories pagination_parameter="dormitories_page" only %}</div>
+          <div id="structure-panel-rooms" role="tabpanel" hidden class="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4"><div><h2 class="text-sm font-bold text-slate-800">Rooms</h2><p class="text-xs text-slate-500">Beds inside dormitories</p></div><button type="button" data-open-config-modal="room" aria-label="Add room" title="Add room" class="inline-flex w-9 h-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button></div><div class="divide-y divide-slate-100">{% for item in rooms %}<div class="flex items-center justify-between gap-3 px-5 py-3 text-sm"><span class="font-semibold">{{ item.name }}</span><div class="flex shrink-0 items-center gap-2"><span class="text-xs text-slate-500">{{ item.capacity }} beds · {{ item.dormitory.name }}</span><button type="button" data-edit-config-modal="room" data-id="{{ item.pk }}" data-dormitory="{{ item.dormitory_id }}" data-name="{{ item.name }}" data-capacity="{{ item.capacity }}" aria-label="Edit {{ item.name }}" title="Edit" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" data-delete-config-modal="room" data-id="{{ item.pk }}" data-name="{{ item.name }}" aria-label="Remove {{ item.name }}" title="Remove" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button></div></div>{% empty %}<p class="px-5 py-6 text-center text-sm text-slate-500">No rooms yet.</p>{% endfor %}</div>{% include "core/partials/pagination_controls.html" with pagination_page=rooms pagination_parameter="rooms_page" only %}</div>
+          <div id="structure-panel-programmes" role="tabpanel" hidden class="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4"><div><h2 class="text-sm font-bold text-slate-800">Programmes</h2><p class="text-xs text-slate-500">Academic programmes</p></div><button type="button" data-open-config-modal="programme" aria-label="Add programme" title="Add programme" class="inline-flex w-9 h-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button></div><div class="divide-y divide-slate-100">{% for item in programmes %}<div class="flex items-center justify-between gap-3 px-5 py-3 text-sm"><span class="font-semibold">{{ item.name }}</span><div class="flex shrink-0 items-center gap-2"><span class="text-xs text-slate-500">{{ item.code|default:"No code" }}</span><button type="button" data-edit-config-modal="programme" data-id="{{ item.pk }}" data-name="{{ item.name }}" data-code="{{ item.code|default:'' }}" aria-label="Edit {{ item.name }}" title="Edit" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" data-delete-config-modal="programme" data-id="{{ item.pk }}" data-name="{{ item.name }}" aria-label="Remove {{ item.name }}" title="Remove" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button></div></div>{% empty %}<p class="px-5 py-4 text-center text-sm text-slate-500">No programmes yet.</p>{% endfor %}</div>{% include "core/partials/pagination_controls.html" with pagination_page=programmes pagination_parameter="programmes_page" only %}</div>
+          {% include "core/config/partials/classgroups_panel.html" with classgroups_hidden=True %}
+        </div>
+      </div>
+    </section>
+
+    <section id="configuration-panel-people" role="tabpanel" aria-labelledby="configuration-tab-people" tabindex="0" hidden class="hidden mt-6">
+      <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4">
+          <div><h2 class="text-sm font-bold text-slate-800">Staff Accounts</h2><p class="text-xs text-slate-500">Create and assign school roles</p></div>
+          <button type="button" data-open-config-modal="staff" aria-label="Add staff member" title="Add staff member" class="inline-flex w-9 h-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
+        <div class="divide-y divide-slate-100">{% for staff in staff_accounts %}<div class="flex items-center justify-between gap-3 px-5 py-3 text-sm"><div><span class="font-semibold">{{ staff.get_full_name|default:staff.username }}</span></div><div class="flex shrink-0 items-center gap-2"><span class="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-700">{{ staff.profile.get_role_display|default:"Unassigned" }}</span><button type="button" data-edit-config-modal="staff" data-id="{{ staff.pk }}" data-username="{{ staff.username }}" data-first_name="{{ staff.first_name }}" data-last_name="{{ staff.last_name }}" data-email="{{ staff.email }}" data-phone_number="{{ staff.profile.phone_number }}" data-role="{{ staff.profile.role }}" data-is_active="{{ staff.is_active|yesno:'true,false' }}" aria-label="Edit {{ staff.get_full_name|default:staff.username }}" title="Edit" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" data-delete-config-modal="staff" data-id="{{ staff.pk }}" data-name="{{ staff.get_full_name|default:staff.username }}" aria-label="Remove {{ staff.get_full_name|default:staff.username }}" title="Remove" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button></div></div>{% empty %}<p class="px-5 py-6 text-center text-sm text-slate-500">No staff accounts yet.</p>{% endfor %}</div>
+        {% include "core/partials/pagination_controls.html" with pagination_page=staff_accounts pagination_parameter="staff_page" only %}
+      </div>
+      <div class="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
+          <h2 class="text-sm font-bold text-slate-800">Staff Roles</h2>
+          <p class="mt-0.5 text-xs text-slate-500">A plain guide to the roles used in school operations.</p>
+        </div>
+        <div class="grid gap-2 p-4 text-xs text-slate-600 sm:grid-cols-2">
+          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Administrator</strong><br>Manages school settings and staff access.</div>
+          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Housemaster / Housemistress</strong><br>Looks after a house and its students.</div>
+          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">House Tutor</strong><br>Supports students assigned to a house.</div>
+          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Senior Housemaster / Housemistress</strong><br>Oversees house leaders and escalated issues.</div>
+          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Medical Lead</strong><br>Handles medical records and student care.</div>
+          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Gate Officer</strong><br>Records student entry and departure.</div>
+        </div>
+      </div>
+      <div class="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4">
+          <div><h2 class="text-sm font-bold text-slate-800">Gate Duty</h2><p class="text-xs text-slate-500">Assign staff to gate shifts</p></div>
+          <button type="button" data-open-config-modal="gate_assignment" aria-label="Add gate duty" title="Add gate duty" class="inline-flex w-9 h-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
+        <div class="divide-y divide-slate-100">
+          {% for item in gate_assignments %}
+            <div class="flex items-center justify-between gap-3 px-5 py-3 text-sm">
+              <div><span class="font-semibold">{{ item.user.get_full_name|default:item.user.username }}</span><span class="ml-2 text-xs text-slate-500">{{ item.gate_name }} · {{ item.starts_at|date:"M d, H:i" }}–{{ item.ends_at|date:"M d, H:i" }}</span></div>
+              <div class="flex shrink-0 items-center gap-2">
+                {% if item.cancelled_at %}<span class="rounded-full bg-rose-100 px-2 py-1 text-[10px] font-bold text-rose-700">CANCELLED</span>{% elif item.is_temporary %}<span class="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-bold text-amber-700">TEMPORARY</span>{% else %}<span class="rounded-full bg-emerald-100 px-2 py-1 text-[10px] font-bold text-emerald-700">ACTIVE</span>{% endif %}
+                <button type="button" data-edit-config-modal="gate_assignment" data-id="{{ item.pk }}" data-user="{{ item.user_id }}" data-gate_name="{{ item.gate_name }}" data-starts_at="{{ item.starts_at|date:'Y-m-d\\TH:i' }}" data-ends_at="{{ item.ends_at|date:'Y-m-d\\TH:i' }}" data-is_temporary="{{ item.is_temporary|yesno:'true,false' }}" data-reason="{{ item.reason }}" aria-label="Edit gate duty for {{ item.user }}" title="Edit" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                {% if not item.cancelled_at %}<button type="button" data-delete-config-modal="gate_assignment" data-id="{{ item.pk }}" data-name="gate duty for {{ item.user }}" aria-label="Cancel gate duty for {{ item.user }}" title="Cancel" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button>{% endif %}
+              </div>
+            </div>
+          {% empty %}
+            <p class="px-5 py-6 text-center text-sm text-slate-500">No gate duty assignments yet.</p>
+          {% endfor %}
+        </div>
+        {% include "core/partials/pagination_controls.html" with pagination_page=gate_assignments pagination_parameter="gate_assignments_page" only %}
       </div>
     </section>
 
@@ -134,9 +221,9 @@
           <div class="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
             <p class="text-xs text-slate-600">
               {% if sms_enabled %}
-                SMS notifications are active. Turning them off pauses new alerts and queued message delivery.
+                Messages are active. Turning them off stops new messages.
               {% else %}
-                SMS notifications are paused. Turning them on allows new alerts and queued messages to be sent.
+                Messages are paused. Turning them on allows new messages to be sent.
               {% endif %}
             </p>
             <form method="post" action="{% url 'core:set_sms_enabled' %}">
@@ -153,18 +240,64 @@
         </div>
       {% endif %}
 
+      <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4">
+          <div><h2 class="text-sm font-bold text-slate-800">Conduct Categories</h2><p class="mt-0.5 text-xs text-slate-500">Common offences and suggested responses.</p></div>
+          <button type="button" data-open-config-modal="disciplinary_code" aria-label="Add conduct category" title="Add conduct category" class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
+        </div>
+        <div class="divide-y divide-slate-100">
+          {% for code in disciplinary_codes %}
+            <div class="flex items-center justify-between gap-3 px-5 py-3">
+              <div class="min-w-0"><p class="truncate text-sm font-semibold text-slate-800">{{ code.name }}</p><p class="text-xs text-slate-500">{{ code.severity }}{% if code.default_action %} · {{ code.default_action }}{% endif %}</p></div>
+              <div class="flex shrink-0 gap-1">
+                <button type="button" data-edit-config-modal="disciplinary_code" data-id="{{ code.pk }}" data-code="{{ code.code }}" data-name="{{ code.name }}" data-severity="{{ code.severity }}" data-default_action="{{ code.default_action }}" data-description="{{ code.description }}" data-is_active="{{ code.is_active|yesno:'true,false' }}" aria-label="Edit {{ code.name }}" title="Edit" class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                <button type="button" data-delete-config-modal="disciplinary_code" data-id="{{ code.pk }}" data-name="{{ code.name }}" aria-label="Remove {{ code.name }}" title="Remove" class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg></button>
+              </div>
+            </div>
+          {% empty %}<p class="px-5 py-6 text-center text-sm text-slate-500">No conduct categories added yet.</p>{% endfor %}
+        </div>
+        {% include "core/partials/pagination_controls.html" with pagination_page=disciplinary_codes pagination_parameter="disciplinary_codes_page" only %}
+      </div>
+
+      <button type="button" data-open-capacity-modal
+        class="block w-full overflow-hidden rounded-xl border border-slate-200 bg-white text-left shadow-sm hover:border-emerald-300 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600">
+        <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
+          <h2 class="text-sm font-bold text-slate-800">Extra Dormitory Places</h2>
+          <p class="mt-0.5 text-xs text-slate-500">Allow temporary places above the normal dormitory limit.</p>
+        </div>
+        <div class="flex min-h-16 items-center justify-between gap-3 px-5 py-4">
+          <span class="text-sm font-semibold text-slate-700">Manage extra places</span>
+          <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-slate-500"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+        </div>
+      </button>
+
       {% if can_view_config and request.user.is_staff %}
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
-            <h2 class="text-sm font-bold text-slate-800">Operational Settings</h2>
-            <p class="mt-0.5 text-xs text-slate-500">Manage operational escalation and response settings.</p>
+            <h2 class="text-sm font-bold text-slate-800">School Identity</h2>
+            <p class="mt-0.5 text-xs text-slate-500">Name, logo, address and contact details.</p>
           </div>
-          <div class="p-4">
-            <a href="{% url 'core:operational_settings' %}" class="inline-flex min-h-10 items-center rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">
-              Open Operational Escalation Settings
-            </a>
+          <div class="flex items-center justify-between gap-4 p-4">
+            <div class="min-w-0">
+              <p class="truncate text-sm font-semibold text-slate-800">{{ school_configuration.name }}</p>
+              <p class="mt-1 truncate text-xs text-slate-500">{{ school_configuration.address|default:"No address set" }}</p>
+            </div>
+            <button type="button" data-open-school-identity-modal aria-label="Edit school identity" title="Edit school identity" class="inline-flex w-10 h-10 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 hover:text-emerald-700">
+              <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+            </button>
           </div>
         </div>
+        <button type="button" data-open-operational-modal
+          class="block w-full overflow-hidden rounded-xl border border-slate-200 bg-white text-left shadow-sm hover:border-emerald-300 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600">
+          <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
+            <h2 class="text-sm font-bold text-slate-800">Operational Settings</h2>
+            <p class="mt-0.5 text-xs text-slate-500">Set timing and staff alerts.</p>
+          </div>
+          <div class="flex min-h-16 items-center justify-between gap-3 px-5 py-4">
+            <span class="text-sm font-semibold text-slate-700">Manage response timings</span>
+            <svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="text-slate-500"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          </div>
+        </button>
       {% endif %}
     </section>
 
@@ -173,33 +306,33 @@
         {% if student_id_cards_enabled %}
           <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
-              <h2 class="text-sm font-bold text-slate-800">Student ID Export</h2>
-              <p class="mt-0.5 text-xs text-slate-500">Export all enrolled students' front and back cards as high-quality PNG or JPEG files.</p>
+              <h2 class="text-sm font-bold text-slate-800">Student ID Cards</h2>
+                <p class="mt-0.5 text-xs text-slate-500">Download student card images for printing.</p>
             </div>
             <div class="p-5">
               <form method="post" action="{% url 'core:student_id_export_create' %}" class="space-y-4">
                 {% csrf_token %}
                 <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <label for="layout" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Layout</label>
+                    <label for="layout" class="mb-1 block text-xs font-semibold text-slate-600">Card layout</label>
                     <select id="layout" name="layout" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
                       {% for option in id_export_layouts %}
-                        <option value="{{ option.value }}" {% if option.value == 'crest' %}selected{% endif %}>{{ option.label }}</option>
+                        <option value="{{ option.value }}" {% if option.value == school_configuration.student_id_default_layout %}selected{% endif %}>{{ option.label }}</option>
                       {% endfor %}
                     </select>
                   </div>
                   <div>
-                    <label for="image_format" class="mb-1 block text-xs font-semibold uppercase tracking-wide text-slate-600">Format</label>
+                    <label for="image_format" class="mb-1 block text-xs font-semibold text-slate-600">Picture type</label>
                     <select id="image_format" name="image_format" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100">
                       {% for option in id_export_formats %}
-                        <option value="{{ option.value }}" {% if option.value == 'PNG' %}selected{% endif %}>{{ option.label }}</option>
+                        <option value="{{ option.value }}" {% if option.value == school_configuration.student_id_default_format %}selected{% endif %}>{{ option.label }}</option>
                       {% endfor %}
                     </select>
                   </div>
                 </div>
                 <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                  <p class="text-xs text-slate-500">The archive is created in the background and stays available for download for 7 days.</p>
-                  <button type="submit" class="min-h-10 rounded-lg border border-emerald-600 bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Queue Export</button>
+                  <p class="text-xs text-slate-500">The cards are prepared and kept ready to download for 7 days.</p>
+                  <button type="submit" class="min-h-10 rounded-lg border border-emerald-600 bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700">Prepare cards</button>
                 </div>
               </form>
               {% if export_jobs %}
@@ -229,17 +362,18 @@
         {% if can_view_config and request.user.is_staff %}
           <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
-              <h2 class="text-sm font-bold text-slate-800">Quick Admin Links</h2>
-              <p class="mt-0.5 text-xs text-slate-500">Open administrative and database controls in a separate tab.</p>
+              <h2 class="text-sm font-bold text-slate-800">Configuration Tools</h2>
+              <p class="mt-0.5 text-xs text-slate-500">Manage school settings without opening another system.</p>
             </div>
-            <div class="space-y-1 p-2">
-              <a href="{% url 'admin:core_schoolconfiguration_changelist' %}" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">School Branding &amp; Contact <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
-              <a href="/admin/core/house/" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Manage Houses <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
-              <a href="/admin/core/dormitory/" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Manage Dormitories <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
-              <a href="/admin/core/student/" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Manage Students Registry <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
-              <a href="/admin/core/housemaster/" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Manage Housemasters <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
-              <a href="/admin/core/academicterm/" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Manage Academic Calendar <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
-              <a href="{% url 'admin:core_configurationauditlog_changelist' %}" target="_blank" rel="noopener noreferrer" class="block rounded-lg p-3 text-sm font-medium text-slate-700 hover:bg-slate-50">Configuration Audit Log <span class="text-xs text-slate-500">(opens in a new tab)</span></a>
+            <div class="grid grid-cols-2 gap-2 p-2 sm:grid-cols-3">
+              <button type="button" data-open-config-modal="year" aria-label="Add academic year" title="Add academic year" class="inline-flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5 text-emerald-600"><path d="M12 5v14M5 12h14"/></svg><span>Academic year</span></button>
+              <button type="button" data-open-config-modal="period" aria-label="Add calendar period" title="Add calendar period" class="inline-flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5 text-emerald-600"><path d="M12 5v14M5 12h14"/></svg><span>Calendar period</span></button>
+              <button type="button" data-open-config-modal="house" aria-label="Add house" title="Add house" class="inline-flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5 text-emerald-600"><path d="M12 5v14M5 12h14"/></svg><span>House</span></button>
+              <button type="button" data-open-config-modal="dormitory" aria-label="Add dormitory" title="Add dormitory" class="inline-flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5 text-emerald-600"><path d="M12 5v14M5 12h14"/></svg><span>Dormitory</span></button>
+              <button type="button" data-open-config-modal="room" aria-label="Add room" title="Add room" class="inline-flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5 text-emerald-600"><path d="M12 5v14M5 12h14"/></svg><span>Room</span></button>
+              <button type="button" data-open-config-modal="programme" aria-label="Add programme" title="Add programme" class="inline-flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5 text-emerald-600"><path d="M12 5v14M5 12h14"/></svg><span>Programme</span></button>
+              <button type="button" data-open-config-modal="classgroup" aria-label="Add class group" title="Add class group" class="inline-flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5 text-emerald-600"><path d="M12 5v14M5 12h14"/></svg><span>Class group</span></button>
+              <button type="button" data-open-config-modal="staff" aria-label="Add staff member" title="Add staff member" class="inline-flex min-h-16 flex-col items-center justify-center gap-1 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5 text-emerald-600"><path d="M12 5v14M5 12h14"/></svg><span>Staff member</span></button>
             </div>
           </div>
         {% endif %}
@@ -269,12 +403,257 @@
       </div>
     </section>
   </div>
+
+  <dialog id="config-modal-year" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'year' %}" class="space-y-4">
+      {% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add school year</h2></div>
+      <div class="space-y-3 px-5">{{ config_year_form.as_p }}</div>
+      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save year</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-period" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'period' %}" class="space-y-4">{% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add calendar period</h2></div><div class="space-y-3 px-5">{{ config_period_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save period</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-house" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'house' %}" class="space-y-4">{% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add house</h2></div><div class="space-y-3 px-5">{{ config_house_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save house</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-dormitory" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'dormitory' %}" class="space-y-4">{% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add dormitory</h2></div><div class="space-y-3 px-5">{{ config_dormitory_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save dormitory</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-room" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'room' %}" class="space-y-4">{% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add room</h2></div><div class="space-y-3 px-5">{{ config_room_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save room</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-programme" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'programme' %}" class="space-y-4">{% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add programme</h2></div><div class="space-y-3 px-5">{{ config_programme_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save programme</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-classgroup" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'classgroup' %}" class="space-y-4">{% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add class group</h2></div><div class="space-y-3 px-5">{{ config_classgroup_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save class group</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-staff" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'staff' %}" class="space-y-4">{% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add staff member</h2></div><div class="space-y-3 px-5">{{ config_staff_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save staff member</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-disciplinary_code" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'disciplinary_code' %}" class="space-y-4">
+      {% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add conduct category</h2></div>
+      <div class="space-y-3 px-5">{{ config_disciplinary_code_form.as_p }}</div>
+      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save code</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-operational-modal" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:operational_settings' %}" class="space-y-4">
+      {% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4">
+        <h2 class="text-base font-bold text-slate-900">Response timings</h2>
+        <p class="mt-1 text-xs text-slate-500">Choose how quickly alerts and follow-ups are sent.</p>
+      </div>
+      <div class="space-y-3 px-5">{{ config_operational_form.as_p }}</div>
+      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
+        <button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button>
+        <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save timings</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="config-capacity-modal" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:dormitory_capacity_exceptions' %}" class="space-y-4">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'core:configuration' %}">
+      <div class="border-b border-slate-100 px-5 py-4">
+        <h2 class="text-base font-bold text-slate-900">Extra dormitory places</h2>
+        <p class="mt-1 text-xs text-slate-500">Add places above the normal limit for a set period.</p>
+      </div>
+      <div class="space-y-3 px-5">{{ config_capacity_exception_form.as_p }}</div>
+      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
+        <button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button>
+        <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save extra places</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="config-school-identity-modal" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:school_identity_settings' %}" enctype="multipart/form-data" class="space-y-4">
+      {% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4">
+        <h2 class="text-base font-bold text-slate-900">Edit school identity</h2>
+        <p class="mt-1 text-xs text-slate-500">These details appear across the school system.</p>
+      </div>
+      <div class="space-y-3 px-5">{{ config_school_identity_form.as_p }}</div>
+      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
+        <button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button>
+        <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save identity</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-exeat_category" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'exeat_category' %}" class="space-y-4">{% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add leave type</h2></div>
+      <div class="space-y-3 px-5">{{ config_exeat_category_form.as_p }}</div>
+      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save category</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-gate_assignment" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'gate_assignment' %}" class="space-y-4">{% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add gate duty</h2></div>
+      <div class="space-y-3 px-5">{{ config_gate_assignment_form.as_p }}</div>
+      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save assignment</button></div>
+    </form>
+  </dialog>
+  <dialog id="config-delete-modal" class="w-full max-w-md rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
+    <form id="config-delete-form" method="post" action="" class="space-y-4">
+      {% csrf_token %}
+      <div class="border-b border-slate-100 px-5 py-4">
+        <h2 class="text-base font-bold text-slate-900">Remove record</h2>
+      </div>
+      <div class="px-5 text-sm text-slate-600">
+        Remove <strong id="config-delete-name"></strong>? This is only allowed when nothing else uses it.
+      </div>
+      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
+        <button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button>
+        <button type="submit" aria-label="Remove record" title="Remove record" class="inline-flex w-10 h-10 items-center justify-center rounded-lg bg-rose-600 text-white hover:bg-rose-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button>
+      </div>
+    </form>
+  </dialog>
 </div>
 {% endblock %}
 
 {% block extra_scripts %}
 <script nonce="{{ request.csp_nonce }}">
   (() => {
+    document.querySelectorAll("[data-open-config-modal]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const modal = document.getElementById(`config-modal-${button.dataset.openConfigModal}`);
+        const form = modal?.querySelector("form");
+        if (!modal || !form) return;
+        const entity = button.dataset.openConfigModal;
+        form.action = `/configuration/save/${entity}/`;
+        const heading = modal.querySelector("h2");
+        const names = {
+          year: "school year", term: "term or semester", period: "school calendar period",
+          house: "house", dormitory: "dormitory", room: "room", programme: "programme",
+          classgroup: "class group", staff: "staff member",
+          disciplinary_code: "conduct category", exeat_category: "leave type",
+          gate_assignment: "gate duty"
+        };
+        if (heading) heading.textContent = `Add ${names[entity] || entity.replaceAll("_", " ")}`;
+        modal.showModal();
+      });
+    });
+    document.querySelectorAll("[data-edit-config-modal]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const entity = button.dataset.editConfigModal;
+        const modal = document.getElementById(`config-modal-${entity}`);
+        const form = modal?.querySelector("form");
+        if (!modal || !form) return;
+
+        form.action = `/configuration/save/${entity}/${button.dataset.id}/`;
+        const heading = modal.querySelector("h2");
+        const names = {
+          year: "school year", term: "term or semester", period: "school calendar period",
+          house: "house", dormitory: "dormitory", room: "room", programme: "programme",
+          classgroup: "class group", staff: "staff member",
+          disciplinary_code: "conduct category", exeat_category: "leave type",
+          gate_assignment: "gate duty"
+        };
+        if (heading) heading.textContent = `Edit ${names[entity] || entity.replaceAll("_", " ")}`;
+
+        for (const [key, value] of Object.entries(button.dataset)) {
+          if (key === "editConfigModal" || key === "id") continue;
+          const field = form.elements.namedItem(key);
+          if (!field) continue;
+          if (field.type === "checkbox") {
+            field.checked = value === "true";
+          } else {
+            field.value = value;
+          }
+        }
+        modal.showModal();
+      });
+    });
+    document.querySelectorAll("[data-delete-config-modal]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const modal = document.getElementById("config-delete-modal");
+        const form = modal?.querySelector("form");
+        if (!modal || !form) return;
+        form.action = `/configuration/delete/${button.dataset.deleteConfigModal}/${button.dataset.id}/`;
+        document.getElementById("config-delete-name").textContent = button.dataset.name || "this record";
+        modal.showModal();
+      });
+    });
+    document.querySelectorAll("[data-close-config-modal]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const form = button.closest("dialog")?.querySelector("form");
+        if (form && form.dataset.dirty === "true") {
+          const shouldLeave = window.confirm("You have unsaved changes. If you leave this form now, your entered data will be lost.");
+          if (!shouldLeave) return;
+          form.dataset.dirty = "false";
+        }
+        button.closest("dialog")?.close();
+      });
+    });
+    document.querySelectorAll("[data-open-operational-modal]").forEach((button) => {
+      button.addEventListener("click", () => {
+        document.getElementById("config-operational-modal")?.showModal();
+      });
+    });
+    document.querySelectorAll("[data-open-capacity-modal]").forEach((button) => {
+      button.addEventListener("click", () => {
+        document.getElementById("config-capacity-modal")?.showModal();
+      });
+    });
+    document.querySelectorAll("[data-open-school-identity-modal]").forEach((button) => {
+      button.addEventListener("click", () => {
+        document.getElementById("config-school-identity-modal")?.showModal();
+      });
+    });
+    const structureTabs = Array.from(document.querySelectorAll("[data-structure-tab]"));
+    const activateStructureTab = (tab, moveFocus = false) => {
+      structureTabs.forEach((candidate) => {
+        const selected = candidate === tab;
+        const panel = document.getElementById(candidate.getAttribute("aria-controls"));
+        candidate.setAttribute("aria-selected", String(selected));
+        candidate.tabIndex = selected ? 0 : -1;
+        candidate.classList.toggle("bg-white", selected);
+        candidate.classList.toggle("font-semibold", selected);
+        candidate.classList.toggle("text-emerald-700", selected);
+        candidate.classList.toggle("shadow-sm", selected);
+        candidate.classList.toggle("ring-1", selected);
+        candidate.classList.toggle("ring-slate-200", selected);
+        candidate.classList.toggle("font-medium", !selected);
+        candidate.classList.toggle("text-slate-600", !selected);
+        if (panel) {
+          panel.hidden = !selected;
+          panel.classList.toggle("hidden", !selected);
+        }
+      });
+      if (moveFocus) tab.focus();
+    };
+    structureTabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => activateStructureTab(tab));
+      tab.addEventListener("keydown", (event) => {
+        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        let nextIndex = index;
+        if (event.key === "ArrowDown") nextIndex = (index + 1) % structureTabs.length;
+        if (event.key === "ArrowUp") nextIndex = (index - 1 + structureTabs.length) % structureTabs.length;
+        if (event.key === "Home") nextIndex = 0;
+        if (event.key === "End") nextIndex = structureTabs.length - 1;
+        activateStructureTab(structureTabs[nextIndex], true);
+      });
+    });
     const tabs = Array.from(document.querySelectorAll("[data-configuration-tab]"));
 
     if (tabs.length === 0) {
@@ -324,6 +703,99 @@
         event.preventDefault();
         activateTab(tabs[nextIndex], true);
       });
+    });
+
+    const dialogForms = Array.from(document.querySelectorAll("dialog form"));
+    dialogForms.forEach((form) => {
+      const dialog = form.closest("dialog");
+      if (!dialog) return;
+
+      const getSerializedState = () => {
+        const values = Array.from(new FormData(form).entries())
+          .filter(([name]) => name !== "csrfmiddlewaretoken")
+          .map(([name, value]) => [name, String(value)]);
+        return JSON.stringify(values.sort(([a], [b]) => a.localeCompare(b)));
+      };
+      const initialState = getSerializedState();
+
+      const updateDirtyState = () => {
+        const isDirty = getSerializedState() !== initialState;
+        form.dataset.dirty = String(isDirty);
+      };
+
+      form.querySelectorAll("input, select, textarea").forEach((field) => {
+        field.addEventListener("input", updateDirtyState);
+        field.addEventListener("change", updateDirtyState);
+      });
+
+      const confirmIfDirty = () => {
+        if (getSerializedState() === initialState) {
+          return true;
+        }
+        const shouldLeave = window.confirm("You have unsaved changes. If you leave this form now, your entered data will be lost.");
+        if (!shouldLeave) {
+          return false;
+        }
+        form.dataset.dirty = "false";
+        return true;
+      };
+
+      dialog.addEventListener("cancel", (event) => {
+        if (!confirmIfDirty()) {
+          event.preventDefault();
+        }
+      });
+
+      dialog.addEventListener("click", (event) => {
+        if (event.target !== dialog) return;
+        if (form.dataset.dirty === "true" && !confirmIfDirty()) {
+          event.preventDefault();
+        }
+      });
+
+      form.addEventListener("submit", () => {
+        form.dataset.dirty = "false";
+      });
+
+    });
+
+    const query = new URLSearchParams(window.location.search);
+    const structurePaginationTabs = [
+      ["houses_page", "structure-panel-houses"],
+      ["dormitories_page", "structure-panel-dormitories"],
+      ["rooms_page", "structure-panel-rooms"],
+      ["programmes_page", "structure-panel-programmes"],
+      ["classes_page", "structure-panel-classgroups"],
+    ];
+    const selectedStructurePanel = structurePaginationTabs.find(([parameter]) => query.has(parameter));
+    if (selectedStructurePanel) {
+      const structureTab = structureTabs.find(
+        (tab) => tab.getAttribute("aria-controls") === selectedStructurePanel[1]
+      );
+      const structureConfigurationTab = tabs.find(
+        (tab) => tab.getAttribute("aria-controls") === "configuration-panel-structure"
+      );
+      if (structureConfigurationTab) {
+        activateTab(structureConfigurationTab);
+      }
+      if (structureTab) {
+        activateStructureTab(structureTab);
+      }
+    }
+
+    document.body.addEventListener("htmx:afterSwap", (event) => {
+      if (event.detail.target !== document.getElementById("structure-panel-classgroups")) return;
+      const panel = document.getElementById("structure-panel-classgroups");
+      if (!panel) return;
+      panel.hidden = false;
+      panel.classList.remove("hidden");
+    });
+    document.body.addEventListener("htmx:afterSettle", () => {
+      const panel = document.getElementById("structure-panel-classgroups");
+      if (panel && window.location.search.includes("classes_page=")) {
+        panel.hidden = false;
+        panel.classList.remove("hidden");
+      }
     });
   })();
 </script>

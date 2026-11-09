@@ -24,7 +24,66 @@
 
   {% include "core/reports/partials/report_nav.html" with active_report="occupancy" %}
 
-  <p><a href="{% url 'core:scheduled_report_emails' %}" class="text-sm font-semibold text-brand-700 hover:text-brand-900">Scheduled report emails</a></p>
+  <section class="grid gap-4 lg:grid-cols-3">
+    <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div class="mb-3 flex items-center justify-between gap-3">
+        <h2 class="text-sm font-bold text-slate-900">Boarding operations</h2>
+        <span class="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-700">Live</span>
+      </div>
+      <div class="space-y-2 text-sm">
+        <a href="{% url 'core:reports' %}" class="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700">
+          <span>Occupancy &amp; placement</span>
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </a>
+        <a href="{% url 'core:boarding_kpi' %}" class="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700">
+          <span>Termly KPI pack</span>
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </a>
+        <a href="{% url 'core:boarding_demographics' %}" class="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700">
+          <span>Demographics</span>
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </a>
+      </div>
+    </div>
+
+    <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div class="mb-3 flex items-center justify-between gap-3">
+        <h2 class="text-sm font-bold text-slate-900">Communications</h2>
+        <span class="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700">Messaging</span>
+      </div>
+      <div class="space-y-2 text-sm">
+        <a href="{% url 'core:sms_usage' %}" class="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700">
+          <span>SMS usage</span>
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </a>
+        <a href="{% url 'core:group_sms' %}" class="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700">
+          <span>Group SMS</span>
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </a>
+        <a href="{% url 'core:sms_opt_out' %}" class="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700">
+          <span>Opt-out register</span>
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </a>
+      </div>
+    </div>
+
+    <div class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div class="mb-3 flex items-center justify-between gap-3">
+        <h2 class="text-sm font-bold text-slate-900">Administration</h2>
+        <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-slate-600">Audit</span>
+      </div>
+      <div class="space-y-2 text-sm">
+        <a href="{% url 'core:config_audit' %}" class="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900">
+          <span>Config audit</span>
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </a>
+        <a href="{% url 'core:scheduled_report_emails' %}" class="flex items-center justify-between rounded-lg border border-slate-200 px-3 py-2 text-slate-700 hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900">
+          <span>Scheduled report emails</span>
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/></svg>
+        </a>
+      </div>
+    </div>
+  </section>
 
   <section class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm">
     <div class="flex flex-wrap items-end gap-3">

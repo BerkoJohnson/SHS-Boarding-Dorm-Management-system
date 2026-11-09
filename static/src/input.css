@@ -51,6 +51,7 @@
 
   html.dark :is(
     .bg-white,
+    .bg-white\/80,
     .bg-white\/90,
     .bg-white\/95
   ) {

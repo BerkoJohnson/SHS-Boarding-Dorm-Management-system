@@ -13,6 +13,7 @@ from core.models import (
     ExeatMovement,
     ExeatReconciliation,
     DisciplinaryRecord,
+    DisciplinaryCode,
     AcademicYear,
     AcademicTerm,
     HouseMaster,
@@ -1264,6 +1265,32 @@ class ConductViewTests(TestCase):
         self.assertContains(response, 'hx-trigger="input changed delay:250ms"')
         self.assertNotIn(b'Reporting Authority', response.content)
         self.assertNotIn('logged_by', response.context['form'].fields)
+
+    def test_incident_create_view_uses_configured_disciplinary_codes(self):
+        """The incident form and guide use tenant-configured disciplinary categories."""
+        DisciplinaryCode.objects.create(
+            code='custom-lateness',
+            name='Lateness',
+            severity=DisciplinaryCode.Severity.MINOR,
+            default_action='Counsel the student and notify the house staff',
+            is_active=True,
+        )
+        DisciplinaryCode.objects.create(
+            code='custom-bullying',
+            name='Bullying or threatening another person',
+            severity=DisciplinaryCode.Severity.MAJOR,
+            default_action='Investigate immediately and involve guardians',
+            is_active=True,
+        )
+
+        response = self.client.get(f'/conduct/new/?student_id={self.student.id}')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Quick conduct categories (click to fill)')
+        self.assertContains(response, 'Lateness')
+        self.assertContains(response, 'Counsel the student and notify the house staff')
+        self.assertContains(response, 'Bullying or threatening another person')
+        self.assertContains(response, 'Investigate immediately and involve guardians')
 
     def test_incident_create_view_hides_reporting_authority_for_house_tutor(self):
         """House tutors do not see or choose the reporting Housemaster field."""

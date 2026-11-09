@@ -5,7 +5,9 @@
     <div class="flex items-center gap-2">
         {% if pagination_page.has_previous %}
         <a href="?{% if pagination_query %}{{ pagination_query }}&{% endif %}{{ pagination_parameter }}={{ pagination_page.previous_page_number }}"
-           {% if pagination_target %}hx-get="?{% if pagination_query %}{{ pagination_query }}&{% endif %}{{ pagination_parameter }}={{ pagination_page.previous_page_number }}" hx-target="{{ pagination_target }}" hx-push-url="true"{% endif %}
+           {% if pagination_swap == "outerHTML" %}onclick="event.preventDefault();event.stopPropagation();const paginationUrl='?{% if pagination_query %}{{ pagination_query }}&{% endif %}{{ pagination_parameter }}={{ pagination_page.previous_page_number }}';fetch(paginationUrl,{headers:{'HX-Request':'true','HX-Target':'{{ pagination_target }}'}}).then(response=>response.text()).then(html=>{const target=document.querySelector('{{ pagination_target }}');target.outerHTML=html;window.history.pushState({},'',paginationUrl);const panel=document.getElementById('structure-panel-classgroups');panel.hidden=false;panel.classList.remove('hidden')});return false;"
+           {% endif %}
+           {% if pagination_target %}hx-get="?{% if pagination_query %}{{ pagination_query }}&{% endif %}{{ pagination_parameter }}={{ pagination_page.previous_page_number }}" hx-target="{{ pagination_target }}" hx-swap="{{ pagination_swap|default:'innerHTML' }}" hx-push-url="true"{% if pagination_swap == "outerHTML" %} hx-on::click="setTimeout(() => { const panel = document.getElementById('structure-panel-classgroups'); if (panel) { panel.hidden = false; panel.classList.remove('hidden'); } }, 250)"{% endif %}{% endif %}
            class="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-100">
             Previous
         </a>
@@ -15,7 +17,9 @@
         </span>
         {% if pagination_page.has_next %}
         <a href="?{% if pagination_query %}{{ pagination_query }}&{% endif %}{{ pagination_parameter }}={{ pagination_page.next_page_number }}"
-           {% if pagination_target %}hx-get="?{% if pagination_query %}{{ pagination_query }}&{% endif %}{{ pagination_parameter }}={{ pagination_page.next_page_number }}" hx-target="{{ pagination_target }}" hx-push-url="true"{% endif %}
+           {% if pagination_swap == "outerHTML" %}onclick="event.preventDefault();event.stopPropagation();const paginationUrl='?{% if pagination_query %}{{ pagination_query }}&{% endif %}{{ pagination_parameter }}={{ pagination_page.next_page_number }}';fetch(paginationUrl,{headers:{'HX-Request':'true','HX-Target':'{{ pagination_target }}'}}).then(response=>response.text()).then(html=>{const target=document.querySelector('{{ pagination_target }}');target.outerHTML=html;window.history.pushState({},'',paginationUrl);const panel=document.getElementById('structure-panel-classgroups');panel.hidden=false;panel.classList.remove('hidden')});return false;"
+           {% endif %}
+           {% if pagination_target %}hx-get="?{% if pagination_query %}{{ pagination_query }}&{% endif %}{{ pagination_parameter }}={{ pagination_page.next_page_number }}" hx-target="{{ pagination_target }}" hx-swap="{{ pagination_swap|default:'innerHTML' }}" hx-push-url="true"{% if pagination_swap == "outerHTML" %} hx-on::click="setTimeout(() => { const panel = document.getElementById('structure-panel-classgroups'); if (panel) { panel.hidden = false; panel.classList.remove('hidden'); } }, 250)"{% endif %}{% endif %}
            class="rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-600 hover:bg-slate-100">
             Next
         </a>

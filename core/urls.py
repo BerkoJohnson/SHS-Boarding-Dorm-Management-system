@@ -208,6 +208,11 @@ urlpatterns = [
         views.operational_settings_view,
         name="operational_settings",
     ),
+    path(
+        "configuration/school-identity/",
+        views.school_identity_settings_view,
+        name="school_identity_settings",
+    ),
     path("notifications/", views.notifications_view, name="notifications"),
     path(
         "notifications/<uuid:notification_pk>/read/",
@@ -242,6 +247,21 @@ urlpatterns = [
     path("reports/sms-opt-out/", views.sms_opt_out_view, name="sms_opt_out"),
     path("reports/config-audit/", views.config_audit_view, name="config_audit"),
     path("configuration/", views.configuration_hub_view, name="configuration"),
+    path(
+        "configuration/save/<str:entity>/",
+        views.save_configuration_entity_view,
+        name="configuration_entity_create",
+    ),
+    path(
+        "configuration/save/<str:entity>/<str:entity_id>/",
+        views.save_configuration_entity_view,
+        name="configuration_entity_update",
+    ),
+    path(
+        "configuration/delete/<str:entity>/<str:entity_id>/",
+        views.delete_configuration_entity_view,
+        name="configuration_entity_delete",
+    ),
     path(
         "configuration/term/<uuid:term_id>/set-active/",
         views.set_active_term_view,

@@ -1,5 +1,6 @@
 import io
 import tempfile
+from datetime import date
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -7,7 +8,16 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
 
-from core.models import ConfigurationAuditLog, SchoolConfiguration, SMSConfiguration
+from core.models import (
+    AcademicYear,
+    ConfigurationAuditLog,
+    Dormitory,
+    House,
+    SchoolConfiguration,
+    SMSConfiguration,
+    StaffRole,
+    UserProfile,
+)
 
 
 User = get_user_model()
@@ -77,6 +87,95 @@ class LogoutMethodTests(TestCase):
 
 
 class SchoolConfigurationTests(TestCase):
+    def test_admin_can_update_school_identity_from_configuration(self):
+        admin_user = User.objects.create_superuser(
+            username="school-identity-admin",
+            email="identity@example.com",
+            password="test-password-123",
+        )
+        UserProfile.objects.filter(user=admin_user).update(role=StaffRole.ADMIN)
+        self.client.force_login(admin_user)
+
+        response = self.client.post(
+            reverse("core:school_identity_settings"),
+            {
+                "name": "Updated Academy",
+                "short_name": "UA",
+                "address": "12 School Road",
+                "contact_number": "+233 00 000 0000",
+            },
+        )
+
+        self.assertRedirects(response, reverse("core:configuration"))
+        identity = SchoolConfiguration.get_solo()
+        self.assertEqual(identity.name, "Updated Academy")
+        self.assertEqual(identity.short_name, "UA")
+        self.assertTrue(
+            ConfigurationAuditLog.objects.filter(
+                event=ConfigurationAuditLog.Event.SCHOOL_IDENTITY_CHANGED,
+                actor=admin_user,
+            ).exists()
+        )
+
+    def test_configuration_can_create_academic_year_and_audit_it(self):
+        admin_user = User.objects.create_superuser(
+            username="configuration-year-admin",
+            password="secure-test-password",
+        )
+        UserProfile.objects.filter(user=admin_user).update(role=StaffRole.ADMIN)
+        self.client.force_login(admin_user)
+
+        response = self.client.post(
+            reverse("core:configuration_entity_create", args=["year"]),
+            {
+                "start_date": "2026-09-01",
+                "end_date": "2027-08-31",
+                "is_current": "on",
+            },
+        )
+
+        self.assertRedirects(response, reverse("core:configuration"))
+        year = AcademicYear.objects.get(start_date=date(2026, 9, 1))
+        self.assertTrue(year.is_current)
+        audit_event = ConfigurationAuditLog.objects.get(
+            event=ConfigurationAuditLog.Event.CONFIGURATION_ENTITY_CHANGED,
+        )
+        self.assertEqual(audit_event.actor, admin_user)
+        self.assertEqual(audit_event.details["entity"], "year")
+
+    def test_configuration_can_create_staff_account_and_assign_role(self):
+        admin_user = User.objects.create_superuser(
+            username="configuration-staff-admin",
+            password="secure-test-password",
+        )
+        UserProfile.objects.filter(user=admin_user).update(role=StaffRole.ADMIN)
+        self.client.force_login(admin_user)
+
+        response = self.client.post(
+            reverse("core:configuration_entity_create", args=["staff"]),
+            {
+                "username": "new-housemaster",
+                "first_name": "Ama",
+                "last_name": "Mensah",
+                "email": "ama@example.com",
+                "phone_number": "+233201234567",
+                "role": StaffRole.HOUSEMASTER,
+                "password": "temporary-test-password",
+                "is_active": "on",
+            },
+        )
+
+        self.assertRedirects(response, reverse("core:configuration"))
+        staff = User.objects.get(username="new-housemaster")
+        staff_profile = UserProfile.objects.get(user=staff)
+        self.assertTrue(staff.is_staff)
+        self.assertEqual(staff_profile.role, StaffRole.HOUSEMASTER)
+        self.assertEqual(staff_profile.phone_number, "+233201234567")
+        audit_event = ConfigurationAuditLog.objects.get(
+            event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
+        )
+        self.assertEqual(audit_event.actor, admin_user)
+
     def test_development_media_route_does_not_serve_roster_files(self):
         response = self.client.get("/media/admissions_roster.xlsx")
 
@@ -160,7 +259,7 @@ class SchoolConfigurationTests(TestCase):
             {"from": None, "to": "Admin Configured School"},
         )
 
-    def test_configuration_hub_links_to_school_settings_in_admin(self):
+    def test_configuration_hub_replaces_school_settings_admin_links(self):
         admin_user = User.objects.create_superuser(
             username="school-config-link-admin",
             password="secure-test-password",
@@ -169,10 +268,50 @@ class SchoolConfigurationTests(TestCase):
 
         response = self.client.get(reverse("core:configuration"))
 
-        self.assertContains(
-            response,
-            reverse("admin:core_schoolconfiguration_changelist"),
+        self.assertContains(response, "Add academic year")
+        self.assertNotContains(response, "Quick Admin Links")
+
+    def test_house_list_is_paginated_at_ten_rows(self):
+        admin_user = User.objects.create_superuser(
+            username="house-pagination-admin",
+            password="secure-test-password",
         )
+        for index in range(12):
+            House.objects.create(name=f"House {index:02d}", display_order=index)
+        self.client.force_login(admin_user)
+
+        first_page = self.client.get(reverse("core:configuration"))
+        second_page = self.client.get(
+            reverse("core:configuration"),
+            {"houses_page": 2},
+        )
+
+        self.assertContains(first_page, "Page 1 of 2")
+        self.assertContains(second_page, "House 11")
+
+    def test_house_cannot_be_removed_while_dormitory_is_assigned(self):
+        admin_user = User.objects.create_superuser(
+            username="house-delete-admin",
+            password="secure-test-password",
+        )
+        house = House.objects.create(name="Protected House", display_order=1)
+        Dormitory.objects.create(
+            house=house,
+            name="Main Block",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=50,
+        )
+        self.client.force_login(admin_user)
+
+        response = self.client.post(
+            reverse(
+                "core:configuration_entity_delete",
+                args=["house", str(house.pk)],
+            ),
+        )
+
+        self.assertRedirects(response, reverse("core:configuration"))
+        self.assertTrue(House.objects.filter(pk=house.pk).exists())
 
     def test_sms_admin_page_does_not_bypass_audited_configuration_action(self):
         admin_user = User.objects.create_superuser(

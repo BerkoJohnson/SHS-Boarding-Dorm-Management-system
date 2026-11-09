@@ -19,6 +19,27 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - Read `README.md` for developer setup and the project map. `task_plan.md` currently
   tracks Guardian SMS work; keep unrelated task notes out of it.
 
+## Configuration hub inventory
+
+- Superadmin-only Django Admin access is separate from the tenant Configuration hub.
+- The hub covers academic setup, school structure, people, leave and gate operations,
+  SMS, student ID defaults, notification timing, capacity exceptions, disciplinary
+  codes, role guidance, and audit history.
+- Default conduct categories are tenant data seeded by migration `0060`; existing
+  tenant records are preserved and only missing category codes are added.
+- The incident creation form and conduct guide read the active `DisciplinaryCode`
+  records and surface each category’s default sanction suggestion so the UI stays
+  aligned with the configured conduct model instead of hardcoded templates.
+- Student ID layout/format defaults are stored on `SchoolConfiguration` and are used
+  by card and export defaults. Migration `0059` adds the model fields; when the
+  configuration form is used for a simple name/contact update, those defaults stay
+  optional and preserve the existing singleton values instead of forcing a full
+  resubmission of the card layout and file-format choices.
+- Notification timing uses the existing singleton `OperationalSettings`; dormitory
+  exceptions reuse `DormitoryCapacityException`; conduct categories use
+  `DisciplinaryCode`; staff role text remains a visible plain-language role guide
+  until permission descriptions are formalized.
+
 ## Working-tree and test cautions
 
 - The working tree is shared and has unrelated uncommitted changes. Check status
@@ -27,6 +48,11 @@ Do not use this as a second task plan or copy unrelated task details into it.
   isolation guidance in `task_plan.md` §6–7 before running database tests. The
   `shs_scratch5_settings` module referenced during the exeat test attempt was not
   available in this checkout; do not assume it exists.
+- `AcademicPeriod.is_current` intentionally avoids a database index in the model
+  and migration because PostgreSQL can raise `cannot CREATE INDEX ... pending trigger events`
+  when this tenant-migration path creates the index during a multi-schema run.
+  The application logic still enforces single active term/semester behavior in the
+  model `clean()` and `save()` methods.
 - Run the narrowest relevant tests. For exeat create UI coverage, the selector is
   `core.tests.ExeatCreateViewTests` with `schoolsystem.settings.test`; isolate the
   test database before running it where other sessions may be active.
@@ -213,6 +239,9 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   disabled, so the hidden control cannot be bypassed with a direct POST.
 - The tab widget uses ARIA tab/panel relationships, arrow/Home/End keyboard navigation,
   and responsive horizontal scrolling on narrow screens.
+- Configuration Add, Edit, and Remove controls use fixed-dimension inline SVG icons
+  (`w-9 h-9` action buttons plus explicit SVG width and height) so they remain visible
+  in builds where generated `size-*` utility classes are unavailable.
 - Focused coverage: `core.test_sms.SMSConfigurationViewTests`,
   `core.test_academic_year_activation.AcademicYearActivationTests`, and
   `core.test_auth_configuration`. Run with isolated scratch settings per §6–7 to avoid
@@ -226,6 +255,39 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   panel and the system panel starts hidden with both the `hidden` attribute and utility.
   The focused `test_configuration_hub_groups_controls_into_accessible_tabs` passed after
   this guard was added (1 test, 2026-11-06).
+- Classgroups pagination uses an explicit in-place fetch for its Previous/Next controls,
+  updates the browser URL, replaces the Classgroups panel fragment, and restores the
+  visible panel state without a document reload. Reloads with `classes_page` still restore
+  the Structure tab and Classgroups side tab.
+- School identity is tenant-managed by `StaffRole.ADMIN` through the Configuration
+  System Settings modal. `SchoolConfiguration` stores the school name, short name,
+  logo, address, and contact number; updates are audit logged as
+  `SCHOOL_IDENTITY_CHANGED`. The Django `/admin/` Platform Admin route remains
+  restricted to Django Superusers and is not a tenant-admin configuration surface.
+- Exeat categories are tenant-managed in Academic Management with 10-row pagination
+  and add/edit/remove modals. A category used by any Exeat cannot be removed; staff
+  should pause it with the active flag instead.
+- Gate duty assignments are tenant-managed in People with 10-row pagination and
+  add/edit/cancel modals. Assignments preserve history: cancellation is recorded
+  rather than deleting the duty record.
+
+## Guardian SMS opt-out and active-student eligibility
+
+- `templates/core/reports/sms_opt_out.html` prefers guardian selection over raw
+  phone entry, while keeping the legacy direct number field available during the
+  transition. `SMSOptOutForm` resolves the selected guardian to the stored primary
+  contact and rejects guardians not linked to active students.
+- `core/services/sms_optout.py` blocks any guardian whose dependents are all
+  completed/phased out from being added to the register, and prevents active SMS
+  dispatch to those guardians by checking the guardian-to-student link before
+  queueing messages.
+- `core/services/sms.py` skips guardians without current active student links when
+  building exeat and group SMS recipients, so phased-out guardians are not messaged
+  again.
+- Focused coverage: `core.test_sms_opt_out`. Verified command:
+  `./.venv/Scripts/python.exe ./manage.py test core.test_sms_opt_out --settings=schoolsystem.settings.test --noinput`.
+- **Verified 2026-11-08:** the full opt-out test file passed (21 tests) with the
+  guardian-selection workflow and phased-out guardian restrictions in place.
 
 ## Exeat approvals and student administration
 
@@ -327,3 +389,9 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
 - **Verified 2026-11-07:** focused
   `core.tests.HouseScopedAccessTests.test_exeat_subpage_keeps_main_sidebar_entry_active`
   passed under `schoolsystem.settings.test`; Django system check also passed.
+- The Configuration dashboard keeps side tabs under School Structure: Houses,
+  Dormitories, Rooms, Programmes, and Classgroups. Each tab reveals one list and
+  keeps its existing 10-row pagination and protected create/edit/remove modals.
+  Academic and school-structure row actions use accessible inline-SVG edit and
+  remove buttons with labels/tooltips. Operational response timing is edited from
+  an in-page dialog and saved through the existing operational settings POST route.

@@ -5,6 +5,7 @@ import uuid
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.views.decorators.http import (
     require_GET,
     require_POST,
@@ -38,6 +39,8 @@ from tenancy.entitlements import feature_enabled, tenant_feature_required
 from .models import (
     Student,
     Exeat,
+    ExeatCategory,
+    GateDutyAssignment,
     ExeatConfirmation,
     ExeatMovement,
     ExeatReconciliation,
@@ -48,9 +51,11 @@ from .models import (
     House,
     Dormitory,
     DormitoryRoom,
+    AcademicPeriod,
     Programme,
     ClassGroup,
     DisciplinaryRecord,
+    DisciplinaryCode,
     AcademicYear,
     AcademicTerm,
     HouseMaster,
@@ -92,6 +97,17 @@ from .forms import (
     RollCallCorrectionRequestForm,
     DormitoryCapacityExceptionForm,
     OperationalSettingsForm,
+    SchoolIdentityForm,
+    ExeatCategoryForm,
+    AcademicYearForm,
+    AcademicTermForm,
+    AcademicPeriodForm,
+    ProgrammeForm,
+    HouseForm,
+    DormitoryForm,
+    DormitoryRoomForm,
+    ClassGroupForm,
+    StaffAccountForm,
     DisputeCaseForm,
     DisputeDecisionForm,
     GroupSMSForm,
@@ -99,6 +115,7 @@ from .forms import (
     SMSOptOutForm,
     ScheduledReportEmailForm,
     DisciplinaryRecordForm,
+    DisciplinaryCodeForm,
     ReportFilterForm,
     report_uses_period_filters,
     StudentRegistrationForm,
@@ -1621,7 +1638,11 @@ def student_photo_view(request, student_pk):
 @role_required(*STUDENT_MANAGEMENT_ROLES)
 @tenant_feature_required("student_id_cards")
 def student_id_card_view(request, student_pk):
-    layout = request.GET.get("layout", "classic")
+    school_configuration = SchoolConfiguration.get_solo()
+    layout = request.GET.get(
+        "layout",
+        school_configuration.student_id_default_layout,
+    )
     if layout not in STUDENT_ID_LAYOUTS:
         return HttpResponseBadRequest("Choose a supported student ID layout.")
 
@@ -1643,7 +1664,7 @@ def student_id_card_view(request, student_pk):
             "qr_code": make_qr_data_uri(public_url),
             "layouts": STUDENT_ID_LAYOUTS.items(),
             "selected_layout": layout,
-            "school_configuration": SchoolConfiguration.get_solo(),
+            "school_configuration": school_configuration,
         },
     )
 
@@ -2105,21 +2126,14 @@ def incident_create_view(request):
             request.user, form.fields["student"].queryset, "house_id"
         )
 
-    common_offenses = [
-        "Overstayed Exeat",
-        "Sneaking Out of School Compound",
-        "Missing Evening Roll Call",
-        "Lateness to Morning Assembly / House Duty",
-        "Bullying / Harassment of Junior Student",
-        "Fighting / Physical Altercation",
-        "Possession of Unauthorized Electronics",
-        "Improper Dressing / Uniform Infraction",
-    ]
+    disciplinary_codes = DisciplinaryCode.objects.filter(is_active=True).order_by(
+        "severity", "name"
+    )
 
     context = {
         "form": form,
         "selected_student": selected_student,
-        "common_offenses": common_offenses,
+        "disciplinary_codes": disciplinary_codes,
         "housemasters": filter_queryset_by_house(
             request.user,
             HouseMaster.objects.select_related("house").all(),
@@ -3172,7 +3186,7 @@ def global_search_view(request):
     if is_super:
         system_quick_actions.append(
             {
-                "title": "Django Administration",
+                "title": "Platform Administration",
                 "description": "Access core administrative models, users, and system permissions",
                 "url": reverse("admin:index"),
                 "badge": "Admin",
@@ -4935,9 +4949,11 @@ def sms_opt_out_view(request):
             return redirect("core:sms_opt_out")
 
         if form.is_valid():
+            guardian = form.cleaned_data.get("guardian")
             try:
                 entry = record_opt_out(
-                    phone_number=form.cleaned_data["phone_number"],
+                    guardian=guardian,
+                    phone_number=form.cleaned_data.get("phone_number"),
                     reason=form.cleaned_data["reason"],
                     actor=request.user,
                 )
@@ -5027,13 +5043,24 @@ def config_audit_view(request):
 def configuration_hub_view(request):
     """
     System configuration Control Center hub.
-    Provides quick links to Django admin and inline toggle for Academic Terms.
+    Provides tenant configuration pages and inline academic activation controls.
     """
-    academic_terms = AcademicTerm.objects.select_related("academic_year").order_by(
-        "-academic_year__start_date", "-term"
+    academic_terms, _ = paginate_queryset(
+        AcademicTerm.objects.select_related("academic_year").order_by(
+            "-academic_year__start_date", "-term"
+        ),
+        request,
+        page_parameter="year_terms_page",
+        per_page=10,
     )
-    academic_years = AcademicYear.objects.order_by("-start_date")
-    active_academic_year = academic_years.filter(is_current=True).first()
+    academic_year_queryset = AcademicYear.objects.order_by("-start_date")
+    active_academic_year = academic_year_queryset.filter(is_current=True).first()
+    academic_years, _ = paginate_queryset(
+        academic_year_queryset,
+        request,
+        page_parameter="years_page",
+        per_page=10,
+    )
     export_jobs = (
         StudentIDExport.objects.filter(requested_by=request.user).order_by(
             "-created_at"
@@ -5047,9 +5074,112 @@ def configuration_hub_view(request):
     student_id_cards_enabled = feature_enabled("student_id_cards")
     sms_dispatch_enabled = feature_enabled("sms_dispatch")
 
+    staff_accounts = (
+        get_user_model()
+        .objects.select_related("profile")
+        .filter(is_staff=True)
+        .order_by("username")
+    )
+    academic_periods, _ = paginate_queryset(
+        AcademicPeriod.objects.select_related("academic_year", "academic_term").order_by("-start_date"),
+        request,
+        page_parameter="periods_page",
+        per_page=10,
+    )
+    exeat_categories, _ = paginate_queryset(
+        ExeatCategory.objects.order_by("-is_active", "name"),
+        request,
+        page_parameter="exeat_categories_page",
+        per_page=10,
+    )
+    gate_assignments, _ = paginate_queryset(
+        GateDutyAssignment.objects.select_related("user", "approved_by").order_by("-starts_at"),
+        request,
+        page_parameter="gate_assignments_page",
+        per_page=10,
+    )
+    disciplinary_codes, _ = paginate_queryset(
+        DisciplinaryCode.objects.order_by("-is_active", "severity", "name"),
+        request,
+        page_parameter="disciplinary_codes_page",
+        per_page=10,
+    )
+    programmes, _ = paginate_queryset(
+        Programme.objects.order_by("name"),
+        request,
+        page_parameter="programmes_page",
+        per_page=10,
+    )
+    houses, _ = paginate_queryset(
+        House.objects.order_by("display_order", "name"),
+        request,
+        page_parameter="houses_page",
+        per_page=10,
+    )
+    dormitories, _ = paginate_queryset(
+        Dormitory.objects.select_related("house").order_by(
+            "house__display_order", "house__name", "name"
+        ),
+        request,
+        page_parameter="dormitories_page",
+        per_page=10,
+    )
+    rooms, _ = paginate_queryset(
+        DormitoryRoom.objects.select_related("dormitory", "dormitory__house").order_by(
+            "dormitory__house__name", "dormitory__name", "name"
+        ),
+        request,
+        page_parameter="rooms_page",
+        per_page=10,
+    )
+    classgroups, classgroups_query = paginate_queryset(
+        ClassGroup.objects.select_related("programme").order_by("name"),
+        request,
+        page_parameter="classes_page",
+        per_page=10,
+    )
+    staff_accounts, _ = paginate_queryset(
+        staff_accounts,
+        request,
+        page_parameter="staff_page",
+        per_page=10,
+    )
+    configuration_audit, _ = paginate_queryset(
+        ConfigurationAuditLog.objects.select_related("actor").order_by("-created_at"),
+        request,
+        page_parameter="audit_page",
+        per_page=10,
+    )
     context = {
         "academic_terms": academic_terms,
         "academic_years": academic_years,
+        "academic_periods": academic_periods,
+        "exeat_categories": exeat_categories,
+        "gate_assignments": gate_assignments,
+        "disciplinary_codes": disciplinary_codes,
+        "programmes": programmes,
+        "houses": houses,
+        "dormitories": dormitories,
+        "rooms": rooms,
+        "classgroups": classgroups,
+        "classgroups_query": classgroups_query,
+        "staff_accounts": staff_accounts,
+        "config_year_form": AcademicYearForm(),
+        "config_term_form": AcademicTermForm(),
+        "config_period_form": AcademicPeriodForm(),
+        "config_exeat_category_form": ExeatCategoryForm(),
+        "config_gate_assignment_form": GateDutyAssignmentForm(),
+        "config_disciplinary_code_form": DisciplinaryCodeForm(),
+        "config_programme_form": ProgrammeForm(),
+        "config_house_form": HouseForm(),
+        "config_dormitory_form": DormitoryForm(),
+        "config_room_form": DormitoryRoomForm(),
+        "config_classgroup_form": ClassGroupForm(),
+        "config_staff_form": StaffAccountForm(),
+        "config_operational_form": OperationalSettingsForm(instance=get_operational_settings()),
+        "config_school_identity_form": SchoolIdentityForm(instance=SchoolConfiguration.get_solo()),
+        "config_capacity_exception_form": DormitoryCapacityExceptionForm(),
+        "school_configuration": SchoolConfiguration.get_solo(),
         "active_academic_year": active_academic_year,
         "sms_enabled": sms_dispatch_enabled and SMSConfiguration.is_enabled(),
         "sms_dispatch_enabled": sms_dispatch_enabled,
@@ -5067,7 +5197,268 @@ def configuration_hub_view(request):
         ],
         "active_tab": "configuration",
     }
+    if (
+        request.htmx
+        and request.headers.get("HX-Target") == "#structure-panel-classgroups"
+    ):
+        return render(
+            request,
+            "core/config/partials/classgroups_panel.html",
+            context,
+        )
     return render(request, "core/config/hub.html", context)
+
+
+@login_required
+@role_required(StaffRole.ADMIN)
+@require_POST
+def delete_configuration_entity_view(request, entity, entity_id):
+    """Delete an unused tenant configuration record with relationship guards."""
+    entity_models = {
+        "year": AcademicYear,
+        "term": AcademicTerm,
+        "period": AcademicPeriod,
+        "programme": Programme,
+        "house": House,
+        "dormitory": Dormitory,
+        "room": DormitoryRoom,
+        "classgroup": ClassGroup,
+        "exeat_category": ExeatCategory,
+        "disciplinary_code": DisciplinaryCode,
+    }
+    if entity == "staff":
+        user_model = get_user_model()
+        user = get_object_or_404(user_model, pk=entity_id)
+        if user.pk == request.user.pk:
+            messages.error(request, "You cannot remove your own account here.")
+        elif user.is_superuser:
+            messages.error(request, "Superadmin accounts must be managed by a superadmin.")
+        else:
+            user.delete()
+            ConfigurationAuditLog.objects.create(
+                actor=request.user,
+                event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
+                description=f"Staff account removed: {user.get_full_name() or user.username}.",
+                details={"user_id": str(entity_id), "action": "remove", "entity": "staff"},
+            )
+            messages.success(request, "Staff account removed.")
+        return redirect("core:configuration")
+
+    if entity == "gate_assignment":
+        assignment = get_object_or_404(GateDutyAssignment, pk=entity_id)
+        if assignment.cancelled_at:
+            messages.info(request, "This gate duty assignment is already cancelled.")
+            return redirect("core:configuration")
+        assignment.cancelled_at = timezone.now()
+        assignment.cancelled_by = request.user
+        assignment.save()
+        AuditEvent.record(
+            actor=request.user,
+            action=AuditEvent.Action.GATE_DUTY_CHANGED,
+            target_type="GateDutyAssignment",
+            target_id=assignment.pk,
+            summary=f"Cancelled gate duty for {assignment.user} at {assignment.gate_name}.",
+        )
+        messages.success(request, "Gate duty assignment cancelled.")
+        return redirect("core:configuration")
+
+    if entity not in entity_models:
+        raise Http404("Unknown configuration section.")
+    instance = get_object_or_404(entity_models[entity], pk=entity_id)
+
+    blockers = []
+    if entity == "house":
+        dormitory_count = instance.dormitories.count()
+        student_count = instance.students.count()
+        if dormitory_count:
+            blockers.append(f"{dormitory_count} dormitor{'y' if dormitory_count == 1 else 'ies'}")
+        if student_count:
+            blockers.append(f"{student_count} assigned student(s)")
+    elif entity == "dormitory":
+        room_count = instance.rooms.count()
+        student_count = instance.boarders.count()
+        if room_count:
+            blockers.append(f"{room_count} room(s)")
+        if student_count:
+            blockers.append(f"{student_count} assigned student(s)")
+    elif entity == "room":
+        student_count = instance.students.count()
+        if student_count:
+            blockers.append(f"{student_count} assigned student(s)")
+    elif entity == "programme":
+        class_count = instance.classes.count()
+        student_count = instance.students.count()
+        if class_count:
+            blockers.append(f"{class_count} class group(s)")
+        if student_count:
+            blockers.append(f"{student_count} assigned student(s)")
+    elif entity == "classgroup":
+        student_count = instance.students.count()
+        if student_count:
+            blockers.append(f"{student_count} assigned student(s)")
+    elif entity == "year":
+        term_count = instance.terms.count()
+        period_count = instance.academic_periods.count()
+        if term_count:
+            blockers.append(f"{term_count} term(s)")
+        if period_count:
+            blockers.append(f"{period_count} calendar period(s)")
+        if instance.is_current:
+            blockers.append("the active academic year")
+    elif entity == "term":
+        period_count = instance.academic_periods.count()
+        if period_count:
+            blockers.append(f"{period_count} calendar period(s)")
+        if instance.is_current:
+            blockers.append("the active term")
+    elif entity == "exeat_category":
+        exeat_count = instance.exeats.count()
+        if exeat_count:
+            blockers.append(f"{exeat_count} exeat record(s)")
+
+    if blockers:
+        messages.error(
+            request,
+            f"Cannot remove this {entity.replace('classgroup', 'class group')}: it is used by {' and '.join(blockers)}.",
+        )
+        return redirect("core:configuration")
+
+    label = str(instance)
+    instance.delete()
+    ConfigurationAuditLog.objects.create(
+        actor=request.user,
+        event=ConfigurationAuditLog.Event.CONFIGURATION_ENTITY_CHANGED,
+        description=f"{entity.replace('classgroup', 'class group').title()} removed: {label}.",
+        details={"entity": entity, "entity_id": str(entity_id), "action": "remove"},
+    )
+    messages.success(request, f"{entity.replace('classgroup', 'class group').title()} removed.")
+    return redirect("core:configuration")
+
+
+@login_required
+@role_required(StaffRole.ADMIN)
+@require_POST
+def save_configuration_entity_view(request, entity, entity_id=None):
+    """Create or update a tenant configuration record without Django Admin."""
+    entity_forms = {
+        "year": (AcademicYear, AcademicYearForm),
+        "term": (AcademicTerm, AcademicTermForm),
+        "period": (AcademicPeriod, AcademicPeriodForm),
+        "programme": (Programme, ProgrammeForm),
+        "house": (House, HouseForm),
+        "dormitory": (Dormitory, DormitoryForm),
+        "room": (DormitoryRoom, DormitoryRoomForm),
+        "classgroup": (ClassGroup, ClassGroupForm),
+        "exeat_category": (ExeatCategory, ExeatCategoryForm),
+        "disciplinary_code": (DisciplinaryCode, DisciplinaryCodeForm),
+    }
+
+    if entity == "staff":
+        form = StaffAccountForm(request.POST)
+        if not form.is_valid():
+            for error in form.non_field_errors():
+                messages.error(request, error)
+            for field, errors in form.errors.items():
+                for error in errors:
+                    messages.error(request, f"{field.replace('_', ' ').title()}: {error}")
+            return redirect("core:configuration")
+
+        data = form.cleaned_data
+        user_model = get_user_model()
+        user = None
+        if entity_id:
+            user = get_object_or_404(user_model, pk=entity_id)
+        else:
+            if not data["password"]:
+                messages.error(request, "Add a starting password for the new staff account.")
+                return redirect("core:configuration")
+            user = user_model(
+                username=data["username"],
+                first_name=data["first_name"],
+                last_name=data["last_name"],
+                email=data["email"],
+            )
+        user.username = data["username"]
+        user.first_name = data["first_name"]
+        user.last_name = data["last_name"]
+        user.email = data["email"]
+        user.is_staff = True
+        user.is_active = data["is_active"]
+        if data["password"]:
+            user.set_password(data["password"])
+        elif entity_id is None:
+            user.set_unusable_password()
+        user.save()
+        profile, _created = UserProfile.objects.get_or_create(user=user)
+        profile.role = data["role"]
+        profile.phone_number = data["phone_number"]
+        profile.save(update_fields=["role", "phone_number", "updated_at"])
+        ConfigurationAuditLog.objects.create(
+            actor=request.user,
+            event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
+            description=f"Staff account updated: {user.get_full_name() or user.username}.",
+            details={"user_id": str(user.pk), "role": data["role"], "entity": "staff"},
+        )
+        messages.success(request, "Staff account saved.")
+        return redirect("core:configuration")
+
+    if entity == "gate_assignment":
+        instance = get_object_or_404(GateDutyAssignment, pk=entity_id) if entity_id else None
+        form = GateDutyAssignmentForm(request.POST, instance=instance)
+        form.instance.approved_by = request.user
+        if not form.is_valid():
+            for field, errors in form.errors.items():
+                for error in errors:
+                    messages.error(request, f"{field.replace('_', ' ').title()}: {error}")
+            return redirect("core:configuration")
+        assignment = form.save(commit=False)
+        assignment.approved_by = request.user
+        try:
+            assignment.save()
+        except ValidationError as error:
+            for message in error.messages:
+                messages.error(request, message)
+            return redirect("core:configuration")
+        AuditEvent.record(
+            actor=request.user,
+            action=AuditEvent.Action.GATE_DUTY_CHANGED,
+            target_type="GateDutyAssignment",
+            target_id=assignment.pk,
+            summary=f"Gate duty for {assignment.user} at {assignment.gate_name} saved.",
+        )
+        messages.success(request, "Gate duty assignment saved.")
+        return redirect("core:configuration")
+
+    if entity not in entity_forms:
+        raise Http404("Unknown configuration section.")
+    model, form_class = entity_forms[entity]
+    instance = get_object_or_404(model, pk=entity_id) if entity_id else None
+    form = form_class(request.POST, request.FILES, instance=instance)
+    if not form.is_valid():
+        for field, errors in form.errors.items():
+            for error in errors:
+                messages.error(request, f"{field.replace('_', ' ').title()}: {error}")
+        return redirect("core:configuration")
+
+    try:
+        saved = form.save()
+    except ValidationError as error:
+        for message in error.messages:
+            messages.error(request, message)
+        return redirect("core:configuration")
+
+    ConfigurationAuditLog.objects.create(
+        actor=request.user,
+        event=(
+            ConfigurationAuditLog.Event.ACADEMIC_TERM_CHANGED
+            if entity == "term"
+            else ConfigurationAuditLog.Event.CONFIGURATION_ENTITY_CHANGED
+        ),
+        description=f"{entity.replace('classgroup', 'class group').title()} saved: {saved}.",
+        details={"entity": entity, "entity_id": str(saved.pk), "action": "update" if entity_id else "create"},
+    )
+    messages.success(request, f"{entity.replace('classgroup', 'class group').title()} saved.")
+    return redirect("core:configuration")
 
 
 @login_required
@@ -5237,8 +5628,15 @@ def set_sms_enabled_view(request):
 @tenant_feature_required("student_id_cards")
 def create_student_id_export_view(request):
     """Queue a background export of all enrolled students' card images."""
-    layout = request.POST.get("layout", "crest").strip().lower()
-    image_format = request.POST.get("image_format", "PNG").strip().upper()
+    school_configuration = SchoolConfiguration.get_solo()
+    layout = request.POST.get(
+        "layout",
+        school_configuration.student_id_default_layout,
+    ).strip().lower()
+    image_format = request.POST.get(
+        "image_format",
+        school_configuration.student_id_default_format,
+    ).strip().upper()
 
     if layout not in {"classic", "crest", "modern"}:
         messages.error(request, "Choose a supported student ID card layout.")
@@ -5784,6 +6182,13 @@ def dormitory_capacity_exceptions_view(request):
                 ),
             )
             messages.success(request, "Time-bound capacity exception recorded.")
+            next_url = request.POST.get("next")
+            if next_url and url_has_allowed_host_and_scheme(
+                next_url,
+                allowed_hosts={request.get_host()},
+                require_https=request.is_secure(),
+            ):
+                return redirect(next_url)
             return redirect("core:dormitory_capacity_exceptions")
     now = timezone.now()
     exceptions = DormitoryCapacityException.objects.select_related(
@@ -5813,6 +6218,47 @@ def dormitory_capacity_exceptions_view(request):
 @login_required
 @role_required(StaffRole.ADMIN)
 @require_http_methods(["GET", "POST"])
+def school_identity_settings_view(request):
+    school_configuration = SchoolConfiguration.get_solo()
+    form = SchoolIdentityForm(
+        request.POST or None,
+        request.FILES or None,
+        instance=school_configuration,
+    )
+    if request.method == "POST" and form.is_valid():
+        previous = {
+            "name": school_configuration.name,
+            "short_name": school_configuration.short_name,
+            "address": school_configuration.address,
+            "contact_number": school_configuration.contact_number,
+            "logo": bool(school_configuration.logo),
+        }
+        identity = form.save()
+        changed = {
+            "name": identity.name,
+            "short_name": identity.short_name,
+            "address": identity.address,
+            "contact_number": identity.contact_number,
+            "logo": bool(identity.logo),
+        }
+        ConfigurationAuditLog.objects.create(
+            actor=request.user,
+            event=ConfigurationAuditLog.Event.SCHOOL_IDENTITY_CHANGED,
+            description="School identity settings updated.",
+            details={"previous": previous, "current": changed},
+        )
+        messages.success(request, "School identity updated.")
+        return redirect("core:configuration")
+    if request.method == "POST":
+        for field, errors in form.errors.items():
+            for error in errors:
+                messages.error(request, error if field == "__all__" else f"{form.fields[field].label}: {error}")
+    return redirect("core:configuration")
+
+
+@login_required
+@role_required(StaffRole.ADMIN)
+@require_http_methods(["GET", "POST"])
 def operational_settings_view(request):
     settings_instance = get_operational_settings()
     form = OperationalSettingsForm(
@@ -5828,7 +6274,7 @@ def operational_settings_view(request):
             form.add_error(None, error)
         else:
             messages.success(request, "Operational settings updated.")
-            return redirect("core:operational_settings")
+            return redirect("core:configuration")
     return render(
         request,
         "core/operations/settings.html",
