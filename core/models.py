@@ -289,9 +289,11 @@ class AcademicTerm(BaseModel):
 
 
 class AcademicPeriod(BaseModel):
-    """School calendar periods that constrain or permit exeat travel."""
+    """Unified school calendar periods, including terms and semesters."""
 
     class PeriodType(models.TextChoices):
+        TERM = "term", "Term"
+        SEMESTER = "semester", "Semester"
         MID_TERM_BREAK = "mid_term_break", "Mid-Term Break"
         INSTRUCTIONAL = "instructional", "Instructional / Class Period"
         EXAMINATION = "examination", "Examination Period"
@@ -324,6 +326,10 @@ class AcademicPeriod(BaseModel):
         default=AcademicTerm.LevelChoice.ALL,
     )
     is_active = models.BooleanField(default=True, db_index=True)
+    is_current = models.BooleanField(
+        default=False,
+        help_text="Use this period as the current term or semester.",
+    )
 
     class Meta:
         ordering = ["start_date", "name"]
@@ -339,6 +345,51 @@ class AcademicPeriod(BaseModel):
             raise ValidationError(
                 {"end_date": "Period end date must be on or after its start date."}
             )
+        if self.academic_year_id and self.start_date and self.end_date:
+            year = self.academic_year
+            if self.start_date < year.start_date or self.end_date > year.end_date:
+                raise ValidationError(
+                    "Period dates must fall within the selected academic year."
+                )
+        if (
+            self.pk is None
+            and self.period_type in {self.PeriodType.TERM, self.PeriodType.SEMESTER}
+            and AcademicPeriod.objects.filter(
+                academic_year=self.academic_year,
+                period_type=self.period_type,
+                name__iexact=self.name,
+                applies_to_level=self.applies_to_level,
+            ).exists()
+        ):
+            raise ValidationError(
+                {"name": "A period with this name and type already exists for this year and level."}
+            )
+        if (
+            self.period_type in {self.PeriodType.TERM, self.PeriodType.SEMESTER}
+            and self.is_current
+            and AcademicPeriod.objects.filter(
+                applies_to_level=self.applies_to_level,
+                period_type__in=[self.PeriodType.TERM, self.PeriodType.SEMESTER],
+                is_current=True,
+            ).exclude(pk=self.pk).exists()
+        ):
+            raise ValidationError(
+                {"is_current": "Another term or semester is already current for this school level."}
+            )
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            if (
+                self.period_type in {self.PeriodType.TERM, self.PeriodType.SEMESTER}
+                and self.is_current
+            ):
+                AcademicPeriod.objects.select_for_update().filter(
+                    applies_to_level=self.applies_to_level,
+                    period_type__in=[self.PeriodType.TERM, self.PeriodType.SEMESTER],
+                    is_current=True,
+                ).exclude(pk=self.pk).update(is_current=False)
+            self.full_clean()
+            super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.name} ({self.get_period_type_display()})"
@@ -2967,6 +3018,20 @@ class SchoolConfiguration(models.Model):
     logo = models.ImageField(upload_to=school_logo_upload_to, blank=True)
     address = models.TextField(blank=True)
     contact_number = models.CharField(max_length=30, blank=True)
+    student_id_default_layout = models.CharField(
+        max_length=10,
+        default="crest",
+        choices=(
+            ("classic", "Classic"),
+            ("crest", "Crest"),
+            ("modern", "Modern"),
+        ),
+    )
+    student_id_default_format = models.CharField(
+        max_length=4,
+        default="PNG",
+        choices=(("PNG", "PNG"), ("JPEG", "JPEG")),
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -2992,6 +3057,10 @@ class ConfigurationAuditLog(models.Model):
         ACTIVE_TERM_CHANGED = "active_term_changed", "Active academic term changed"
         ACTIVE_YEAR_CHANGED = "active_year_changed", "Active academic year changed"
         ACADEMIC_TERM_CHANGED = "academic_term_changed", "Academic term updated"
+        CONFIGURATION_ENTITY_CHANGED = (
+            "configuration_entity_changed",
+            "Configuration record changed",
+        )
         SMS_STATE_CHANGED = "sms_state_changed", "SMS notification state changed"
         SCHOOL_IDENTITY_CHANGED = "school_identity_changed", "School identity changed"
         STAFF_ROLE_CHANGED = "staff_role_changed", "Staff role changed"
@@ -3414,6 +3483,34 @@ class StudentIDExport(BaseModel):
         if not self.expires_at:
             self.expires_at = timezone.now() + timezone.timedelta(days=7)
         super().save(*args, **kwargs)
+
+
+class DisciplinaryCode(BaseModel):
+    """Tenant-configurable conduct category and suggested response."""
+
+    class Severity(models.TextChoices):
+        MINOR = "Minor", "Minor"
+        MAJOR = "Major", "Major"
+        CRITICAL = "Critical", "Critical"
+
+    code = models.CharField(max_length=30, unique=True)
+    name = models.CharField(max_length=120)
+    severity = models.CharField(
+        max_length=15,
+        choices=Severity.choices,
+        default=Severity.MINOR,
+    )
+    default_action = models.CharField(max_length=200, blank=True)
+    description = models.TextField(blank=True)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["severity", "name"]
+        verbose_name = "Disciplinary code"
+        verbose_name_plural = "Disciplinary codes"
+
+    def __str__(self):
+        return self.name
 
 
 class DisciplinaryRecord(BaseModel):

@@ -4,23 +4,23 @@
 
 {% block content %}
 <div class="space-y-5">
-  <header class="rounded-2xl border border-slate-200 bg-white/80 p-4 shadow-sm ring-1 ring-slate-200/70 backdrop-blur-sm sm:p-5">
+  <header class="rounded-2xl border border-slate-200 bg-white/80 p-4 shadow-sm ring-1 ring-slate-200/70 backdrop-blur-sm dark:border-slate-700 dark:bg-slate-900/80 dark:ring-slate-700/80 sm:p-5">
     <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
       <div class="space-y-2">
-        <span class="inline-flex items-center rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-brand-700">Parent messaging</span>
+        <span class="inline-flex items-center rounded-full border border-brand-200 bg-brand-50 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-brand-700 dark:border-brand-700/60 dark:bg-brand-950/60 dark:text-brand-200">Parent messaging</span>
         <div>
-          <h1 class="text-2xl font-bold tracking-tight text-slate-900">SMS Delivery &amp; Usage</h1>
-          <p class="mt-1 text-sm text-slate-500">
+          <h1 class="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">SMS Delivery &amp; Usage</h1>
+          <p class="mt-1 text-sm text-slate-500 dark:text-slate-300">
             {% if user_house_scope %}{{ user_house_scope.name }}{% else %}School-wide{% endif %} · Parent notification health
           </p>
         </div>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
-        <a href="{% url 'core:group_sms' %}" class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700">
+        <a href="{% url 'core:group_sms' %}" class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-100 dark:hover:border-brand-500 dark:hover:bg-brand-900/40 dark:hover:text-brand-200">
           Compose guardian group message
         </a>
-        <a href="{% url 'core:sms_opt_out' %}" class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50">
+        <a href="{% url 'core:sms_opt_out' %}" class="inline-flex items-center justify-center rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 transition hover:border-slate-300 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800/80 dark:text-slate-100 dark:hover:border-slate-500 dark:hover:bg-slate-700">
           SMS opt-out register
         </a>
       </div>

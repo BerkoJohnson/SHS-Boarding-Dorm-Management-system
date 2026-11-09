@@ -59,8 +59,7 @@
       </div>
       {% if request.user.is_superuser %}
         <div class="hidden gap-2 sm:flex">
-          <a href="/admin/core/house/" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Manage houses</a>
-          <a href="/admin/core/dormitory/" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Manage dorms</a>
+          <a href="{% url 'core:configuration' %}" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">Manage houses & dorms</a>
         </div>
       {% endif %}
     </div>
@@ -221,7 +220,7 @@
           <h3 class="font-semibold text-slate-800">No houses configured</h3>
           <p class="mt-1 text-sm text-slate-500">Create houses and dormitories to start tracking residential occupancy.</p>
           {% if request.user.is_superuser %}
-            <a href="/admin/core/house/" class="mt-4 inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Configure houses</a>
+            <a href="{% url 'core:configuration' %}" class="mt-4 inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Configure houses</a>
           {% endif %}
         </div>
       {% endfor %}

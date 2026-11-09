@@ -28,21 +28,34 @@
         <div class="text-sm text-rose-700" role="alert">{{ form.non_field_errors }}</div>
       {% endif %}
       <div class="grid gap-4 sm:grid-cols-2">
-        <div>
-          <label for="{{ form.phone_number.id_for_label }}" class="mb-1 block text-sm font-semibold text-slate-800">{{ form.phone_number.label }}</label>
-          {{ form.phone_number }}
-          {% for error in form.phone_number.errors %}<p class="mt-1 text-xs text-rose-700">{{ error }}</p>{% endfor %}
+        <div id="guardian-picker" class="space-y-2">
+          <label for="guardian-search" class="mb-1 block text-sm font-semibold text-slate-800">Search guardian</label>
+          <input id="guardian-search" type="text" autocomplete="off" placeholder="Type a guardian name or phone number" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500" />
+          <div id="guardian-select-wrapper" class="hidden">
+            <label for="{{ form.guardian.id_for_label }}" class="sr-only">Guardian</label>
+            {{ form.guardian }}
+            {% for error in form.guardian.errors %}<p class="mt-1 text-xs text-rose-700">{{ error }}</p>{% endfor %}
+          </div>
         </div>
+        <div id="guardian-selected-panel" class="hidden rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+          <p class="text-xs font-semibold uppercase tracking-wide text-emerald-800">Selected guardian</p>
+          <div class="mt-2 flex items-center justify-between gap-3">
+            <p id="guardian-selected-name" class="text-sm font-semibold text-slate-900"></p>
+            <button type="button" id="guardian-change-button" class="rounded-md border border-emerald-300 bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-100">Change</button>
+          </div>
+        </div>
+      </div>
+      <div class="grid gap-4 sm:grid-cols-1">
         <div>
-          <label for="{{ form.reason.id_for_label }}" class="mb-1 block text-sm font-semibold text-slate-800">{{ form.reason.label }}</label>
+          <label for="{{ form.reason.id_for_label }}" class="mb-1 block text-sm font-semibold text-slate-800">Reason</label>
           {{ form.reason }}
           {% for error in form.reason.errors %}<p class="mt-1 text-xs text-rose-700">{{ error }}</p>{% endfor %}
         </div>
       </div>
       <p class="text-xs text-slate-500">
-        Record the number the guardian actually objected to. Each number is
-        silenced on its own, so an alternate number keeps receiving messages
-        unless it is listed too.
+        Search by guardian name or phone number, then select the matching record.
+        The direct phone-number field remains available for legacy entries while the
+        guardian-based workflow is the preferred path.
       </p>
       <div class="flex flex-wrap items-center gap-3">
         <button type="button" data-save-draft data-draft-toast="true" class="rounded-md border border-slate-300 bg-slate-50 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100">Save draft</button>
@@ -94,4 +107,74 @@
 
   <a href="{% url 'core:sms_usage' %}" class="text-sm font-semibold text-brand-700 hover:text-brand-900">Back to SMS delivery report</a>
 </div>
+{% block extra_scripts %}
+<script>
+  document.addEventListener('DOMContentLoaded', function () {
+    const guardianSelect = document.getElementById('id_guardian');
+    const guardianSelectWrapper = document.getElementById('guardian-select-wrapper');
+    const guardianPicker = document.getElementById('guardian-picker');
+    const guardianSelectedPanel = document.getElementById('guardian-selected-panel');
+    const guardianSelectedName = document.getElementById('guardian-selected-name');
+    const guardianChangeButton = document.getElementById('guardian-change-button');
+    const searchInput = document.getElementById('guardian-search');
+    if (!guardianSelect || !guardianSelectWrapper || !guardianPicker || !guardianSelectedPanel || !guardianSelectedName || !searchInput || !guardianChangeButton) return;
+
+    const options = Array.from(guardianSelect.options);
+    const applyFilter = () => {
+      const query = searchInput.value.trim().toLowerCase();
+      let visibleCount = 0;
+      options.forEach(function (option) {
+        const optionText = (option.textContent || '').toLowerCase();
+        const show = !query || option.value === '' || optionText.includes(query);
+        option.hidden = !show;
+        if (show && option.value !== '') visibleCount += 1;
+      });
+      guardianSelect.size = Math.min(Math.max(visibleCount + 1, 5), 12);
+    };
+
+    const updateSelectedState = () => {
+      const selectedOption = guardianSelect.options[guardianSelect.selectedIndex];
+      const hasSelection = Boolean(guardianSelect.value);
+      const searchHasText = Boolean(searchInput.value.trim());
+
+      if (hasSelection && selectedOption) {
+        guardianSelectWrapper.classList.add('hidden');
+        guardianSelectedPanel.classList.remove('hidden');
+        guardianSelectedName.textContent = selectedOption.textContent.trim();
+        searchInput.value = '';
+      } else if (searchHasText) {
+        guardianSelectWrapper.classList.remove('hidden');
+        guardianSelectedPanel.classList.add('hidden');
+      } else {
+        guardianSelectWrapper.classList.add('hidden');
+        guardianSelectedPanel.classList.add('hidden');
+        searchInput.value = '';
+      }
+    };
+
+    searchInput.addEventListener('input', function () {
+      const query = searchInput.value.trim();
+      applyFilter();
+      if (query.length > 0) {
+        guardianSelectWrapper.classList.remove('hidden');
+        guardianSelectedPanel.classList.add('hidden');
+      } else if (!guardianSelect.value) {
+        guardianSelectWrapper.classList.add('hidden');
+        guardianSelectedPanel.classList.add('hidden');
+      }
+    });
+    guardianSelect.addEventListener('change', updateSelectedState);
+    guardianChangeButton.addEventListener('click', function () {
+      guardianSelect.value = '';
+      updateSelectedState();
+      searchInput.value = '';
+      guardianSelectWrapper.classList.remove('hidden');
+      guardianSelect.focus();
+      applyFilter();
+    });
+    applyFilter();
+    updateSelectedState();
+  });
+</script>
+{% endblock %}
 {% endblock %}

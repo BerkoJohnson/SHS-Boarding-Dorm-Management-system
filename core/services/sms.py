@@ -19,7 +19,10 @@ from core.models import (
     SMSDelivery,
     SchoolConfiguration,
 )
-from core.services.sms_optout import opted_out_numbers
+from core.services.sms_optout import (
+    guardian_has_active_student_link,
+    opted_out_numbers,
+)
 from tenancy.entitlements import quota_guard, sms_quota_allows
 
 logger = logging.getLogger(__name__)
@@ -115,6 +118,9 @@ def _guardian_recipients(exeat: Exeat) -> list[tuple[str, str, str]]:
         return []
 
     guardian = exeat.student.guardian
+    if not guardian_has_active_student_link(guardian):
+        return []
+
     recipients = []
     for label, number in (
         ("Guardian", guardian.phone_number),
@@ -396,6 +402,8 @@ def enqueue_secondary_guardian_fallback(delivery: SMSDelivery) -> SMSDelivery | 
     primary = exeat.student.guardian
     secondary = exeat.student.secondary_guardian
     if primary is None or secondary is None:
+        return None
+    if not guardian_has_active_student_link(primary) or not guardian_has_active_student_link(secondary):
         return None
     primary_phone = normalize_phone_number(primary.phone_number)
     secondary_phone = normalize_phone_number(secondary.phone_number)
