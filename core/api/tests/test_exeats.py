@@ -121,6 +121,79 @@ class ExeatLifecycleTests(TestCase):
         self.assertEqual(data["approved_by_name"], "hm")
         self.assertTrue(ExeatMovement.objects.filter(exeat_id=exeat["id"]).exists())
 
+    def test_bulk_approval_reports_approved_and_individually_reviewed_passes(self):
+        ordinary = self._create_exeat()
+        emergency = self._create_exeat(exeat_type=Exeat.ExeatType.EMERGENCY)
+
+        response = self._post(
+            "admin",
+            "/api/v1/exeats/bulk-approve/",
+            {"exeat_ids": [ordinary["id"], emergency["id"]]},
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["data"]
+        self.assertEqual(data["counts"]["approved"], 1)
+        self.assertEqual(data["counts"]["emergency_requires_individual_review"], 1)
+        self.assertEqual(data["requested"], 2)
+        self.assertEqual(
+            Exeat.objects.get(pk=ordinary["id"]).status,
+            Exeat.Status.APPROVED,
+        )
+        self.assertEqual(
+            Exeat.objects.get(pk=emergency["id"]).status,
+            Exeat.Status.PENDING,
+        )
+
+    def test_bulk_approval_validates_ids_and_batch_size(self):
+        invalid_id = self._post(
+            "admin",
+            "/api/v1/exeats/bulk-approve/",
+            {"exeat_ids": ["not-a-uuid"]},
+        )
+        oversized = self._post(
+            "admin",
+            "/api/v1/exeats/bulk-approve/",
+            {"exeat_ids": [str(self.student.pk)] * 101},
+        )
+
+        self.assertEqual(invalid_id.status_code, 400)
+        self.assertEqual(oversized.status_code, 400)
+
+    def test_review_queue_and_decision_are_available_by_review_id(self):
+        exeat_data = self._create_exeat("hm", exeat_type=Exeat.ExeatType.EMERGENCY)
+        review = ExeatReview.objects.create(
+            exeat_id=exeat_data["id"],
+            review_type=ExeatReview.ReviewType.EMERGENCY_OVERRIDE,
+            reason="Emergency travel",
+            authorized_by=self.admin,
+            due_at=timezone.now() + timedelta(days=1),
+        )
+        senior_token = self._token("senior")
+
+        queue = self.client.get(
+            "/api/v1/exeats/reviews/",
+            **auth(senior_token),
+        )
+        decision = self.client.post(
+            f"/api/v1/exeats/reviews/{review.pk}/decision/",
+            data=json.dumps({"outcome": ExeatReview.Outcome.UPHELD, "notes": "Reviewed"}),
+            content_type="application/json",
+            **auth(senior_token),
+        )
+
+        self.assertEqual(queue.status_code, 200, queue.content)
+        self.assertEqual(queue.json()["data"]["items"][0]["id"], str(review.pk))
+        self.assertEqual(
+            queue.json()["data"]["items"][0]["exeat"]["id"],
+            str(exeat_data["id"]),
+        )
+        self.assertEqual(decision.status_code, 200, decision.content)
+        self.assertEqual(
+            ExeatReview.objects.get(pk=review.pk).status,
+            ExeatReview.Status.REVIEWED,
+        )
+
     def test_other_house_housemaster_cannot_approve(self):
         exeat = self._create_exeat()
         response = self._post(

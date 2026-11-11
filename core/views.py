@@ -138,6 +138,7 @@ from .permissions import (
     EXEAT_APPROVAL_ROLES,
     EXEAT_CREATE_ROLES,
     CONDUCT_ROLES,
+    DISPUTE_ROLES,
     REPORT_ROLES,
     STUDENT_MANAGEMENT_ROLES,
     STUDENT_RECORD_ROLES,
@@ -188,6 +189,7 @@ from .services.student_import import (
     validate_student_roster,
 )
 from .services.student_id import make_qr_data_uri
+from .services.public_student_pass import public_student_pass_state
 from .services.exeat_workflow import (
     approve_exeat,
     approve_with_override,
@@ -1709,51 +1711,9 @@ def public_student_exeat_view(request, token):
     )
     if student.public_token_expired:
         raise Http404("This student ID link has expired.")
-    now = timezone.now()
-    active_exeat = (
-        student.exeats.filter(
-            status=Exeat.Status.APPROVED,
-        )
-        .filter(
-            Q(
-                expected_departure__lte=now,
-                expected_return__gt=now,
-            )
-            | Q(
-                movement__actual_departure__isnull=False,
-                movement__actual_return__isnull=True,
-            )
-            | Q(
-                reconciliation__outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
-            )
-        )
-        .exclude(movement__actual_return__isnull=False)
-        .exclude(
-            reconciliation__outcome__in=(
-                ExeatReconciliation.Outcome.UNUSED,
-                ExeatReconciliation.Outcome.RETURNED,
-            )
-        )
-        .order_by("-expected_departure", "-created_at", "-pk")
-        .first()
-    )
-    movement = (
-        ExeatMovement.objects.filter(exeat=active_exeat).first()
-        if active_exeat
-        else None
-    )
+    active_exeat, departure_recorded = public_student_pass_state(student)
     report_form = MovementConcernReportForm()
     report_submitted = False
-    departure_recorded = bool(
-        (movement and movement.actual_departure)
-        or (
-            active_exeat
-            and ExeatReconciliation.objects.filter(
-                exeat=active_exeat,
-                outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
-            ).exists()
-        )
-    )
     if request.method == "POST":
         try:
             rate_limited = is_rate_limited(
@@ -5991,7 +5951,6 @@ def late_return_incident_resolve_view(request, incident_pk):
     )
     form = LateReturnIncidentResolutionForm(
         request.POST or None,
-        instance=incident,
     )
     if request.method == "POST" and form.is_valid():
         try:
@@ -6317,13 +6276,6 @@ def notification_read_view(request, notification_pk):
     if notification.url:
         return redirect(notification.url)
     return redirect("core:notifications")
-
-
-DISPUTE_ROLES = (
-    StaffRole.ADMIN,
-    StaffRole.SENIOR_HOUSEMASTER,
-    StaffRole.HOUSEMASTER,
-)
 
 
 @login_required

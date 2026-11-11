@@ -1,7 +1,7 @@
 """Gate-side pass verification driven by a scanned card or typed identifier."""
 from __future__ import annotations
 
-from django.db.models import Q
+from django.db.models import BooleanField, F, Q, Value
 from django.utils import timezone
 
 from core.api.base import (
@@ -24,12 +24,15 @@ from core.api.serializers import (
 from core.api.views.students import _uuid_from_code
 from core.models import (
     AuditEvent,
+    AcademicYear,
     Exeat,
+    ExeatMovement,
     ExeatReconciliation,
     SMSDelivery,
+    StaffRole,
     Student,
 )
-from core.permissions import GATE_ROLES, can_log_gate_check
+from core.permissions import GATE_ROLES, can_log_gate_check, get_gate_house_scope
 from core.services.gate_movements import record_gate_departure, record_gate_return
 from core.services.late_returns import open_late_return_incident
 from core.services.sms import enqueue_exeat_event_sms
@@ -144,6 +147,239 @@ def _active_exeat(student):
         .filter(Q(movement__isnull=True) | Q(movement__actual_return__isnull=True))
         .order_by("-expected_departure", "-created_at")
         .first()
+    )
+
+
+def _overview_page(request, queryset, serialize, parameter):
+    try:
+        page = int(request.GET.get(parameter, 1))
+        page_size = int(request.GET.get("page_size", 25))
+    except (TypeError, ValueError):
+        raise APIError(
+            "invalid_pagination",
+            f"{parameter} and page_size must be positive integers.",
+        )
+    if page < 1 or page_size < 1 or page_size > 100:
+        raise APIError(
+            "invalid_pagination",
+            "Page must be positive and page_size must be between 1 and 100.",
+        )
+    total = queryset.count()
+    pages = (total + page_size - 1) // page_size if total else 0
+    offset = (page - 1) * page_size
+    return {
+        "items": [serialize(row) for row in queryset[offset : offset + page_size]],
+        "pagination": {
+            "page": page,
+            "page_size": page_size,
+            "total": total,
+            "pages": pages,
+            "has_next": page < pages,
+            "has_previous": page > 1 and total > 0,
+        },
+    }
+
+
+@api_endpoint(["GET"], roles=GATE_ROLES, features=("exeat_gate",))
+def overview(request):
+    """Return the gate-terminal's scoped presence, movement and queue summary."""
+    user = request.api_user
+    house_scope = get_gate_house_scope(user)
+    now = timezone.now()
+
+    active_movements = ExeatMovement.objects.filter(
+        actual_departure__isnull=False,
+        actual_return__isnull=True,
+    ).select_related("exeat", "exeat__student", "exeat__student__house")
+    active_reconciliations = ExeatReconciliation.objects.filter(
+        outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+        actual_return__isnull=True,
+    ).select_related("exeat", "exeat__student", "exeat__student__house")
+    if house_scope is not None:
+        active_movements = active_movements.filter(
+            exeat__student__house_id=house_scope.pk
+        )
+        active_reconciliations = active_reconciliations.filter(
+            exeat__student__house_id=house_scope.pk
+        )
+
+    currently_out_count = active_movements.count() + active_reconciliations.count()
+    overdue_count = (
+        active_movements.filter(exeat__expected_return__lte=now).count()
+        + active_reconciliations.filter(exeat__expected_return__lte=now).count()
+    )
+    boarders = Student.objects.exclude(
+        status=Student.EnrollmentStatus.COMPLETED
+    ).filter(residency=Student.ResidencyStatus.BOARDING)
+    if house_scope is not None:
+        boarders = boarders.filter(house_id=house_scope.pk)
+    total_boarders = boarders.count()
+
+    active_out = (
+        active_movements.order_by()
+        .values(
+            "exeat_id",
+            "actual_departure",
+            student_name=F("exeat__student__full_name"),
+            exeat_number=F("exeat__exeat_number"),
+            expected_return=F("exeat__expected_return"),
+            reconciled=Value(False, output_field=BooleanField()),
+        )
+    )
+    active_out_reconciliations = active_reconciliations.order_by().values(
+        "exeat_id",
+        "actual_departure",
+        student_name=F("exeat__student__full_name"),
+        exeat_number=F("exeat__exeat_number"),
+        expected_return=F("exeat__expected_return"),
+        reconciled=Value(True, output_field=BooleanField()),
+    )
+    active_out = active_out.union(active_out_reconciliations).order_by(
+        "actual_departure"
+    )
+
+    current_year = AcademicYear.objects.filter(is_current=True).first()
+    year_movements = ExeatMovement.objects.none()
+    year_departures = 0
+    year_returns = 0
+    gate_operations_are_personal = False
+    if current_year:
+        year_range = (current_year.start_date, current_year.end_date)
+        year_movements = ExeatMovement.objects.filter(
+            Q(actual_departure__date__range=year_range)
+            | Q(actual_return__date__range=year_range)
+        )
+        profile = getattr(user, "profile", None)
+        if profile and profile.role == StaffRole.GATE_OFFICER:
+            gate_operations_are_personal = True
+            officer_name = user.get_full_name() or user.get_username()
+            departure_actor = Q(departure_recorded_by_user=user) | Q(
+                departure_recorded_by=officer_name
+            )
+            return_actor = Q(return_recorded_by_user=user) | Q(
+                return_recorded_by=officer_name
+            )
+            year_departures = ExeatMovement.objects.filter(
+                departure_actor,
+                actual_departure__date__range=year_range,
+            ).count()
+            year_returns = ExeatMovement.objects.filter(
+                return_actor,
+                actual_return__date__range=year_range,
+            ).count()
+            year_movements = ExeatMovement.objects.filter(
+                Q(departure_actor, actual_departure__date__range=year_range)
+                | Q(return_actor, actual_return__date__range=year_range)
+            )
+        else:
+            year_departures = ExeatMovement.objects.filter(
+                actual_departure__date__range=year_range
+            ).count()
+            year_returns = ExeatMovement.objects.filter(
+                actual_return__date__range=year_range
+            ).count()
+
+    recent_movements = year_movements.filter(
+        actual_departure__isnull=False
+    ).select_related("exeat", "exeat__student", "exeat__student__house")
+    if house_scope is not None:
+        recent_movements = recent_movements.filter(
+            exeat__student__house_id=house_scope.pk
+        )
+    recent_movements = recent_movements.order_by("-updated_at")
+
+    awaiting_departures = Exeat.objects.filter(
+        status=Exeat.Status.APPROVED,
+        movement__actual_departure__isnull=True,
+        reconciliation__isnull=True,
+    ).select_related("student", "student__house", "student__dormitory", "movement")
+    if house_scope is not None:
+        awaiting_departures = awaiting_departures.filter(
+            student__house_id=house_scope.pk
+        )
+    awaiting_departures = awaiting_departures.order_by("-expected_departure")
+
+    def movement_payload(row):
+        return {
+            "exeat_id": str(row["exeat_id"]),
+            "exeat_number": row["exeat_number"],
+            "student_name": row["student_name"],
+            "actual_departure": iso(row["actual_departure"]),
+            "expected_return": iso(row["expected_return"]),
+            "is_overdue": bool(row["expected_return"] and row["expected_return"] <= now),
+            "reconciled": row["reconciled"],
+        }
+
+    def serialize_movement(row):
+        return {
+            "exeat_id": str(row.exeat_id),
+            "exeat_number": row.exeat.exeat_number,
+            "student_name": row.exeat.student.full_name,
+            "house": row.exeat.student.house.name if row.exeat.student.house_id else "",
+            "actual_departure": iso(row.actual_departure),
+            "actual_return": iso(row.actual_return),
+            "expected_return": iso(row.exeat.expected_return),
+            "is_overdue": row.is_overdue,
+        }
+
+    def serialize_awaiting(exeat):
+        return {
+            "id": str(exeat.pk),
+            "exeat_number": exeat.exeat_number,
+            "student": {
+                "id": str(exeat.student_id),
+                "full_name": exeat.student.full_name,
+                "admission_no": exeat.student.admission_no,
+                "house": exeat.student.house.name if exeat.student.house_id else "",
+                "dormitory": (
+                    exeat.student.dormitory.name
+                    if exeat.student.dormitory_id
+                    else ""
+                ),
+            },
+            "expected_departure": iso(exeat.expected_departure),
+            "expected_return": iso(exeat.expected_return),
+            "destination": exeat.destination,
+        }
+
+    active_out_payload = _overview_page(
+        request, active_out, movement_payload, "active_page"
+    )
+    # Add a discriminator to the union projection while preserving identical
+    # SQL column types on both sides.
+    recent_payload = _overview_page(
+        request, recent_movements, serialize_movement, "movement_page"
+    )
+    awaiting_payload = _overview_page(
+        request, awaiting_departures, serialize_awaiting, "awaiting_page"
+    )
+    return success(
+        request,
+        {
+            "summary": {
+                "total_boarders": total_boarders,
+                "currently_out": currently_out_count,
+                "overdue": overdue_count,
+                "in_campus": max(0, total_boarders - currently_out_count),
+                "awaiting_departure": awaiting_departures.count(),
+                "academic_year_departures": year_departures,
+                "academic_year_returns": year_returns,
+                "academic_year": (
+                    {
+                        "id": str(current_year.pk),
+                        "name": current_year.name,
+                        "start_date": iso(current_year.start_date),
+                        "end_date": iso(current_year.end_date),
+                    }
+                    if current_year
+                    else None
+                ),
+                "gate_operations_are_personal": gate_operations_are_personal,
+            },
+            "active_out": active_out_payload,
+            "recent_movements": recent_payload,
+            "awaiting_departures": awaiting_payload,
+        },
     )
 
 

@@ -6,7 +6,7 @@ from datetime import date
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError
-from django.db.models import Count, Q
+from django.db.models import Count, Prefetch, Q
 
 from core.api.base import (
     APIError,
@@ -30,9 +30,11 @@ from core.models import (
     Dormitory,
     Exeat,
     House,
+    RollCallAbsenceFollowUp,
     RollCallCorrection,
     RollCallEntry,
     RollCallSession,
+    StaffRole,
 )
 from core.permissions import (
     ADMIN_ROLES,
@@ -45,7 +47,9 @@ from core.services.roll_call import (
     complete_roll_call_session,
     create_roll_call_session,
     mark_all_present,
+    resolve_absence_follow_up,
     update_entry_status,
+    void_roll_call_session,
 )
 from core.services.roll_call_corrections import (
     RollCallCorrectionError,
@@ -139,7 +143,15 @@ def _entries_for(session):
             "student__house",
             "student__dormitory",
             "student__class_group",
-        ).order_by("student__full_name")
+        )
+        .prefetch_related(
+            Prefetch(
+                "absence_follow_ups",
+                queryset=RollCallAbsenceFollowUp.objects.order_by("-created_at"),
+                to_attr="_api_absence_follow_ups",
+            )
+        )
+        .order_by("student__full_name")
     )
     student_ids = [entry.student_id for entry in entries]
     active_ids = set(
@@ -149,6 +161,11 @@ def _entries_for(session):
     )
     for entry in entries:
         entry.student._has_active_exeat = entry.student_id in active_ids
+        entry._api_latest_absence_follow_up = (
+            entry._api_absence_follow_ups[0]
+            if entry._api_absence_follow_ups
+            else None
+        )
     return entries
 
 
@@ -419,6 +436,124 @@ def complete_session(request, session_id):
             "completed": True,
             "already_completed": already_completed,
             "session": roll_call_session_payload(session),
+        },
+    )
+
+
+@api_endpoint(["POST"], roles=ROLL_CALL_ROLES, features=("roll_call",))
+@idempotent
+def void_session(request, session_id):
+    user = request.api_user
+    is_admin = user.is_superuser or (
+        getattr(getattr(user, "profile", None), "role", None) == StaffRole.ADMIN
+    )
+    queryset = RollCallSession.objects.select_related("house", "conducted_by__user")
+    if not is_admin:
+        queryset = queryset.filter(
+            Q(created_by=user)
+            | Q(created_by__isnull=True, conducted_by__user=user)
+        )
+    house = get_house_scope(user)
+    if house is not None:
+        queryset = queryset.filter(house_id=house.pk)
+    session = queryset.filter(pk=session_id).first()
+    if session is None:
+        raise NotFound("That roll-call session was not found.")
+    voided = void_roll_call_session(session, actor=user)
+    return success(
+        request,
+        {
+            "voided": True,
+            "session": roll_call_session_payload(voided),
+        },
+    )
+
+
+def _absence_follow_up_payload(follow_up):
+    return {
+        "id": str(follow_up.pk),
+        "entry_id": str(follow_up.entry_id),
+        "session_id": str(follow_up.entry.session_id),
+        "status": follow_up.status,
+        "status_display": follow_up.get_status_display(),
+        "resolution_note": follow_up.resolution_note,
+        "resulting_status": follow_up.resulting_status,
+        "resolved_at": (
+            follow_up.resolved_at.isoformat() if follow_up.resolved_at else None
+        ),
+        "resolved_by": follow_up.resolved_by_display,
+    }
+
+
+@api_endpoint(["POST"], roles=ROLL_CALL_ROLES, features=("roll_call",))
+@idempotent
+def resolve_absence_follow_up_view(request, follow_up_id):
+    house = get_house_scope(request.api_user)
+    queryset = RollCallAbsenceFollowUp.objects.select_related(
+        "entry__session__house",
+        "entry__student",
+        "entry__student__house",
+        "entry__student__dormitory",
+        "entry__student__class_group",
+        "resolved_by",
+    )
+    if house is not None:
+        queryset = queryset.filter(entry__session__house_id=house.pk)
+    follow_up = queryset.filter(pk=follow_up_id).first()
+    if follow_up is None:
+        raise NotFound("That absence follow-up was not found.")
+
+    payload = parse_json(request)
+    allowed = {"resolution", "resulting_status", "resolution_note"}
+    unknown = set(payload) - allowed
+    if unknown:
+        raise APIError(
+            "validation_error",
+            "Remove unsupported absence follow-up fields.",
+            fields={
+                field: ["This field cannot be changed here."]
+                for field in sorted(unknown)
+            },
+        )
+    resolution = payload.get("resolution")
+    resolution_note = payload.get("resolution_note")
+    if not isinstance(resolution_note, str) or not resolution_note.strip():
+        raise APIError(
+            "validation_error",
+            "A resolution note is required.",
+            fields={"resolution_note": ["Enter a brief review note."]},
+        )
+    if len(resolution_note) > 1000:
+        raise APIError(
+            "validation_error",
+            "The resolution note is too long.",
+            fields={"resolution_note": ["Use no more than 1000 characters."]},
+        )
+    resulting_status = payload.get("resulting_status", "")
+    try:
+        conduct_record = resolve_absence_follow_up(
+            follow_up,
+            resolution,
+            request.api_user,
+            resolution_note,
+            resulting_status,
+            logged_by=getattr(request.api_user, "housemaster", None),
+        )
+    except ValueError as error:
+        raise Conflict(str(error), code="roll_call_state_error") from error
+
+    follow_up.refresh_from_db()
+    entry = follow_up.entry
+    entry.refresh_from_db()
+    entry._api_latest_absence_follow_up = follow_up
+    return success(
+        request,
+        {
+            "follow_up": _absence_follow_up_payload(follow_up),
+            "entry": roll_call_entry_payload(request, entry),
+            "conduct_record_id": (
+                str(conduct_record.pk) if conduct_record is not None else None
+            ),
         },
     )
 

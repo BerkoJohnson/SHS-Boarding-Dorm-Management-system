@@ -84,6 +84,9 @@ celerybeat-schedule
 .env.*
 !.env.example
 
+# local MCP config
+.mcp.json
+
 # virtualenv
 .venv
 venv/

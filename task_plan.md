@@ -1,10 +1,15 @@
-# Task plan — Guardian SMS: form scopes, tabs, disabled selects, paused-state guard
+# Task plan — Guardian SMS and mobile API parity
 
 > **State file, not a doc.** Trust entries here over re-exploring the codebase.
 > Update in place — never append a second copy of a section. One line beats a paragraph.
 > Re-verify a fact only if: its line anchor no longer matches, or `git status` shows edits you didn't make.
 
-**Updated:** 2026-11-05 · **Session:** 1 · **Branch:** staging/render-preview · **HEAD:** 28493b1
+**Updated:** 2026-11-10 · **Session:** 1 · **Branch:** staging/render-preview · **HEAD:** 28493b1
+
+The Guardian SMS task is complete. Section 10 records implementation and
+verification of school-workflow API parity; external client acceptance and
+capabilities absent from this repository remain explicit product/release
+boundaries, not silently claimed as complete.
 
 ## 1. Outcome
 - A senior account can message the guardians of a whole **form** (day students included) or of one form inside one house from
@@ -237,3 +242,282 @@ HEAD: `git worktree add ../shs-baseline HEAD --detach`, copy `.env` in, run with
   adding a scope means one dict entry, not a template edit. `decide_group_sms_campaign` must be handed
   `campaign.form`; without it every form campaign fails to approve, and only a test that actually approves one
   catches that.
+
+## 10. Planned task — update, improve, and complete the school API
+
+**Status:** in progress.
+**Working document:** [`docs/API_CONTRACT_GAP_ANALYSIS.md`](docs/API_CONTRACT_GAP_ANALYSIS.md).
+**API contract:** [`docs/API.md`](docs/API.md).
+
+### 10.1 Outcome and boundaries
+
+- Make the authenticated, tenant-bound `/api/v1/` interface sufficient for
+  every **approved school operational workflow** needed by the staff mobile
+  client, with documented behavior and web/API business-rule parity.
+- The API is a supported interface to shared services and policies, not a
+  second implementation of business logic. Preserve current roles,
+  house-scoping, tenant isolation, feature gates, audit behavior, and workflow
+  invariants.
+- Do not equate complete workflow coverage with an endpoint for every HTML
+  page. Classify HTMX/presentation-only routes separately from reusable
+  operations and JSON-capable reads/writes.
+- Exclude Django Admin, vendor marketing site, deployment/operator commands,
+  and a platform-operator API for tenant provisioning/billing/backups unless
+  separately approved. Keep platform APIs separate from tenant staff APIs.
+- Push delivery, signed QR/pass tokens, asynchronous exports, and expanded
+  student-card lifecycle metadata are optional, decision-gated work—not
+  assumed requirements.
+- **Do not overwrite this completed Guardian SMS plan.** Keep API tasks and
+  their evidence in this section and the linked API gap analysis.
+
+### 10.2 Baseline already present
+
+The API is mounted at `/api/v1/` and already includes authentication and
+onboarding, metadata/reference data, dashboard, student reads and allocation,
+exeat actions, gate verify/depart/return, roll call and corrections, push
+device registration, notifications, reports/exports, audit events, and SMS
+campaigns. These are starting points to verify—not proof that every associated
+web workflow is covered or behaviorally equivalent.
+
+The gap analysis records report-filter decisions, no push sender, no mobile
+gate-duty assignment routes, and optional card/token/export questions. The
+API already calls `can_log_gate_check()` for departure/return; do not duplicate
+that policy. V1 verification remains role/feature-gated without requiring an
+active duty assignment. Recheck relevant implementation and tests before
+treating older findings as current; do not duplicate already implemented
+routes or correction workflows.
+
+**Implementation progress (2026-11-10):** API routes were added for scoped
+conduct list/detail/create, dispute list/detail/create/decision, student
+registration/edit, roster-import preview/commit, and student progression
+preview/confirmation. These reuse existing
+forms/services, include audit/idempotency and upload validation, and are
+documented in `docs/API.md`. Gate-duty assignment create/list/cancel and
+house-scoped late-return list/detail/resolution now reuse existing models and
+resolution services. Dormitory capacity exception list/create now reuse the
+existing form and model validation, record the approver and audit event, and
+support idempotent creation. Focused conduct/dispute tests passed (8), and
+scheduled report subscription list/create/update/reactivate/deactivate now
+reuses the web form and scheduler, limits records and delivery to the
+authenticated staff member, and respects `REPORT_ROLES` and `advanced_reports`.
+The report subscription API plus existing web/service tests passed (12).
+Admin-only SMS opt-out list/record/revoke endpoints now reuse the existing form
+and service while returning only phone suffixes. The API plus opt-out web/service
+regressions passed (25); a missing phone-number field on the web form was also
+rendered so its existing manual entry and validation path works.
+Admin-only configuration endpoints now cover operational settings, SMS state,
+school identity, academic activation, and a fixed allowlist of reference/config
+entity CRUD with existing-form validation, audit attribution, and protected
+deletion. The focused API/entity tests, multipart logo-clear regression, and
+existing SMS switch guards passed (19). Django checks, migration drift check,
+Python compilation, and `git diff --check` passed.
+The existing boarding KPI, demographics, and SMS usage report services are now
+also exposed through role/feature-gated, house-scoped API routes. The combined
+configuration/entity/report API suite and SMS permission guards passed (28),
+and five existing report-service/web scope regressions passed. Django checks,
+migration drift check, Python compilation, and `git diff --check` passed.
+Public guardian consent now has a non-cacheable JSON preview/answer endpoint
+that applies the existing token, feature, and per-IP rate-limit rules. Roll-call
+session voiding and absence-follow-up resolution are exposed through the API,
+including retained evidence, audit, house scope, and confirmed-absence conduct
+creation. The combined guardian/roll-call/report API and existing web
+regressions passed (42).
+Public student-pass status and movement-concern reporting now have JSON
+endpoints sharing the existing pass-state query and report form. The status
+response excludes student identity, and public requests enforce the
+`student_id_cards` feature, expiry checks, non-cacheable/noindex headers, and
+per-IP POST throttling. Seven API tests and 14 existing student-card web tests
+passed together (21 total); the web test fixture was updated to create its
+required active academic calendar. API inventory, tenant-enabled verification,
+and client acceptance remain open.
+Admin-only student ID batch exports now have JSON create, status, and private
+download endpoints, reusing the existing background generator and storage.
+The API enforces the requesting-admin boundary, feature/role gates, expiry,
+idempotency, and queue-failure reporting. The combined student registry,
+export, public-pass, and card-web regression run passed all 70 tests.
+focused roster-import tests passed (6). Student progression preview/confirm
+tests passed (4); student registration/edit and gate API coverage passed in a
+52-test full student/gate run, followed by a focused duplicate-identifier edit
+test. One unrelated web progression regression failed:
+`core.test_student_progression.StudentProgressionTests.test_shs3_students_are_completed_after_year_end_only_once`
+did not find the completed student in the registry. A prior API/web run also
+reported an inactive-term fixture error in
+`core.tests.ConductViewTests.test_conduct_register_period_filter_scopes_records_and_stats`.
+`manage.py check`, `makemigrations --check --dry-run`, `compileall`, and
+`git diff --check` passed. All 12 focused operational API tests (gate duty,
+late returns, and capacity exceptions) and four existing capacity-exception
+web regression tests passed against an isolated PostgreSQL test database.
+`manage.py check`, `makemigrations --check --dry-run`, Python compilation of
+the operational and scheduled-report API files, and `git diff --check` passed.
+The unrelated web progression regression follow-up remains open; the API
+route-family inventory is now documented in the gap analysis.
+
+**Implementation progress (2026-11-10):** added exeat bulk approval and
+post-hoc review queue/decision routes, a gate-terminal overview, admin/senior
+housing occupancy, role-scoped global search, boarding-KPI export, and the
+roster CSV template. These now appear in `docs/API.md` and the gap analysis.
+The combined 54-test API run found a gate overview queryset alias conflict;
+the projection now selects its existing field directly. The overview test now
+records a movement under the authenticated Gate Officer, matching the web
+terminal's personal-history scope. All 14 gate API tests then passed with the
+isolated test database.
+
+**Implementation progress (2026-11-10):** closed the remaining route-comparison
+gaps by adding the administrator-only configuration audit report and completing
+SMS form/form-in-house campaign scopes, non-mutating recipient preview,
+paused-send guards, and emergency send/second-person review API routes. These
+reuse `get_configuration_audit()`, `GroupSMSForm`/`EmergencySMSForm`, and the
+existing group-SMS services. The API contract and gap analysis now document the
+routes and the `core/urls.py` route-family disposition. The 15-test mobile
+operations API suite passed; final focused audit/SMS tests (5) and the campaign
+administrator-permission test passed after the final behavior changes.
+`manage.py check`, `makemigrations --check --dry-run`, Python compilation, and
+`git diff --check` passed. The full API and tenant-isolation suites are verified
+below; mobile-client acceptance, representative-data performance, and approval
+of optional infrastructure exclusions remain open.
+
+**Verification completion (2026-11-10):** the entire `core.api.tests` package
+passed (257 tests) on an isolated PostgreSQL test database. The tenancy-enabled
+`tenancy.test_api_isolation` suite passed (3 tests) on a separate isolated
+database, including two-schema token/origin/logout isolation. The Django
+system check and migration drift check passed; no API test failures remain.
+Actual client acceptance, representative production-scale performance, and
+separately approved infrastructure outside the existing school workflows are
+not covered by local server tests.
+
+### 10.3 Tasks and dependencies
+
+Tasks are ordered by dependency. A task is complete only after its acceptance
+checks pass and evidence is recorded. Do not start a feature slice before the
+coverage inventory and affected product/security decisions are clear.
+
+- [ ] **A — Inventory and baseline coverage**
+  - **Do:** Compare `core/urls.py` with `core/api/urls.py`; classify each
+    school-facing web route as shared operation/read, API-covered workflow,
+    HTML-only presentation, operator/platform, obsolete, or unresolved.
+    Trace each in-scope workflow through views, forms, services, models,
+    permissions, features, side effects, and API tests.
+  - **Check candidate gaps:** student registration/import/promotion; conduct;
+    disputes; guardian exeat decisions; configuration/settings; and any
+    remaining report/demographics workflows.
+  - **Reconfirm implemented slices:** gate duty, late-return follow-up,
+    capacity exceptions, scheduled report subscriptions, and SMS opt-out;
+    compare each against its web workflow and retain its focused tests.
+  - **Files:** `core/urls.py`, `core/api/urls.py`, `core/api/views/`,
+    `core/api/tests/`, `docs/API.md`,
+    `docs/API_CONTRACT_GAP_ANALYSIS.md`.
+  - **Accept when:** every school route has an evidence-backed disposition;
+    each required workflow is marked `implemented`, `partial`, `missing`, or
+    `excluded`; missing work is prioritized with an owner and focused test
+    target.
+
+- [ ] **B — Confirm product scope and blocking policy decisions**
+  - **Do:** Confirm the first-client target, approved staff roles/workflows,
+    and whether “complete” means staff-mobile workflow parity or additional
+    third-party integrations. Resolve D2–D6 from the gap analysis only
+    for features that are accepted into scope: report filters, QR/pass token
+    lifecycle, push provider/SLA, card metadata, audit retention/immutability,
+    and gate-duty requirements for verification.
+  - **Accept when:** decisions are recorded in the API contract or an
+    architecture decision record; deferred capabilities have explicit
+    exclusions; no schema or provider design is based on an unstated
+    assumption.
+  - **Dependency:** A may proceed independently; B gates only the affected
+    feature slices.
+
+- [ ] **C — Close authorization and workflow-parity gaps**
+  - **Do:** Compare API and web authorization and transitions for role,
+    house, tenant, feature entitlement, active-calendar, state, and
+    approver rules. Retain the existing gate-duty enforcement and v1
+    verification policy. Ensure caller-supplied identity cannot
+    replace token-derived actor/requester/reviewer identity. Reuse shared
+    service/policy logic; make sensitive mutations atomic and idempotent
+    where retries could duplicate effects.
+  - **Verify:** Cross-role, cross-house, feature-disabled, and cross-tenant
+    tests; positive/negative gate-duty cases; audit and notification effects;
+    invalid-state and idempotent replay behavior. Check sensitive reads are
+    scoped before serialization.
+  - **Accept when:** API cannot widen the corresponding web permission or
+    tenant boundary; shared transitions preserve web behavior; regressions
+    are covered by focused tests.
+  - **Dependency:** A; B for gate-specific policy.
+
+- [ ] **D — Implement approved missing workflow slices**
+  - **Do:** Implement only the missing rows in A and accepted by B, one
+    bounded feature slice at a time. Priority order:
+    1. Student lifecycle: registration/edit, roster import preview/commit,
+       progression preview/confirmation, and required lifecycle actions.
+    2. Conduct incidents and disputes: scoped list/detail/create and
+       authorized review/resolution transitions.
+    3. Exeat/guardian workflows: complete the approved request/review/
+       confirmation/consent lifecycle without leaking decision secrets.
+    4. Operations: gate-duty assignments, late-return resolution, and
+       capacity exceptions where needed by the client.
+    5. Configuration: explicitly authorized reference/settings operations;
+       no arbitrary model CRUD.
+    6. Reports and messaging: accepted demographics/scheduled report,
+       filter, export, SMS campaign, paused-SMS, and opt-out workflows.
+  - **For each slice:** specify methods, payloads, response schema, role and
+    scope matrix, feature key, validation, state machine, errors, idempotency,
+    audit/notification effects, and migration/rollback needs before editing.
+    Validate uploads, size/type limits, and spreadsheet safety for import
+    paths.
+  - **Accept each slice when:** focused tests cover success, validation,
+    permission/scope denial, invalid transitions, replay/concurrency where
+    relevant, side effects, and tenant isolation; existing web tests for
+    shared behavior remain green.
+  - **Dependency:** A and C; B only for decisions that affect the slice.
+
+- [ ] **E — Implement optional infrastructure only if approved**
+  - **Do:** Separately design and implement push outbox/provider/retries,
+    signed or expiring pass tokens, card issuance/reissue metadata, or
+    asynchronous export jobs only when approved in B and operational
+    prerequisites are available.
+  - **Accept when:** design includes migration/backfill/rollback, tenant
+    credential or data boundaries, retention, failure/retry behavior, and
+    client contract; feature-specific tests pass. Otherwise record as
+    explicitly deferred rather than presenting registration or metadata as
+    delivered functionality.
+  - **Dependency:** B and relevant infrastructure/credentials; independent
+    of unrelated D slices.
+
+- [ ] **F — Keep and validate the contract**
+  - **Do:** Update `docs/API.md` in every endpoint change. Document methods,
+    auth, roles, scoping, entitlements, filters/order, pagination, errors,
+    idempotency, uploads, side effects, and known limitations. Decide whether
+    to maintain OpenAPI based on existing client/tooling needs; do not add a
+    generator dependency without approval.
+  - **Verify:** Contract examples match actual API responses and tests;
+    unknown `/api/` paths return JSON; versioned behavior is not silently
+    broken.
+  - **Accept when:** a client can implement every accepted workflow from the
+    docs without relying on undocumented behavior.
+  - **Dependency:** update continuously with C–E; final check follows D.
+
+- [ ] **G — Tenant-aware client and release verification**
+  - **Do:** Run focused API tests and relevant web regressions; then API suites
+    with tenancy disabled and enabled; exercise the actual client against a
+    tenant test environment for login/refresh/revocation, permissions,
+    workflows, retries, uploads, and offline behavior where applicable.
+    Check pagination/performance on representative data and feature-disabled
+    behavior. Record deployment and rollback instructions for migrations.
+  - **Test DB caution:** Follow §6–7. Use a uniquely named scratch PostgreSQL
+    test database/settings module outside the repository; do not run
+    destructive test setup against shared `test_schoolsystem_core` or
+    `test_schoolsystem_tenancy`. Run the narrowest selectors first and do not
+    use `--parallel` for core.
+  - **Accept when:** every matrix row is client-verified or explicitly
+    excluded with approval; authorization, tenant-isolation, relevant web
+    regressions, and API contract checks pass; no accepted workflow depends
+    on undocumented API behavior.
+  - **Dependency:** C–F for all accepted feature slices.
+
+### 10.4 Completion definition
+
+The API is complete for the agreed system scope—not necessarily for every
+screen—when every approved school operational workflow in the coverage matrix
+is implemented and client-verified, or explicitly excluded by product-owner
+decision; there are no known critical API/web authorization or business-rule
+divergences; tenant isolation is tested; and `docs/API.md` matches the shipped
+contract. Platform-operator, vendor website, and deferred optional
+infrastructure remain outside that claim.

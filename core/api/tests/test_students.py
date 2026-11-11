@@ -1,5 +1,6 @@
 import json
 import tempfile
+import uuid
 from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
@@ -30,6 +31,8 @@ from core.models import (
     Exeat,
     Programme,
     StaffRole,
+    Student,
+    StudentProgressionRecord,
 )
 
 
@@ -43,6 +46,7 @@ class StudentAccessTests(TestCase):
             end_date=date(2026, 12, 31),
             is_current=True,
         )
+        self.academic_year = year
         AcademicTerm.objects.create(
             academic_year=year,
             term=AcademicTerm.TermChoice.TERM_1,
@@ -157,6 +161,526 @@ class StudentAccessTests(TestCase):
         self.assertEqual(data["house"]["name"], "House A")
         self.assertIn("recent_exeats", data)
         self.assertTrue(data["photo_url"] is None)
+
+    def test_admin_can_register_student_with_guardian_and_audit(self):
+        token = self._token("admin")
+        response = self.client.post(
+            "/api/v1/students/register/",
+            data=json.dumps(
+                {
+                    "admission_no": "ADM-NEW",
+                    "index_number": "IDX-NEW",
+                    "full_name": "New Student",
+                    "gender": "male",
+                    "programme": str(self.programme.pk),
+                    "residency": "Boarding",
+                    "house": str(self.house_a.pk),
+                    "dormitory": str(self.dormitory.pk),
+                    "room": str(self.room.pk),
+                    "status": "Enrolled",
+                    "guardian_name": "New Guardian",
+                    "guardian_phone": "+233200000333",
+                }
+            ),
+            content_type="application/json",
+            **auth(token),
+            HTTP_IDEMPOTENCY_KEY="register-adm-new",
+        )
+
+        self.assertEqual(response.status_code, 201, response.content)
+        student = Student.objects.get(admission_no="ADM-NEW")
+        self.assertEqual(student.guardian.full_name, "New Guardian")
+        event = AuditEvent.objects.get(
+            target_type="Student",
+            target_id=str(student.pk),
+            metadata__source="mobile_student_registration",
+        )
+        self.assertEqual(event.actor.get_username(), "admin")
+        self.assertEqual(response.json()["data"]["id"], str(student.pk))
+
+        replay = self.client.post(
+            "/api/v1/students/register/",
+            data=json.dumps(
+                {
+                    "admission_no": "ADM-NEW",
+                    "index_number": "IDX-NEW",
+                    "full_name": "New Student",
+                    "gender": "male",
+                    "programme": str(self.programme.pk),
+                    "residency": "Boarding",
+                    "house": str(self.house_a.pk),
+                    "dormitory": str(self.dormitory.pk),
+                    "room": str(self.room.pk),
+                    "status": "Enrolled",
+                    "guardian_name": "New Guardian",
+                    "guardian_phone": "+233200000333",
+                }
+            ),
+            content_type="application/json",
+            **auth(token),
+            HTTP_IDEMPOTENCY_KEY="register-adm-new",
+        )
+        self.assertEqual(replay.status_code, 201)
+        self.assertEqual(replay["Idempotent-Replayed"], "true")
+        self.assertEqual(Student.objects.filter(admission_no="ADM-NEW").count(), 1)
+
+    def test_housemaster_cannot_register_students(self):
+        response = self.client.post(
+            "/api/v1/students/register/",
+            data=json.dumps({}),
+            content_type="application/json",
+            **auth(self._token("hm-a")),
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_admin_can_partially_update_student_and_preserve_omitted_fields(self):
+        token = self._token("admin")
+        response = self.client.post(
+            f"/api/v1/students/{self.student_a1.pk}/edit/",
+            data=json.dumps({"full_name": "Updated Student Name"}),
+            content_type="application/json",
+            **auth(token),
+            HTTP_IDEMPOTENCY_KEY="edit-adm-001",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.student_a1.refresh_from_db()
+        self.assertEqual(self.student_a1.full_name, "Updated Student Name")
+        self.assertEqual(self.student_a1.admission_no, "ADM-001")
+        self.assertEqual(self.student_a1.guardian_id, self.guardian.pk)
+        self.assertEqual(self.student_a1.class_group_id, self.class_group.pk)
+
+        event = AuditEvent.objects.get(
+            target_type="Student",
+            target_id=str(self.student_a1.pk),
+            metadata__source="mobile_student_edit",
+        )
+        self.assertEqual(event.before["full_name"], "Kofi Mensah")
+        self.assertEqual(event.after["full_name"], "Updated Student Name")
+
+        replay = self.client.post(
+            f"/api/v1/students/{self.student_a1.pk}/edit/",
+            data=json.dumps({"full_name": "Updated Student Name"}),
+            content_type="application/json",
+            **auth(token),
+            HTTP_IDEMPOTENCY_KEY="edit-adm-001",
+        )
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay["Idempotent-Replayed"], "true")
+        self.assertEqual(
+            AuditEvent.objects.filter(
+                target_type="Student",
+                target_id=str(self.student_a1.pk),
+                metadata__source="mobile_student_edit",
+            ).count(),
+            1,
+        )
+
+    def test_housemaster_cannot_edit_student_records(self):
+        response = self.client.post(
+            f"/api/v1/students/{self.student_a1.pk}/edit/",
+            data=json.dumps({"full_name": "Unauthorized Edit"}),
+            content_type="application/json",
+            **auth(self._token("hm-a")),
+        )
+        self.assertEqual(response.status_code, 403)
+        self.student_a1.refresh_from_db()
+        self.assertEqual(self.student_a1.full_name, "Kofi Mensah")
+
+    def test_student_edit_returns_not_found_for_unknown_record(self):
+        response = self.client.post(
+            f"/api/v1/students/{uuid.uuid4()}/edit/",
+            data=json.dumps({"full_name": "Unknown Student"}),
+            content_type="application/json",
+            **auth(self._token("admin")),
+        )
+        self.assertEqual(response.status_code, 404)
+
+    def test_student_edit_rejects_an_identifier_used_by_another_student(self):
+        response = self.client.post(
+            f"/api/v1/students/{self.student_a2.pk}/edit/",
+            data=json.dumps({"admission_no": self.student_a1.admission_no}),
+            content_type="application/json",
+            **auth(self._token("admin")),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("admission_no", response.json()["error"]["fields"])
+        self.student_a2.refresh_from_db()
+        self.assertEqual(self.student_a2.admission_no, "ADM-002")
+
+    def test_registration_rejects_duplicate_student_identifiers(self):
+        response = self.client.post(
+            "/api/v1/students/register/",
+            data=json.dumps(
+                {
+                    "admission_no": self.student_a1.admission_no,
+                    "index_number": "IDX-DUPLICATE",
+                    "full_name": "Duplicate Student",
+                    "gender": "male",
+                    "programme": str(self.programme.pk),
+                    "residency": "Day",
+                    "status": "Enrolled",
+                }
+            ),
+            content_type="application/json",
+            **auth(self._token("admin")),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("admission_no", response.json()["error"]["fields"])
+        self.assertEqual(
+            Student.objects.filter(full_name="Duplicate Student").count(), 0
+        )
+
+    @override_settings(API_MAX_UPLOAD_BYTES=10)
+    def test_registration_rejects_photo_above_api_upload_limit(self):
+        response = self.client.post(
+            "/api/v1/students/register/",
+            data={
+                "photo": SimpleUploadedFile(
+                    "student.jpg", b"x" * 11, content_type="image/jpeg"
+                )
+            },
+            **auth(self._token("admin")),
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json()["error"]["code"], "upload_too_large")
+        self.assertIn("photo", response.json()["error"]["fields"])
+
+    def test_roster_import_requires_preview_and_commits_idempotently(self):
+        roster = (
+            "Admission No,Index Number,Full Name,Gender,Programme,Residency,Status\n"
+            "ROSTER-001,IDX-ROSTER-001,Imported Student,male,General Science,Day,Enrolled\n"
+        ).encode()
+        token = self._token("admin")
+        preview = self.client.post(
+            "/api/v1/students/import/preview/",
+            data={
+                "roster_file": SimpleUploadedFile(
+                    "students.csv", roster, content_type="text/csv"
+                )
+            },
+            **auth(token),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        preview_data = preview.json()["data"]
+        self.assertTrue(preview_data["valid"], preview_data["errors"])
+        self.assertEqual(preview_data["row_count"], 1)
+
+        commit_data = {
+            "preview_token": preview_data["preview_token"],
+            "roster_file": SimpleUploadedFile(
+                "students.csv", roster, content_type="text/csv"
+            ),
+        }
+        committed = self.client.post(
+            "/api/v1/students/import/commit/",
+            data=commit_data,
+            **auth(token),
+            HTTP_IDEMPOTENCY_KEY="roster-import-001",
+        )
+        self.assertEqual(committed.status_code, 201, committed.content)
+        self.assertEqual(committed.json()["data"]["imported_count"], 1)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                target_type="StudentRosterImport",
+                metadata__source="mobile_roster_import",
+            ).exists()
+        )
+
+        replay = self.client.post(
+            "/api/v1/students/import/commit/",
+            data={
+                "preview_token": preview_data["preview_token"],
+                "roster_file": SimpleUploadedFile(
+                    "students.csv", roster, content_type="text/csv"
+                ),
+            },
+            **auth(token),
+            HTTP_IDEMPOTENCY_KEY="roster-import-001",
+        )
+        self.assertEqual(replay.status_code, 201)
+        self.assertEqual(replay["Idempotent-Replayed"], "true")
+        self.assertEqual(Student.objects.filter(admission_no="ROSTER-001").count(), 1)
+
+    def test_roster_import_template_is_downloadable_for_student_managers(self):
+        response = self.client.get(
+            "/api/v1/students/import/template/",
+            **auth(self._token("admin")),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "text/csv; charset=utf-8")
+        self.assertIn("attachment", response["Content-Disposition"])
+        self.assertTrue(response.content.startswith(b"Admission No.,Index Number"))
+
+    def test_roster_import_rejects_a_file_that_differs_from_preview(self):
+        token = self._token("admin")
+        preview = self.client.post(
+            "/api/v1/students/import/preview/",
+            data={
+                "roster_file": SimpleUploadedFile(
+                    "students.csv",
+                    (
+                        "Admission No,Index Number,Full Name,Gender,Programme,Residency,Status\n"
+                        "ROSTER-002,IDX-ROSTER-002,Preview Student,male,General Science,Day,Enrolled\n"
+                    ).encode(),
+                    content_type="text/csv",
+                )
+            },
+            **auth(token),
+        )
+        preview_token = preview.json()["data"]["preview_token"]
+        changed_file = (
+            "Admission No,Index Number,Full Name,Gender,Programme,Residency,Status\n"
+            "ROSTER-003,IDX-ROSTER-003,Changed Student,male,General Science,Day,Enrolled\n"
+        ).encode()
+        response = self.client.post(
+            "/api/v1/students/import/commit/",
+            data={
+                "preview_token": preview_token,
+                "roster_file": SimpleUploadedFile(
+                    "students.csv", changed_file, content_type="text/csv"
+                ),
+            },
+            **auth(token),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()["error"]["code"], "import_preview_invalid"
+        )
+        self.assertFalse(Student.objects.filter(admission_no="ROSTER-003").exists())
+
+    def test_roster_import_preview_reports_invalid_file_without_a_commit_token(self):
+        response = self.client.post(
+            "/api/v1/students/import/preview/",
+            data={
+                "roster_file": SimpleUploadedFile(
+                    "students.csv",
+                    b"Name,Gender\nIncomplete Student,male\n",
+                    content_type="text/csv",
+                )
+            },
+            **auth(self._token("admin")),
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["data"]
+        self.assertFalse(data["valid"])
+        self.assertGreater(data["error_count"], 0)
+        self.assertNotIn("preview_token", data)
+
+    def test_roster_import_is_limited_to_student_managers(self):
+        token = self._token("hm-a")
+        for endpoint in (
+            "/api/v1/students/import/preview/",
+            "/api/v1/students/import/commit/",
+        ):
+            response = self.client.post(
+                endpoint,
+                data={},
+                **auth(token),
+            )
+            self.assertEqual(response.status_code, 403, response.content)
+
+    @override_settings(API_MAX_UPLOAD_BYTES=10)
+    def test_roster_import_rejects_files_over_the_api_upload_limit(self):
+        response = self.client.post(
+            "/api/v1/students/import/preview/",
+            data={
+                "roster_file": SimpleUploadedFile(
+                    "students.csv", b"x" * 11, content_type="text/csv"
+                )
+            },
+            **auth(self._token("admin")),
+        )
+        self.assertEqual(response.status_code, 413)
+        self.assertEqual(response.json()["error"]["code"], "upload_too_large")
+
+    def test_roster_preview_token_is_bound_to_the_authorized_user(self):
+        create_staff("senior", role=StaffRole.SENIOR_HOUSEMASTER)
+        roster = (
+            "Admission No,Index Number,Full Name,Gender,Programme,Residency\n"
+            "ROSTER-004,IDX-ROSTER-004,Bound Student,male,General Science,Day\n"
+        ).encode()
+        preview = self.client.post(
+            "/api/v1/students/import/preview/",
+            data={
+                "roster_file": SimpleUploadedFile(
+                    "students.csv", roster, content_type="text/csv"
+                )
+            },
+            **auth(self._token("admin")),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        preview_data = preview.json()["data"]
+        self.assertTrue(preview_data["valid"], preview_data["errors"])
+        preview_token = preview_data["preview_token"]
+        response = self.client.post(
+            "/api/v1/students/import/commit/",
+            data={
+                "preview_token": preview_token,
+                "roster_file": SimpleUploadedFile(
+                    "students.csv", roster, content_type="text/csv"
+                ),
+            },
+            **auth(self._token("senior")),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()["error"]["code"], "import_preview_invalid"
+        )
+        self.assertFalse(Student.objects.filter(admission_no="ROSTER-004").exists())
+
+    def test_progression_preview_and_confirmation_are_idempotent_and_audited(self):
+        target_class = ClassGroup.objects.create(
+            name="3A1", programme=self.programme
+        )
+        token = self._token("admin")
+        payload = {
+            "academic_year": str(self.academic_year.pk),
+            "source_class": str(self.class_group.pk),
+            "target_class": str(target_class.pk),
+        }
+        preview = self.client.post(
+            "/api/v1/students/progression/preview/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            **auth(token),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        preview_data = preview.json()["data"]
+        self.assertEqual(preview_data["student_count"], 1)
+        self.assertEqual(
+            preview_data["students"][0]["id"], str(self.student_a1.pk)
+        )
+
+        confirmation_payload = {
+            **payload,
+            "preview_token": preview_data["preview_token"],
+        }
+        confirmed = self.client.post(
+            "/api/v1/students/progression/confirm/",
+            data=json.dumps(confirmation_payload),
+            content_type="application/json",
+            **auth(token),
+            HTTP_IDEMPOTENCY_KEY="progression-class-2a1",
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        self.assertEqual(confirmed.json()["data"]["promoted_count"], 1)
+        self.student_a1.refresh_from_db()
+        self.assertEqual(self.student_a1.class_group_id, target_class.pk)
+        self.assertEqual(
+            StudentProgressionRecord.objects.filter(
+                student=self.student_a1,
+                academic_year=self.academic_year,
+                event=StudentProgressionRecord.Event.PROMOTED,
+            ).count(),
+            1,
+        )
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                target_type="StudentCohort",
+                metadata__source="mobile_student_progression",
+            ).exists()
+        )
+
+        replay = self.client.post(
+            "/api/v1/students/progression/confirm/",
+            data=json.dumps(confirmation_payload),
+            content_type="application/json",
+            **auth(token),
+            HTTP_IDEMPOTENCY_KEY="progression-class-2a1",
+        )
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay["Idempotent-Replayed"], "true")
+        self.assertEqual(StudentProgressionRecord.objects.count(), 1)
+
+    def test_progression_confirmation_rejects_a_changed_cohort(self):
+        target_class = ClassGroup.objects.create(
+            name="3A1", programme=self.programme
+        )
+        token = self._token("admin")
+        payload = {
+            "academic_year": str(self.academic_year.pk),
+            "source_class": str(self.class_group.pk),
+            "target_class": str(target_class.pk),
+        }
+        preview = self.client.post(
+            "/api/v1/students/progression/preview/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            **auth(token),
+        )
+        self.assertEqual(preview.status_code, 200, preview.content)
+        self.student_a2.class_group = self.class_group
+        self.student_a2.save(update_fields=["class_group", "updated_at"])
+
+        response = self.client.post(
+            "/api/v1/students/progression/confirm/",
+            data=json.dumps(
+                {
+                    **payload,
+                    "preview_token": preview.json()["data"]["preview_token"],
+                }
+            ),
+            content_type="application/json",
+            **auth(token),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()["error"]["code"], "student_progression_conflict"
+        )
+        self.student_a1.refresh_from_db()
+        self.student_a2.refresh_from_db()
+        self.assertEqual(self.student_a1.class_group_id, self.class_group.pk)
+        self.assertEqual(self.student_a2.class_group_id, self.class_group.pk)
+        self.assertFalse(StudentProgressionRecord.objects.exists())
+
+    def test_progression_preview_token_is_bound_to_the_authorized_user(self):
+        create_staff("senior", role=StaffRole.SENIOR_HOUSEMASTER)
+        target_class = ClassGroup.objects.create(
+            name="3A1", programme=self.programme
+        )
+        payload = {
+            "academic_year": str(self.academic_year.pk),
+            "source_class": str(self.class_group.pk),
+            "target_class": str(target_class.pk),
+        }
+        preview = self.client.post(
+            "/api/v1/students/progression/preview/",
+            data=json.dumps(payload),
+            content_type="application/json",
+            **auth(self._token("admin")),
+        )
+        response = self.client.post(
+            "/api/v1/students/progression/confirm/",
+            data=json.dumps(
+                {
+                    **payload,
+                    "preview_token": preview.json()["data"]["preview_token"],
+                }
+            ),
+            content_type="application/json",
+            **auth(self._token("senior")),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(
+            response.json()["error"]["code"], "promotion_preview_invalid"
+        )
+        self.assertFalse(StudentProgressionRecord.objects.exists())
+
+    def test_progression_endpoints_are_restricted_to_student_managers(self):
+        token = self._token("hm-a")
+        payload = json.dumps({})
+        for endpoint in (
+            "/api/v1/students/progression/preview/",
+            "/api/v1/students/progression/confirm/",
+        ):
+            response = self.client.post(
+                endpoint,
+                data=payload,
+                content_type="application/json",
+                **auth(token),
+            )
+            self.assertEqual(response.status_code, 403, response.content)
 
     def test_admin_can_reassign_boarding_student_to_an_available_room(self):
         next_room = DormitoryRoom.objects.create(
@@ -375,6 +899,88 @@ class StudentAccessTests(TestCase):
         data = response.json()["data"]
         self.assertEqual(data["houses"][0]["name"], "House A")
         self.assertEqual(data["guardians"][0]["phone_number"], "+233200000222")
+
+    def test_registration_options_match_dependent_web_choices(self):
+        token = self._token("admin")
+        unassigned_class = ClassGroup.objects.create(name="Shared Class")
+        ClassGroup.objects.create(
+            name="Other Class",
+            programme=Programme.objects.create(name="General Arts"),
+        )
+
+        classes = self.client.get(
+            f"/api/v1/students/registration-options/?type=class_groups"
+            f"&programme_id={self.programme.pk}",
+            **auth(token),
+        )
+        self.assertEqual(classes.status_code, 200, classes.content)
+        class_ids = {row["id"] for row in classes.json()["data"]["results"]}
+        self.assertEqual(
+            class_ids,
+            {str(self.class_group.pk), str(unassigned_class.pk)},
+        )
+
+        Dormitory.objects.create(
+            house=self.house_a,
+            name="A Girl Block",
+            gender=Dormitory.GenderBlock.FEMALE,
+        )
+        dormitories = self.client.get(
+            f"/api/v1/students/registration-options/?type=dormitories"
+            f"&house_id={self.house_a.pk}&gender=male",
+            **auth(token),
+        )
+        self.assertEqual(dormitories.status_code, 200, dormitories.content)
+        self.assertEqual(
+            [row["name"] for row in dormitories.json()["data"]["results"]],
+            ["A Block"],
+        )
+
+        self.room.capacity = 1
+        self.room.save(update_fields=["capacity"])
+        rooms = self.client.get(
+            f"/api/v1/students/registration-options/?type=rooms"
+            f"&house_id={self.house_a.pk}&dormitory_id={self.dormitory.pk}"
+            f"&gender=male",
+            **auth(token),
+        )
+        self.assertEqual(rooms.status_code, 200, rooms.content)
+        self.assertEqual(rooms.json()["data"]["results"], [])
+
+        current_room = self.client.get(
+            f"/api/v1/students/registration-options/?type=rooms"
+            f"&house_id={self.house_a.pk}&dormitory_id={self.dormitory.pk}"
+            f"&gender=male&include_room_id={self.room.pk}",
+            **auth(token),
+        )
+        self.assertEqual(current_room.status_code, 200, current_room.content)
+        self.assertEqual(
+            current_room.json()["data"]["results"],
+            [{"id": str(self.room.pk), "name": self.room.name}],
+        )
+
+    def test_registration_options_reject_invalid_filters(self):
+        token = self._token("admin")
+        invalid_gender = self.client.get(
+            f"/api/v1/students/registration-options/?type=dormitories"
+            f"&house_id={self.house_a.pk}&gender=unknown",
+            **auth(token),
+        )
+        self.assertEqual(invalid_gender.status_code, 400)
+        self.assertEqual(
+            invalid_gender.json()["error"]["code"],
+            "validation_error",
+        )
+
+        invalid_type = self.client.get(
+            "/api/v1/students/registration-options/?type=unknown",
+            **auth(token),
+        )
+        self.assertEqual(invalid_type.status_code, 400)
+        self.assertEqual(
+            invalid_type.json()["error"]["code"],
+            "invalid_filter",
+        )
 
     def test_id_card_metadata_and_rotation(self):
         token = self._token("admin")

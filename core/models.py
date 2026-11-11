@@ -3255,6 +3255,7 @@ class AuditEvent(models.Model):
         EXPORT = "export", "Sensitive report export"
         ADMIN_EDIT = "admin_edit", "Administrative edit"
         DISPUTE = "dispute", "Dispute case changed"
+        CONDUCT = "conduct", "Conduct record created"
         STAFF_INVITE_CREATED = "staff_invite_created", "Staff invite created"
         STAFF_INVITE_REDEEMED = "staff_invite_redeemed", "Staff invite redeemed"
         API_TOKEN_REVOKED = "api_token_revoked", "API token revoked"

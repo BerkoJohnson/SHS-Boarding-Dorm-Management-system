@@ -1,5 +1,6 @@
 import json
 from datetime import timedelta
+from unittest.mock import patch
 
 from django.core.cache import cache
 from django.test import TestCase
@@ -69,6 +70,60 @@ class GateVerifyTests(TestCase):
                 target_id=str(self.student.pk),
             ).exists()
         )
+
+    def test_gate_overview_reports_presence_queue_and_movement(self):
+        token = token_from(login(self.client, "gate"))
+        url = "/api/v1/gate/overview/"
+
+        before_departure = self.client.get(url, **auth(token))
+
+        self.assertEqual(before_departure.status_code, 200, before_departure.content)
+        before_data = before_departure.json()["data"]
+        self.assertEqual(before_data["summary"]["total_boarders"], 1)
+        self.assertEqual(before_data["summary"]["awaiting_departure"], 1)
+        self.assertEqual(before_data["summary"]["currently_out"], 0)
+
+        ExeatMovement.objects.create(
+            exeat=self.exeat,
+            actual_departure=timezone.now(),
+            departure_recorded_by_user=self.gate,
+        )
+        after_departure = self.client.get(url, **auth(token))
+        after_data = after_departure.json()["data"]
+
+        self.assertEqual(after_data["summary"]["currently_out"], 1)
+        self.assertEqual(after_data["summary"]["in_campus"], 0)
+        self.assertEqual(after_data["summary"]["awaiting_departure"], 0)
+        self.assertEqual(after_data["active_out"]["pagination"]["total"], 1)
+        self.assertEqual(
+            after_data["active_out"]["items"][0]["exeat_number"],
+            self.exeat.exeat_number,
+        )
+        self.assertEqual(after_data["recent_movements"]["pagination"]["total"], 1)
+
+    @patch(
+        "core.services.operational.gate_duty_enforcement_enabled",
+        return_value=True,
+    )
+    def test_gate_officer_can_verify_without_active_duty(self, _enforcement_enabled):
+        response = self._post("gate", str(self.student.public_token))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["data"]["match"], "student")
+
+    @patch(
+        "core.services.operational.gate_duty_enforcement_enabled",
+        return_value=True,
+    )
+    def test_admin_can_depart_without_active_duty(self, _enforcement_enabled):
+        token = token_from(login(self.client, "admin"))
+        response = self.client.post(
+            "/api/v1/gate/depart/",
+            data=json.dumps({"exeat_id": str(self.exeat.pk)}),
+            content_type="application/json",
+            **auth(token),
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertTrue(response.json()["data"]["recorded"])
 
     def test_scanned_public_url_is_resolved_locally(self):
         code = (

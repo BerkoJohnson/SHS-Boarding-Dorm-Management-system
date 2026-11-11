@@ -709,7 +709,7 @@ full endpoint, onboarding and QR-scan contract is in
 | `API_IDEMPOTENCY_TTL` | `86400` | Replay window for state-changing requests carrying an `Idempotency-Key`. |
 | `API_MIN_APP_VERSION` | *(empty)* | Minimum mobile build. Older clients receive `426 upgrade_required`; empty disables the gate. |
 | `API_MAX_UPLOAD_BYTES` | `10485760` | Upload ceiling for student photos and roster imports (10 MiB). |
-| `API_SCHOOL_DIRECTORY_LIMIT` | `25` | Maximum schools returned by the public onboarding directory. |
+| `API_SCHOOL_DIRECTORY_PAGE_SIZE` | `25` | Default page size for the public school directory; continue with `page` to enumerate all schools. Legacy `API_SCHOOL_DIRECTORY_LIMIT` remains a fallback. |
 
 > **Tenant boundary:** a token issued by School A must never work on School B.
 > The app pins the canonical origin returned at onboarding/login and must not

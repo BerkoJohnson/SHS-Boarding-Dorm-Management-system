@@ -5,7 +5,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Q
 
-from core.api.base import APIError, api_endpoint, error, success
+from core.api.base import APIError, api_endpoint, error, paginate, success
 from core.api.auth import capabilities, feature_flags
 from core.api.serializers import (
     reference_payload,
@@ -206,35 +206,49 @@ def public_school(request):
 def public_schools(request):
     """Onboarding directory: active schools that have a verified domain.
 
-    Only the school name and hostname are exposed. No per-tenant data is
-    touched, and the query runs in the public schema.
+    Only public school identity and the API origin needed by the client are
+    exposed. No per-tenant data is touched, and the query runs in the public
+    schema.
     """
     _enforce_public_rate_limit(request)
     query = (request.GET.get("q") or "").strip()
-    limit = max(1, min(100, int(getattr(settings, "API_SCHOOL_DIRECTORY_LIMIT", 25))))
+    max_page_size = max(1, int(getattr(settings, "API_MAX_PAGE_SIZE", 100)))
+    default_page_size = max(
+        1,
+        min(
+            max_page_size,
+            int(getattr(settings, "API_SCHOOL_DIRECTORY_PAGE_SIZE", 25)),
+        ),
+    )
 
     if not settings.TENANCY_ENABLED:
+        from urllib.parse import urlsplit
+
         from core.models import SchoolConfiguration
 
-        configuration = SchoolConfiguration.get_solo()
-        host = request.get_host().split(":")[0]
-        scheme = "https" if request.is_secure() else "http"
-        return success(
+        origin = _origin(request)
+        hostname = urlsplit(origin).hostname or request.get_host()
+        queryset = SchoolConfiguration.objects.all()
+        if query and query.casefold() not in hostname.casefold():
+            queryset = queryset.filter(
+                Q(name__icontains=query) | Q(short_name__icontains=query)
+            )
+        items, pagination = paginate(
             request,
-            [
-                {
-                    "name": configuration.name,
-                    "short_name": configuration.short_name,
-                    "domain": host,
-                    "api_base_url": f"{scheme}://{host}/api/v1",
-                }
-            ],
+            queryset,
+            lambda configuration: {
+                "name": configuration.name,
+                "short_name": configuration.short_name,
+                "domain": hostname,
+                "api_base_url": _api_base(request),
+                "logo_url": configuration.logo.url if configuration.logo else None,
+            },
+            default_size=default_page_size,
+            max_size=max_page_size,
         )
+        return success(request, items, pagination=pagination)
 
-    try:
-        from tenancy.models import Domain
-    except Exception:  # pragma: no cover - tenancy is installed when enabled
-        return success(request, [])
+    from tenancy.models import Domain
 
     queryset = (
         Domain.objects.select_related("tenant")
@@ -250,21 +264,21 @@ def public_schools(request):
         queryset = queryset.filter(
             Q(tenant__name__icontains=query) | Q(domain__icontains=query)
         )
-    domains = list(queryset[:limit])
     scheme = "https" if request.is_secure() else "http"
-    return success(
+    items, pagination = paginate(
         request,
-        [
-            {
-                "name": domain.tenant.name,
-                "short_name": "",
-                "domain": domain.domain,
-                "api_base_url": f"{scheme}://{domain.domain}/api/v1",
-            }
-            for domain in domains
-            if domain.domain
-        ],
+        queryset,
+        lambda domain: {
+            "name": domain.tenant.name,
+            "short_name": "",
+            "domain": domain.domain,
+            "api_base_url": f"{scheme}://{domain.domain}/api/v1",
+            "logo_url": None,  # Tenant logo loaded after school selection via public/school/
+        },
+        default_size=default_page_size,
+        max_size=max_page_size,
     )
+    return success(request, items, pagination=pagination)
 
 
 def not_found(request, *args, **kwargs):

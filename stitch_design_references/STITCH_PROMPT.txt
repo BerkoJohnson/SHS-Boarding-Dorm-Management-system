@@ -1,0 +1,185 @@
+GOOGLE STITCH PROMPT — ROLE-BASED ANDROID APP DESIGN
+
+Design a connected set of native Android app screens for the SHS Boarding &
+Dorm Management System. The app will be built in Kotlin and use the school's
+existing API.
+
+REFERENCES
+Use the screenshots and matching notes in this folder as the source for the
+current web app's appearance, content, and workflows. Use the mobile API guide
+at ../docs/API.md as the authority for which roles can see information and
+perform actions.
+
+The screenshots show a signed-in System Administrator's web view. They are
+desktop references, not mobile layouts, and do not show every role. Adapt them
+for Android phones. Do not copy the desktop sidebar or assume that a screen or
+action available to an administrator is available to other staff.
+
+If a web screenshot and the API guide differ, follow the API's permissions and
+workflow rules, and list the difference as a question. Do not invent
+permissions or features.
+
+FIRST, BEFORE DRAWING SCREENS
+1. Create a role-to-screen-and-action table using the role guide below.
+2. Show which screens are shared, which change by role, and which are
+   unavailable to each role.
+3. Identify any role, screen, or action that is not clear from the references
+   as an open question.
+4. Then design the screens and task flows for each role.
+
+IMPORTANT ROLE BEHAVIOR
+A staff member cannot choose or change their role in the app. The signed-in
+account determines their role, assigned house, and available features. Use
+these to shape the app's home, navigation, lists, and actions. The server
+remains the authority: hide unavailable actions, and if access is denied or a
+feature is disabled, show a clear explanation rather than pretending the
+action succeeded.
+
+ROLE-BASED SCREENS AND ACTIONS
+
+1. ADMINISTRATOR
+Show a school-wide home and the screens allowed by the API, including:
+- Student registry: view, register, edit, allocate rooms, import a roster,
+  preview/confirm class promotion, and student ID tools where enabled.
+- Leave requests: view, create, review, approve or reject, handle emergency
+  overrides, and other supported request actions.
+- Gate operations: verify a pass and record departures and returns.
+- Roll call: view and manage sessions, follow up absences, and review
+  attendance corrections.
+- Conduct: view and record incidents; view and decide disputes.
+- Housing overview and school configuration.
+- Reports and scheduled reports when the feature and permissions allow.
+- Guardian messaging: use the API's specific rules. Standard campaign
+  creation and approval are administrator-only; emergency broadcasts are
+  available only to roles allowed by the API.
+
+Do not imply that administrator access bypasses every workflow rule. Preserve
+required confirmations, reasons, reviews, and server checks.
+
+2. SENIOR HOUSEMASTER / HOUSEMISTRESS
+Show school-wide oversight where the API allows it, including:
+- Home, student registry, housing overview, leave-request review and approval,
+  roll call, conduct, reports, and dispute decisions.
+- Student roster import and class promotion only through the supported
+  preview-then-confirm flow.
+- Gate-duty assignment management where allowed.
+- Emergency guardian broadcast only when allowed by the API.
+
+Do not show administrator-only configuration, student-card ZIP exports, or
+administrator-only standard campaign creation/approval. Do not show
+gate-terminal departure/return controls unless the API explicitly grants that
+action to this role.
+
+3. HOUSEMASTER / HOUSEMISTRESS
+Keep information and everyday work within the staff member's assigned house:
+- Home and notifications scoped to that house.
+- Student registry: view permitted student records for their house; no
+  registering, editing, importing, or promoting students.
+- Leave requests: view and create requests, and review/approve or take other
+  actions only when the API permits them for this role and house.
+- Roll call for the assigned house, including attendance follow-up.
+- Conduct and disputes only within the allowed house scope; may open a dispute
+  but cannot decide it.
+- Late-return follow-up and reports only within the house scope.
+
+Do not show school-wide student/housing data, gate-terminal controls, or
+configuration.
+
+4. HOUSE TUTOR
+Keep work within the assigned house:
+- Home and notifications for relevant tasks.
+- Roll call for the assigned house: start a session, mark attendance, review
+  results, and complete it when valid.
+- Create leave requests and view only the exeat information allowed by the API.
+- View and record conduct incidents within the permitted scope.
+
+Do not show the student registry, gate controls, exeat approvals, dispute
+decisions, or administrator configuration.
+
+5. TEACHER
+Design only the confirmation tasks assigned to the teacher:
+- A list of leave requests that need their confirmation.
+- A detail screen with the relevant request information.
+- Clear Confirm and Decline actions, notes where supported, and the resulting
+  status.
+
+Do not show the student registry, general leave-approval queue, approval
+actions, gate controls, roll call, or administrator functions unless the API
+specifically grants them.
+
+6. GATE OFFICER
+Design a focused gate terminal:
+- Gate overview and current-shift status when relevant.
+- Scan or enter a QR, barcode, pass number, admission number, or index number.
+- Show a safe verification result and warnings, then offer the permitted
+  departure or return action.
+- Show a clear result after the API confirms the movement.
+
+Do not show the full student registry, house management, student editing, leave
+approval, roll call, conduct management, or configuration. If an active
+gate-duty assignment is required, show that status and explain when the officer
+cannot record a movement.
+
+7. MEDICAL LEAD
+Design a focused medical leave-request queue:
+- View medical leave requests and their details.
+- Approve or reject eligible medical requests and use emergency override only
+  where allowed.
+- Show the reason, required information, current decision state, and any
+  required next step.
+
+Do not show student registry access, general student editing, gate-terminal
+controls, roll call, or administrator configuration. Do not show the medical
+lead as a leave-request creator or reviewer of post-hoc cases unless the API
+explicitly allows that action.
+
+SHARED DESIGN AND WORKFLOWS
+Design these screens and flows where the API allows them for the signed-in
+role:
+- Choose a school, sign in, and handle an expired or revoked session.
+- Role-aware home screen with important updates and useful shortcuts.
+- Notifications preview and full inbox, with read/unread states and links to
+  related tasks.
+- Student search and details only for roles allowed to access them.
+- Leave request creation, review, approval steps, and status tracking.
+- Gate pass lookup/scan, match confirmation, departure, and return.
+- Roll call from session setup through attendance, exception review, and
+  completion.
+- Late-return follow-up, conduct records, and disputes where allowed.
+- Reports and infrequent administrator settings, separated from daily work.
+
+VISUAL AND PHONE DESIGN
+Follow the screenshots' school branding and calm operations style: navy and
+light backgrounds, clear cards, readable text, and restrained status colors.
+Make the app feel welcoming and engaging without looking childish or overly
+formal.
+
+Use simple everyday language in the app. Do not show API addresses, tokens,
+UUIDs, database terms, or developer jargon to staff. Use fictional sample
+information only; never reproduce personal information from screenshots.
+
+Design for real Android phone use: comfortable touch targets, focused screens,
+clear navigation, and readable lists. Adapt desktop tables into useful phone
+layouts rather than shrinking them. Keep each record's current status close to
+the actions that are valid for that role. Do not show a disabled or
+unauthorized action as if it were available.
+
+For every important task, show:
+- Where the staff member starts.
+- What they tap next.
+- What information they review.
+- Which action they can take in their role.
+- What happens after the API confirms the result.
+
+Include loading, empty, validation-error, connection-error,
+permission-denied, and success states. Show a success message only after the
+API confirms success. Make high-impact actions—such as emergency broadcasts,
+approvals, and deletions—deliberate and clear.
+
+Use the paired text notes for screen-specific fields and rules. Treat screens
+not visible in the web screenshots as API-backed designs and label them as
+such; do not imply they were captured from the web app.
+
+Deliver the role matrix first, then connected Android screen designs for the
+everyday workflows. Keep reports and setup separate from daily actions. Do not
+write code.

@@ -6,7 +6,7 @@ from django.utils.dateparse import parse_date
 
 from core.api.base import APIError, api_endpoint, paginate, success
 from core.forms import ReportFilterForm
-from core.models import AuditEvent
+from core.models import AcademicTerm, AuditEvent
 from core.permissions import ADMIN_ROLES, REPORT_ROLES, get_house_scope
 
 
@@ -33,6 +33,10 @@ def reports(request):
     from core.services.reports import get_detailed_report
 
     filters, house, report = _build_report(request, get_detailed_report)
+    return _paginated_report_response(request, report)
+
+
+def _paginated_report_response(request, report):
     try:
         page = int(request.GET.get("page", 1))
         page_size = int(request.GET.get("page_size", 50))
@@ -60,6 +64,126 @@ def reports(request):
             "has_previous": page > 1 and total > 0,
         },
     )
+
+
+@api_endpoint(["GET"], roles=REPORT_ROLES, features=("advanced_reports",))
+def boarding_kpi(request):
+    from core.services.reports import get_boarding_kpi_pack
+
+    filter_data = request.GET.copy()
+    for parameter in ("page", "page_size", "print", "report"):
+        filter_data.pop(parameter, None)
+    form = ReportFilterForm(filter_data)
+    if not form.is_valid():
+        fields = {
+            field: [str(error) for error in errors]
+            for field, errors in form.errors.items()
+        }
+        raise APIError(
+            "validation_error",
+            "Correct the report filters and try again.",
+            fields=fields,
+        )
+    filters = form.cleaned_data
+    term = filters.get("term")
+    if not any(filters.get(field) for field in ("term", "date_from", "date_to")):
+        term = AcademicTerm.objects.filter(is_current=True).first()
+    house = get_house_scope(request.api_user)
+    report = get_boarding_kpi_pack(
+        house_id=house.pk if house else None,
+        term=term,
+        date_from=filters.get("date_from"),
+        date_to=filters.get("date_to"),
+    )
+    return _paginated_report_response(request, report)
+
+
+@api_endpoint(["GET"], roles=REPORT_ROLES, features=("advanced_reports",))
+def export_boarding_kpi(request):
+    from core.services.report_export import export_report_response
+    from core.services.reports import get_boarding_kpi_pack
+
+    allowed_parameters = {"date_from", "date_to", "term", "format", "purpose"}
+    unexpected = set(request.GET) - allowed_parameters
+    if unexpected:
+        raise APIError(
+            "invalid_filter",
+            "Unsupported boarding KPI export filter.",
+            fields={
+                parameter: ["This query parameter is not supported."]
+                for parameter in sorted(unexpected)
+            },
+        )
+    form = ReportFilterForm(
+        {
+            key: request.GET.get(key, "")
+            for key in ("date_from", "date_to", "term")
+            if request.GET.get(key)
+        }
+    )
+    if not form.is_valid():
+        fields = {
+            field: [str(error) for error in errors]
+            for field, errors in form.errors.items()
+        }
+        raise APIError(
+            "validation_error",
+            "Correct the boarding KPI filters and try again.",
+            fields=fields,
+        )
+    filters = form.cleaned_data
+    term = filters.get("term")
+    if not any(filters.get(field) for field in ("term", "date_from", "date_to")):
+        term = AcademicTerm.objects.filter(is_current=True).first()
+    house = get_house_scope(request.api_user)
+    report = get_boarding_kpi_pack(
+        house_id=house.pk if house else None,
+        term=term,
+        date_from=filters.get("date_from"),
+        date_to=filters.get("date_to"),
+    )
+    report["title"] = "Boarding Termly KPI Pack"
+    try:
+        return export_report_response(
+            report,
+            file_format=request.GET.get("format", "csv"),
+            actor=request.api_user,
+            filters={
+                "report": "boarding_kpi",
+                "scope": house.name if house else "School-wide",
+                "academic_term": str(term) if term else "All terms",
+                "date_from": filters.get("date_from"),
+                "date_to": filters.get("date_to"),
+            },
+            purpose=request.GET.get("purpose", ""),
+        )
+    except ValueError as error:
+        raise APIError("invalid_export_format", str(error)) from error
+
+
+@api_endpoint(["GET"], roles=REPORT_ROLES, features=("advanced_reports",))
+def boarding_demographics(request):
+    from core.services.reports import get_boarding_demographics
+
+    house = get_house_scope(request.api_user)
+    report = get_boarding_demographics(house_id=house.pk if house else None)
+    return _paginated_report_response(request, report)
+
+
+@api_endpoint(["GET"], roles=REPORT_ROLES, features=("advanced_reports",))
+def sms_usage(request):
+    from core.services.reports import get_sms_usage_summary
+
+    filters = _report_filters(request)
+    house = get_house_scope(request.api_user)
+    term = filters.get("term")
+    report = get_sms_usage_summary(
+        house_id=house.pk if house else None,
+        date_from=filters.get("date_from"),
+        date_to=filters.get("date_to"),
+        term_id=term.pk if term else None,
+    )
+    return _paginated_report_response(request, report)
 
 
 def _paginate_report_rows(report, offset, page_size):
@@ -116,6 +240,46 @@ def export_report(request):
         )
     except ValueError as error:
         raise APIError("invalid_export_format", str(error))
+
+
+@api_endpoint(["GET"], roles=ADMIN_ROLES, features=("advanced_reports",))
+def configuration_audit(request):
+    from core.services.reports import get_configuration_audit
+
+    allowed_parameters = {"date_from", "date_to", "page", "page_size"}
+    unexpected = set(request.GET) - allowed_parameters
+    if unexpected:
+        raise APIError(
+            "invalid_filter",
+            "Unsupported configuration audit filter.",
+            fields={
+                parameter: ["This query parameter is not supported."]
+                for parameter in sorted(unexpected)
+            },
+        )
+    form = ReportFilterForm(
+        {
+            key: request.GET.get(key, "")
+            for key in ("date_from", "date_to")
+            if request.GET.get(key)
+        },
+        disabled_fields=("term",),
+    )
+    if not form.is_valid():
+        raise APIError(
+            "validation_error",
+            "Correct the configuration audit filters and try again.",
+            fields={
+                field: [str(error) for error in errors]
+                for field, errors in form.errors.items()
+            },
+        )
+    filters = form.cleaned_data
+    report = get_configuration_audit(
+        date_from=filters.get("date_from"),
+        date_to=filters.get("date_to"),
+    )
+    return _paginated_report_response(request, report)
 
 
 @api_endpoint(

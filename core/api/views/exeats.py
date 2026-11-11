@@ -4,7 +4,7 @@ from __future__ import annotations
 import uuid
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -63,6 +63,7 @@ from core.services.guardian_decisions import (
     issue_decision_link_for_request,
 )
 from core.services.exeat_policy import ensure_required_confirmations, evaluate_exeat_policy
+from core.services.exeat_times import in_allowed_exeat_window
 from core.services.late_returns import open_late_return_incident
 from core.services.sms import enqueue_exeat_event_sms
 
@@ -219,6 +220,25 @@ def request_reviews(exeat):
     )
 
 
+def _review_api_payload(review):
+    return {
+        **review_payload(review),
+        "exeat": exeat_summary(review.exeat),
+        "authorized_by": (
+            review.authorized_by.get_full_name()
+            or review.authorized_by.get_username()
+            if review.authorized_by
+            else None
+        ),
+        "reviewed_by": (
+            review.reviewed_by.get_full_name()
+            or review.reviewed_by.get_username()
+            if review.reviewed_by
+            else None
+        ),
+    }
+
+
 @api_endpoint(["GET", "POST"], roles=EXEAT_ROLES, features=("exeat_gate",))
 def exeats(request):
     if request.method == "POST":
@@ -239,6 +259,176 @@ def exeats(request):
     )
     items, pagination = paginate(request, queryset, exeat_summary)
     return success(request, items, pagination=pagination)
+
+
+@api_endpoint(
+    ["POST"],
+    roles=EXEAT_APPROVAL_ROLES,
+    features=("exeat_gate",),
+)
+@idempotent
+def bulk_approve_exeats(request):
+    payload = parse_json(request)
+    exeat_ids = payload.get("exeat_ids")
+    if not isinstance(exeat_ids, list):
+        raise APIError(
+            "validation_error",
+            "exeat_ids must be an array of pass identifiers.",
+            fields={"exeat_ids": ["Submit an array of exeat UUIDs."]},
+        )
+    if len(exeat_ids) > 100:
+        raise APIError(
+            "validation_error",
+            "Approve no more than 100 requests at a time.",
+            fields={"exeat_ids": ["The maximum batch size is 100."]},
+        )
+    normalized_ids = []
+    for index, value in enumerate(exeat_ids):
+        try:
+            normalized_ids.append(str(uuid.UUID(str(value))))
+        except (TypeError, ValueError, AttributeError):
+            raise APIError(
+                "validation_error",
+                "Every exeat id must be a UUID.",
+                fields={"exeat_ids": [f"Item {index} is not a valid UUID."]},
+            )
+
+    results = []
+    counts = {
+        "approved": 0,
+        "not_approvable": 0,
+        "emergency_requires_individual_review": 0,
+        "guardian_rejected": 0,
+        "outside_allowed_window": 0,
+        "validation_failed": 0,
+    }
+    for exeat_id in dict.fromkeys(normalized_ids):
+        try:
+            with transaction.atomic():
+                exeat = (
+                    get_approvable_pending_for_user(request.api_user)
+                    .select_for_update(of=("self",))
+                    .select_related("student", "student__house", "approved_by")
+                    .filter(pk=exeat_id)
+                    .first()
+                )
+                if exeat is None:
+                    result = {"exeat_id": exeat_id, "result": "not_approvable"}
+                elif exeat.exeat_type == Exeat.ExeatType.EMERGENCY:
+                    result = {
+                        "exeat_id": exeat_id,
+                        "result": "emergency_requires_individual_review",
+                    }
+                elif guardian_rejected(exeat):
+                    result = {"exeat_id": exeat_id, "result": "guardian_rejected"}
+                elif not exeat.is_emergency_override and not (
+                    in_allowed_exeat_window(exeat.expected_departure)
+                    and in_allowed_exeat_window(exeat.expected_return)
+                ):
+                    result = {
+                        "exeat_id": exeat_id,
+                        "result": "outside_allowed_window",
+                    }
+                else:
+                    approved, _movement_created = approve_exeat_service(
+                        exeat,
+                        actor=request.api_user,
+                    )
+                    result = {
+                        "exeat_id": exeat_id,
+                        "result": "approved",
+                        "exeat": exeat_summary(approved),
+                    }
+        except (ValueError, DjangoValidationError, IntegrityError):
+            result = {"exeat_id": exeat_id, "result": "validation_failed"}
+        counts[result["result"]] += 1
+        results.append(result)
+
+    return success(
+        request,
+        {
+            "counts": counts,
+            "requested": len(normalized_ids),
+            "results": results,
+        },
+    )
+
+
+@api_endpoint(
+    ["GET"],
+    roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    features=("exeat_gate",),
+)
+def exeat_review_queue(request):
+    status_filter = (request.GET.get("status") or "pending").strip().lower()
+    queryset = ExeatReview.objects.select_related(
+        "exeat__student",
+        "exeat__student__house",
+        "authorized_by",
+        "reviewed_by",
+    )
+    if status_filter == "pending":
+        queryset = queryset.filter(status=ExeatReview.Status.PENDING)
+    elif status_filter == "reviewed":
+        queryset = queryset.exclude(status=ExeatReview.Status.PENDING)
+    elif status_filter != "all":
+        raise APIError(
+            "invalid_filter",
+            "status must be pending, reviewed, or all.",
+        )
+    queryset = queryset.order_by(
+        "due_at" if status_filter == "pending" else "-created_at"
+    )
+    items, pagination = paginate(request, queryset, _review_api_payload)
+    pending = ExeatReview.objects.filter(status=ExeatReview.Status.PENDING)
+    return success(
+        request,
+        {
+            "items": items,
+            "overdue_count": sum(review.is_overdue for review in pending),
+        },
+        pagination=pagination,
+    )
+
+
+@api_endpoint(
+    ["POST"],
+    roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    features=("exeat_gate",),
+)
+@idempotent
+def decide_review_by_id(request, review_id):
+    review = (
+        ExeatReview.objects.select_related(
+            "exeat__student",
+            "authorized_by",
+            "reviewed_by",
+        )
+        .filter(pk=review_id)
+        .first()
+    )
+    if review is None:
+        raise NotFound("That exeat review was not found.")
+    payload = parse_json(request)
+    outcome = str(payload.get("outcome") or "").strip()
+    notes = str(payload.get("notes") or "").strip()
+    try:
+        review = decide_exeat_review(
+            review,
+            reviewer=request.api_user,
+            outcome=outcome,
+            notes=notes,
+        )
+    except ValueError as error:
+        raise APIError(
+            "validation_error",
+            str(error),
+            fields={"outcome": [str(error)]},
+        ) from error
+    review = ExeatReview.objects.select_related(
+        "exeat__student", "exeat__student__house", "authorized_by", "reviewed_by"
+    ).get(pk=review.pk)
+    return success(request, _review_api_payload(review))
 
 
 @api_endpoint(["GET"], roles=EXEAT_ROLES, features=("exeat_gate",))

@@ -31,6 +31,7 @@ from core.services.student_id_images import (
     render_student_card_side,
 )
 from core.tasks import cleanup_expired_student_id_exports
+from core.testing import ensure_active_calendar
 
 
 class StudentIdCardTests(TestCase):
@@ -56,6 +57,7 @@ class StudentIdCardTests(TestCase):
             address="Atebubu, Bono East Region",
             contact_number="+233 20 000 0000",
         )
+        ensure_active_calendar()
         self.admin = get_user_model().objects.create_user(
             username="id-admin",
             password="password123",

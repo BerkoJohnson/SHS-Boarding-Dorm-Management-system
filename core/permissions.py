@@ -90,6 +90,12 @@ CONDUCT_ROLES = (
     StaffRole.HOUSE_TUTOR,
 )
 
+DISPUTE_ROLES = (
+    StaffRole.ADMIN,
+    StaffRole.SENIOR_HOUSEMASTER,
+    StaffRole.HOUSEMASTER,
+)
+
 # Reports are restricted to administrators, the Senior Housemaster, and
 # assigned Housemasters. Housemasters see only their assigned house.
 REPORT_ROLES = (

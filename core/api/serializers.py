@@ -341,6 +341,9 @@ def reference_payload(*, terms, years, houses, dormitories, rooms, programmes, c
 
 
 def roll_call_entry_payload(request, entry):
+    absence_follow_up = getattr(entry, "_api_latest_absence_follow_up", None)
+    if not hasattr(entry, "_api_latest_absence_follow_up"):
+        absence_follow_up = entry.absence_follow_ups.order_by("-created_at").first()
     return {
         "id": str(entry.pk),
         "student": student_summary(request, entry.student),
@@ -355,6 +358,18 @@ def roll_call_entry_payload(request, entry):
                 "reviewed_at": iso(entry.gate_conflict_reviewed_at),
             }
             if entry.gate_conflict_at
+            else None
+        ),
+        "absence_follow_up": (
+            {
+                "id": str(absence_follow_up.pk),
+                "status": absence_follow_up.status,
+                "resolution_note": absence_follow_up.resolution_note,
+                "resulting_status": absence_follow_up.resulting_status,
+                "resolved_at": iso(absence_follow_up.resolved_at),
+                "resolved_by": absence_follow_up.resolved_by_display,
+            }
+            if absence_follow_up
             else None
         ),
         "updated_at": iso(entry.updated_at),

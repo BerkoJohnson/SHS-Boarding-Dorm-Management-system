@@ -122,12 +122,32 @@ class BootstrapTests(TestCase):
         self.assertIn("api_base_url", response.json()["data"])
 
     def test_single_tenant_directory_returns_the_one_school(self):
-        response = self.client.get("/api/v1/public/schools/")
+        response = self.client.get(
+            "/api/v1/public/schools/?page=1&page_size=1"
+        )
         self.assertEqual(response.status_code, 200)
         rows = response.json()["data"]
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0]["name"], "Test Senior High School")
         self.assertTrue(rows[0]["api_base_url"].endswith("/api/v1"))
+        self.assertEqual(response.json()["pagination"]["total"], 1)
+
+    def test_single_tenant_directory_supports_search_and_pagination_errors(self):
+        matching = self.client.get(
+            "/api/v1/public/schools/?q=Senior&page_size=1"
+        )
+        self.assertEqual(matching.status_code, 200, matching.content)
+        self.assertEqual(len(matching.json()["data"]), 1)
+
+        missing = self.client.get("/api/v1/public/schools/?q=No+such+school")
+        self.assertEqual(missing.status_code, 200, missing.content)
+        self.assertEqual(missing.json()["data"], [])
+        self.assertEqual(missing.json()["pagination"]["total"], 0)
+
+        invalid_page = self.client.get("/api/v1/public/schools/?page=0")
+        self.assertEqual(invalid_page.status_code, 400)
+        invalid_size = self.client.get("/api/v1/public/schools/?page_size=101")
+        self.assertEqual(invalid_size.status_code, 400)
 
     @override_settings(API_PUBLIC_RATE_LIMIT=1, API_PUBLIC_RATE_WINDOW=60)
     def test_public_endpoints_are_rate_limited(self):

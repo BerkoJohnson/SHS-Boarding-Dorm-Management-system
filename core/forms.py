@@ -1290,28 +1290,24 @@ class GateDutyAssignmentForm(forms.ModelForm):
         self.fields["reason"].label = "Notes"
 
 
-class LateReturnIncidentResolutionForm(forms.ModelForm):
-    class Meta:
-        model = LateReturnIncident
-        fields = ("status", "resolution")
-        widgets = {
-            "status": forms.Select(attrs={"class": _INPUT_CLASS}),
-            "resolution": forms.Textarea(
-                attrs={
-                    "rows": 3,
-                    "class": _TEXTAREA_CLASS,
-                    "placeholder": "Record the investigation outcome and any action taken.",
-                }
-            ),
-        }
-
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.fields["status"].choices = [
+class LateReturnIncidentResolutionForm(forms.Form):
+    status = forms.ChoiceField(
+        choices=[
             (LateReturnIncident.Status.INVESTIGATING, "Investigating"),
             (LateReturnIncident.Status.RESOLVED, "Resolved"),
             (LateReturnIncident.Status.CLOSED, "Closed"),
-        ]
+        ],
+        widget=forms.Select(attrs={"class": _INPUT_CLASS}),
+    )
+    resolution = forms.CharField(
+        widget=forms.Textarea(
+            attrs={
+                "rows": 3,
+                "class": _TEXTAREA_CLASS,
+                "placeholder": "Record the investigation outcome and any action taken.",
+            }
+        )
+    )
 
     def clean_resolution(self):
         value = (self.cleaned_data.get("resolution") or "").strip()

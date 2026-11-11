@@ -6,7 +6,7 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-07
+**Last updated:** 2026-11-10
 
 ## Repository
 
@@ -18,6 +18,21 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - UI uses Django templates, Tailwind CSS, HTMX and Alpine.js where already present.
 - Read `README.md` for developer setup and the project map. `task_plan.md` currently
   tracks Guardian SMS work; keep unrelated task notes out of it.
+
+## Dashboard presentation
+
+- `templates/core/index.html` renders the administrator/housemaster dashboard from
+  `core.views.dashboard_view`; keep the existing metrics and access-scoped values.
+- Search and status filters refresh `templates/core/partials/dashboard_table.html`
+  with HTMX. It includes the shared `templates/core/exeats/partials/exeat_table.html`,
+  also used by the full exeat register; preserve workflow actions and permission
+  conditions when changing presentation.
+- Theme mode is class-based (`html.dark`); verify explicit light/dark contrast for
+  dashboard surfaces and controls. Rebuild generated Tailwind CSS with `npm run build`.
+- Focused dashboard coverage is `core.tests.DashboardViewTests`; follow `task_plan.md`
+  §6–7 and use a unique test-database name before running it.
+- **Verified 2026-11-09:** `core.tests.DashboardViewTests` passed (6 tests) using
+  an isolated test database; `npm run build` rebuilt the Tailwind bundle.
 
 ## Configuration hub inventory
 
@@ -395,3 +410,185 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   Academic and school-structure row actions use accessible inline-SVG edit and
   remove buttons with labels/tooltips. Operational response timing is edited from
   an in-page dialog and saved through the existing operational settings POST route.
+
+## Mobile API workflow extensions
+
+- `core/api/views/meta.py` owns public school onboarding discovery. The
+  unauthenticated `/public/schools/` endpoint queries only verified primary
+  domains in the public schema and returns paginated school identity plus the
+  client API origin; `/public/school/` verifies that the selected host resolves
+  to the expected school. The Android app must keep the returned origin in
+  internal configuration and never display or allow manual editing of it.
+  `API_SCHOOL_DIRECTORY_PAGE_SIZE` controls the default page size; legacy
+  `API_SCHOOL_DIRECTORY_LIMIT` remains its fallback. There is no Android
+  project in this repository, so UI acceptance must be verified in that client.
+- `core/api/views/conduct.py` owns the mobile conduct register and formal dispute
+  endpoints. Conduct uses `DisciplinaryRecordForm`; disputes use
+  `DisputeCaseForm` and `core.services.disputes` so API and web validation,
+  house scope, reviewer separation, audit, and notifications stay aligned.
+- `core/api/views/students.py` `register_student` uses
+  `StudentRegistrationForm` for JSON or multipart student creation, guardian
+  linking, calendar/placement validation, identifier conflicts, and photo size
+  limits. `update_student` uses that same form for partial JSON/multipart edits,
+  retaining omitted values, enforcing identifier/placement rules, and recording
+  before/after audit snapshots; class changes remain on the progression
+  workflow.
+- Student roster import uses `POST /students/import/preview/` and
+  `POST /students/import/commit/`, gated by `roster_import` and
+  `STUDENT_MANAGEMENT_ROLES`. The signed 20-minute preview token binds the
+  authenticated user and exact uploaded file digest; commit revalidates and
+  uses the shared atomic roster-import service. Contract and request behavior
+  are documented in `docs/API.md`.
+- Student progression uses `POST /students/progression/preview/` and
+  `POST /students/progression/confirm/`. Confirmation reuses
+  `StudentPromotionForm` and `promote_student_cohort`, binds the signed preview
+  to the user/selected records/cohort digest, records class history and an
+  audit event atomically, and supports idempotent retry.
+- `core/api/views/operations.py` provides feature-gated gate-duty list/create/
+  cancel endpoints, house-scoped late-return list/detail/resolution endpoints,
+  and admin/senior capacity-exception list/create endpoints. Gate assignment
+  forms/models enforce approver, staff-role, timestamp, and overlap rules;
+  late-return resolution calls the existing locked service and records the
+  authenticated resolver. Capacity-exception creation reuses
+  `DormitoryCapacityExceptionForm` and model validation, records the approver
+  and audit event, and is idempotent. The resolution form is a plain form so
+  model validation does not reject a completed transition before the service
+  can attach the actor/timestamp.
+- `core/api/views/scheduled_reports.py` exposes paginated, staff-owned
+  scheduled-report subscriptions under `REPORT_ROLES` and the
+  `advanced_reports` feature gate. It reuses `ScheduledReportEmailForm` and
+  `next_report_run()`, mirrors the web create/update/reactivate and deactivate
+  audit behavior, and rejects caller-supplied recipient addresses. Delivery
+  remains in the existing scheduled-report service and targets only the
+  subscriber's staff email.
+- `core/api/views/sms_optouts.py` exposes the admin-only manual opt-out register
+  using `SMSOptOutForm`, `record_opt_out()`, and `revoke_opt_out()`. Responses
+  contain only the final four phone digits; actor attribution and historical
+  rows remain on `SMSOptOut`. The related web template now renders the
+  existing direct phone-number field and its validation errors.
+- `core/api/views/configuration.py` exposes admin-only operational settings,
+  SMS state, school identity, and academic year/term activation. It reuses the
+  existing forms and activation services and records configuration audits.
+  `configuration_entities.py` exposes paginated CRUD only for the explicit
+  allowlist of academic, school-structure, exeat-category, and disciplinary
+  code records; form validation is reused and deletion is blocked for active
+  or referenced records. Staff accounts and arbitrary model CRUD are not
+  exposed. Multipart school-logo clearing accepts normal string boolean
+  values as well as JSON boolean values.
+- `core/api/views/reports.py` exposes the existing boarding KPI,
+  point-in-time demographics, and SMS usage report services at
+  `/reports/boarding-kpi/`, `/reports/demographics/`, and
+  `/reports/sms-usage/`. These are gated by `advanced_reports` and `REPORT_ROLES`,
+  preserve housemaster scope, and paginate rows across sections. SMS usage
+  keeps monthly quota tenant-wide and does not serialize recipient contact
+  details or message bodies.
+- `core/api/views/guardian.py` adds unauthenticated GET/POST consent handling
+  for the one-time token delivered by guardian SMS. GET is non-consuming;
+  POST applies the existing per-IP throttle and calls
+  `record_guardian_decision()`. The response is no-store/noindex and omits the
+  token, guardian phone, and student admission/index number.
+- `core/api/views/roll_call.py` now also exposes session voiding and absence
+  follow-up resolution. Voiding is limited to the session creator/conductor
+  unless the caller is an admin, retains attendance entries, and uses the
+  existing audit service. Entry payloads include the latest follow-up summary;
+  resolution reuses `resolve_absence_follow_up()`, including house scope and
+  confirmed-absence conduct creation.
+- `core/permissions.py` is the shared source for `DISPUTE_ROLES`; web and API
+  routes should import this constant rather than maintain parallel role lists.
+- `AuditEvent.Action.CONDUCT` is added in migration
+  `core/migrations/0062_alter_auditevent_action.py`.
+- Gate departure/return already use `can_log_gate_check()`. Gate verification
+  requires gate role and feature entitlement but intentionally does not require
+  an active shift; keep this behavior documented unless product policy changes.
+- Focused conduct/dispute coverage is in
+  `core.api.tests.test_conduct_disputes`; student lifecycle tests are in
+  `core.api.tests.test_students`; gate-duty and late-return coverage is in
+  `core.api.tests.test_operations`. Always use an isolated PostgreSQL test DB as
+  described in `task_plan.md` §6–7. The conduct/dispute class passed 8 tests,
+  six focused roster-import tests and four focused progression tests passed,
+  all 52 student and gate API tests passed, and the focused duplicate-identifier
+  edit test passed on 2026-11-09. On 2026-11-10, all 12 operational API tests
+  and four `core.test_full_p1.CapacityExceptionTests` web regressions passed
+  against the isolated database. All 12 scheduled-report API plus existing
+  web/service tests also passed. The 25 SMS opt-out API and existing
+  web/service regression tests passed after restoring the omitted phone-number
+  input in the web form. Django system checks, migration drift check,
+  operational, scheduled-report, and SMS opt-out API Python compilation, and
+  `git diff --check` passed. One
+  combined web regression failed because a
+  completed SHS 3 student was absent from the registry; this is outside the API
+  changes. `manage.py check`,
+  `makemigrations --check --dry-run`, Python compilation, and `git diff --check`
+  passed.
+- **Verified 2026-11-10:** configuration API and entity tests plus the narrow
+  SMS configuration web guards passed (19 tests). The configuration API tests
+  exposed a missing PUT response in the SMS handler; after restoring
+  validation, entitlement/background-job checks, transactional update, and
+  changed-only audit behavior, the tests passed. Multipart PATCH requests now
+  parse their form data explicitly, and logo clearing accepts multipart string
+  booleans. Django system and migration checks, Python compilation, and
+  `git diff --check` all passed.
+- **Verified 2026-11-10:** the combined configuration/entity/report API suite
+  and SMS permission guards passed (28 tests), including cross-house scoping
+  for KPI and demographics plus SMS usage filter forwarding. Five existing
+  report-service/web scope regressions passed. Django system and migration
+  checks, Python compilation, and `git diff --check` passed.
+- **Verified 2026-11-10:** five public guardian decision API tests and the
+  focused roll-call API suite passed together with the mobile report API and
+  existing roll-call void/absence web regressions (42 tests). This covers
+  single-use consent, feature/rate guards, session void audit/record retention,
+  house-scoped absence resolution, and confirmed-absence conduct creation.
+- **Verified 2026-11-10:** seven public student-pass API tests and all 14
+  student-card web tests passed together (21 tests). The JSON pass-status and
+  movement-concern routes share `public_student_pass_state()` with the web
+  route; public feature gating is explicit because `api_endpoint` only applies
+  its feature checks to authenticated requests. The web regression fixture now
+  creates its required active academic calendar. The response exposes no
+  student identity and both methods are non-cacheable/noindex.
+- Admin student-card archive exports are exposed at
+  `POST /api/v1/students/id-card-exports/`,
+  `GET /api/v1/students/id-card-exports/<id>/`, and the corresponding
+  `/download/` route. The endpoints reuse the existing Celery generator and
+  private storage; only the requesting admin can poll/download, and downloads
+  enforce completion and expiry. Queue broker errors are logged, recorded as
+  failed exports, and returned as JSON `503`. The combined student registry,
+  export, public-pass, and student-card web regression run passed 70 tests.
+- **Verified 2026-11-10:** exeat bulk approval and post-hoc review queue/
+  decision routes, gate-terminal overview, admin/senior housing occupancy,
+  role-scoped global search, boarding-KPI export, and the roster CSV template
+  are implemented and documented in `docs/API.md`. The gate overview reuses
+  model fields in union projections; do not annotate a field using its own
+  name, which Django rejects. The focused gate API module passed 14 tests.
+  A combined 54-test API run exposed the gate projection alias conflict; after
+  fixing it, the focused gate run passed. The same run's overview test fixture
+  now records the movement under the authenticated Gate Officer so personal
+  activity scoping is exercised.
+- **Verified 2026-11-10:** `core/api/views/reports.py` now exposes the
+  administrator-only, date-filtered `ConfigurationAuditLog` report separately
+  from `/audit/events/`. `core/api/views/sms.py` reuses `GroupSMSForm`,
+  `EmergencySMSForm`, and the group-SMS services for form/form-house campaigns,
+  count-only previews, pause guards, emergency sends, and independent reviews.
+  Campaign list/review remains available while local SMS sending is paused.
+  `core.api.tests.test_mobile_operations` passed (15 tests); the final focused
+  audit/SMS tests (5) and administrator-permission guard passed after the final
+  changes. Django system and migration checks, Python compilation, and
+  `git diff --check` passed. The entire `core.api.tests` suite passed (257
+  tests) using a task-isolated PostgreSQL test database. The tenancy-enabled
+  `tenancy.test_api_isolation` suite passed (3 tests), exercising two
+  disposable tenant schemas, origin/token isolation, and tenant-local logout.
+  Actual mobile-client acceptance and representative production-scale
+  performance remain release checks.
+
+## Android design reference capture
+
+- `stitch_design_references/` contains the 2026-11-11 administrator-session
+  screenshots and matching plain-text Stitch briefs for the main web workflows,
+  forms, filters, notifications, reports, and configuration screens. Personal
+  student/staff records and account email are blurred in saved images.
+- The screenshots are desktop web references, not mobile layouts and not proof
+  of every role's UI. Use `docs/API.md` as the contract for Android screens,
+  tenant-pinned sign-in, role/house scope, and actions. Other role sessions and
+  successful mutation toasts were not captured to avoid changing tenant data.
+- `stitch_design_references/STITCH_PROMPT.txt` is the copy-ready Google Stitch
+  prompt. It starts with a role/action matrix and distinguishes API-backed
+  permissions for each staff role.

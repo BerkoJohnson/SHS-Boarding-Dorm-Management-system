@@ -309,8 +309,12 @@ API_MIN_APP_VERSION = os.getenv("API_MIN_APP_VERSION", "").strip()
 # Upload limits for student photos and roster imports.
 API_MAX_UPLOAD_BYTES = env_int("API_MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
 
-# Maximum number of schools returned by the public onboarding directory.
+# Default page size for the public onboarding directory. The old LIMIT
+# environment variable remains a fallback for existing deployments.
 API_SCHOOL_DIRECTORY_LIMIT = env_int("API_SCHOOL_DIRECTORY_LIMIT", 25)
+API_SCHOOL_DIRECTORY_PAGE_SIZE = env_int(
+    "API_SCHOOL_DIRECTORY_PAGE_SIZE", API_SCHOOL_DIRECTORY_LIMIT
+)
 
 
 # Internationalization

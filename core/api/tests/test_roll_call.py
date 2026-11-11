@@ -16,6 +16,9 @@ from core.api.tests.factories import (
 from core.models import (
     AcademicTerm,
     AcademicYear,
+    AuditEvent,
+    DisciplinaryRecord,
+    RollCallAbsenceFollowUp,
     RollCallEntry,
     RollCallSession,
     StaffRole,
@@ -57,6 +60,9 @@ class RollCallApiTests(TestCase):
             "senior", role=StaffRole.SENIOR_HOUSEMASTER, senior=True
         )
         self.hm = create_staff("hm", role=StaffRole.HOUSEMASTER, house=self.house)
+        self.co_hm = create_staff(
+            "co-hm", role=StaffRole.HOUSEMASTER, house=self.house
+        )
         self.other_hm = create_staff(
             "other-hm", role=StaffRole.HOUSEMASTER, house=self.other_house
         )
@@ -249,6 +255,136 @@ class RollCallApiTests(TestCase):
             {"status": RollCallEntry.Status.ABSENT},
         )
         self.assertEqual(locked.status_code, 409)
+
+    def test_housemaster_can_void_owned_session_and_retain_entries(self):
+        session = self._start()
+
+        response = self._post(
+            "hm",
+            f"/api/v1/roll-call/sessions/{session['id']}/void/",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["data"]
+        self.assertTrue(data["voided"])
+        self.assertEqual(data["session"]["status"], RollCallSession.Status.VOIDED)
+        self.assertEqual(
+            RollCallEntry.objects.filter(session_id=session["id"]).count(),
+            2,
+        )
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action=AuditEvent.Action.ROLL_CALL_SESSION_VOIDED,
+                target_id=str(session["id"]),
+                actor=self.hm,
+            ).exists()
+        )
+
+    def test_housemaster_cannot_void_another_staff_members_session(self):
+        session = self._start("co-hm")
+
+        response = self._post(
+            "hm",
+            f"/api/v1/roll-call/sessions/{session['id']}/void/",
+        )
+
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(
+            RollCallSession.objects.get(pk=session["id"]).status,
+            RollCallSession.Status.IN_PROGRESS,
+        )
+
+    def test_absence_follow_up_is_exposed_and_can_be_resolved(self):
+        session = self._start()
+        entry = session["entries"][0]
+        marked = self._post(
+            "hm",
+            f"/api/v1/roll-call/sessions/{session['id']}/entries/{entry['id']}/",
+            {"status": RollCallEntry.Status.ABSENT},
+        )
+        self.assertEqual(marked.status_code, 200, marked.content)
+        follow_up = marked.json()["data"]["entry"]["absence_follow_up"]
+        self.assertEqual(follow_up["status"], RollCallAbsenceFollowUp.Status.PENDING)
+
+        response = self._post(
+            "hm",
+            f"/api/v1/roll-call/absence-follow-ups/{follow_up['id']}/resolve/",
+            {
+                "resolution": RollCallAbsenceFollowUp.Status.EXCUSED,
+                "resulting_status": RollCallEntry.Status.ON_EXEAT,
+                "resolution_note": "Verified against the approved pass.",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["data"]
+        self.assertEqual(
+            data["follow_up"]["status"],
+            RollCallAbsenceFollowUp.Status.EXCUSED,
+        )
+        self.assertEqual(data["entry"]["status"], RollCallEntry.Status.ON_EXEAT)
+        self.assertEqual(data["follow_up"]["resolved_by"], "hm")
+
+    def test_confirmed_absence_creates_linked_conduct_record(self):
+        session = self._start()
+        entry = session["entries"][0]
+        marked = self._post(
+            "hm",
+            f"/api/v1/roll-call/sessions/{session['id']}/entries/{entry['id']}/",
+            {"status": RollCallEntry.Status.ABSENT},
+        )
+        follow_up = marked.json()["data"]["entry"]["absence_follow_up"]
+
+        response = self._post(
+            "hm",
+            f"/api/v1/roll-call/absence-follow-ups/{follow_up['id']}/resolve/",
+            {
+                "resolution": RollCallAbsenceFollowUp.Status.CONFIRMED,
+                "resolution_note": "House staff verified the student was absent.",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        record = DisciplinaryRecord.objects.get(roll_call_follow_up_id=follow_up["id"])
+        self.assertEqual(
+            response.json()["data"]["conduct_record_id"],
+            str(record.pk),
+        )
+        self.assertEqual(record.logged_by.user, self.hm)
+
+    def test_absence_follow_up_resolution_is_house_scoped_and_validated(self):
+        session = self._start()
+        entry = session["entries"][0]
+        self._post(
+            "hm",
+            f"/api/v1/roll-call/sessions/{session['id']}/entries/{entry['id']}/",
+            {"status": RollCallEntry.Status.ABSENT},
+        )
+        follow_up = RollCallAbsenceFollowUp.objects.get(entry_id=entry["id"])
+        path = f"/api/v1/roll-call/absence-follow-ups/{follow_up.pk}/resolve/"
+
+        wrong_house = self._post(
+            "other-hm",
+            path,
+            {
+                "resolution": RollCallAbsenceFollowUp.Status.CONFIRMED,
+                "resolution_note": "Reviewed.",
+            },
+        )
+        self.assertEqual(wrong_house.status_code, 404)
+
+        invalid = self._post(
+            "hm",
+            path,
+            {
+                "resolution": RollCallAbsenceFollowUp.Status.EXCUSED,
+                "resulting_status": RollCallEntry.Status.PRESENT,
+                "resolution_note": "Authorized absence.",
+            },
+        )
+        self.assertEqual(invalid.status_code, 409)
+        follow_up.refresh_from_db()
+        self.assertEqual(follow_up.status, RollCallAbsenceFollowUp.Status.PENDING)
 
     def test_detail_includes_gate_aware_entry_payload(self):
         session = self._start()

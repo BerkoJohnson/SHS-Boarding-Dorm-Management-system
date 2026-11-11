@@ -1,0 +1,639 @@
+"""Admin-only operational configuration endpoints."""
+from __future__ import annotations
+
+from django.conf import settings
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.db.models.deletion import ProtectedError
+from django.forms.models import model_to_dict
+from django.http.multipartparser import MultiPartParser, MultiPartParserError
+
+from core.api.base import (
+    APIError,
+    Conflict,
+    NotFound,
+    api_endpoint,
+    idempotent,
+    paginate,
+    parse_json,
+    success,
+)
+from core.forms import OperationalSettingsForm, SchoolIdentityForm, StaffAccountForm
+from core.models import (
+    AcademicTerm,
+    AcademicYear,
+    ConfigurationAuditLog,
+    OperationalSettings,
+    SchoolConfiguration,
+    SMSConfiguration,
+    StaffRole,
+    UserProfile,
+)
+from core.services.configuration import (
+    lock_academic_term_updates,
+    set_active_term,
+    set_active_year,
+)
+
+
+_OPERATIONAL_FIELDS = (
+    "roll_call_timeout_minutes",
+    "late_return_incident_after_minutes",
+    "senior_housemaster_escalation_after_minutes",
+    "headmaster_escalation_after_minutes",
+    "absence_follow_up_deadline_hours",
+    "gate_duty_enforcement_enabled",
+)
+
+
+def _operational_settings_payload(instance):
+    return {
+        "roll_call_timeout_minutes": instance.roll_call_timeout_minutes,
+        "late_return_incident_after_minutes": (
+            instance.late_return_incident_after_minutes
+        ),
+        "senior_housemaster_escalation_after_minutes": (
+            instance.senior_housemaster_escalation_after_minutes
+        ),
+        "headmaster_escalation_after_minutes": (
+            instance.headmaster_escalation_after_minutes
+        ),
+        "absence_follow_up_deadline_hours": (
+            instance.absence_follow_up_deadline_hours
+        ),
+        "gate_duty_enforcement_enabled": (
+            instance.gate_duty_enforcement_enabled
+        ),
+        "updated_at": instance.updated_at.isoformat()
+        if instance.updated_at
+        else None,
+        "updated_by": (
+            instance.updated_by.get_full_name() or instance.updated_by.get_username()
+            if instance.updated_by
+            else None
+        ),
+    }
+
+
+def _operational_form_data(payload, instance):
+    unknown = set(payload) - set(_OPERATIONAL_FIELDS)
+    if unknown:
+        raise APIError(
+            "validation_error",
+            "Remove unsupported operational settings.",
+            fields={
+                field: ["This setting cannot be changed through this endpoint."]
+                for field in sorted(unknown)
+            },
+        )
+    return {
+        field: payload.get(field, getattr(instance, field))
+        for field in _OPERATIONAL_FIELDS
+    }
+
+
+@api_endpoint(["GET", "PATCH"], roles=(StaffRole.ADMIN,))
+def operational_settings(request):
+    instance = OperationalSettings.get_solo()
+    if request.method == "GET":
+        return success(request, _operational_settings_payload(instance))
+
+    payload = parse_json(request)
+    if not payload:
+        raise APIError(
+            "validation_error",
+            "Provide at least one operational setting to update.",
+            fields={"non_field_errors": ["The request body cannot be empty."]},
+        )
+    form = OperationalSettingsForm(
+        _operational_form_data(payload, instance),
+        instance=instance,
+    )
+    if not form.is_valid():
+        raise APIError(
+            "validation_error",
+            "Correct the operational settings and try again.",
+            fields={
+                field: [str(error) for error in errors]
+                for field, errors in form.errors.items()
+            },
+        )
+    with transaction.atomic():
+        updated = form.save(commit=False)
+        updated.updated_by = request.api_user
+        try:
+            updated.save()
+        except ValidationError as error:
+            fields = (
+                error.message_dict
+                if hasattr(error, "message_dict")
+                else {"non_field_errors": error.messages}
+            )
+            raise APIError(
+                "validation_error",
+                "Correct the operational settings and try again.",
+                fields=fields,
+            ) from error
+    return success(request, _operational_settings_payload(updated))
+
+
+def _sms_configuration_payload():
+    configuration = SMSConfiguration.objects.filter(pk=1).first()
+    from tenancy.entitlements import feature_enabled
+
+    return {
+        "enabled": SMSConfiguration.is_enabled(),
+        "configured_enabled": (
+            configuration.enabled
+            if configuration is not None
+            else bool(getattr(settings, "SMS_ENABLED", False))
+        ),
+        "sms_dispatch_available": feature_enabled("sms_dispatch"),
+        "background_jobs_enabled": bool(settings.BACKGROUND_JOBS_ENABLED),
+    }
+
+
+@api_endpoint(["GET", "PUT"], roles=(StaffRole.ADMIN,))
+def sms_configuration(request):
+    if request.method == "GET":
+        return success(request, _sms_configuration_payload())
+
+    payload = parse_json(request)
+    if set(payload) != {"enabled"} or not isinstance(payload.get("enabled"), bool):
+        raise APIError(
+            "validation_error",
+            "Provide an enabled boolean.",
+            fields={"enabled": ["This field is required and must be true or false."]},
+        )
+
+    enabled = payload["enabled"]
+    from tenancy.entitlements import feature_enabled
+
+    if enabled and not feature_enabled("sms_dispatch"):
+        raise APIError(
+            "feature_unavailable",
+            "SMS notifications are not included in this school's subscription.",
+            status=403,
+        )
+    if enabled and not settings.BACKGROUND_JOBS_ENABLED:
+        raise APIError(
+            "background_jobs_unavailable",
+            "Cannot enable SMS while background jobs are disabled.",
+            status=409,
+        )
+
+    with transaction.atomic():
+        configuration, _created = (
+            SMSConfiguration.objects.select_for_update().get_or_create(pk=1)
+        )
+        previous_enabled = configuration.enabled
+        configuration.enabled = enabled
+        configuration.save(update_fields=["enabled", "updated_at"])
+        if previous_enabled != enabled:
+            state_label = "enabled" if enabled else "disabled"
+            ConfigurationAuditLog.objects.create(
+                actor=request.api_user,
+                event=ConfigurationAuditLog.Event.SMS_STATE_CHANGED,
+                description=f"SMS notifications {state_label}.",
+                details={
+                    "previous_enabled": previous_enabled,
+                    "enabled": enabled,
+                },
+            )
+    return success(request, _sms_configuration_payload())
+
+
+@api_endpoint(["GET", "PUT", "PATCH"], roles=(StaffRole.ADMIN,))
+def school_identity(request):
+        instance = SchoolConfiguration.get_solo()
+        if request.method == "GET":
+            return success(request, _school_identity_payload(instance))
+
+        is_multipart = bool(
+            request.content_type
+            and request.content_type.startswith("multipart/form-data")
+        )
+        if is_multipart:
+            if request.method == "POST":
+                multipart_data, files = request.POST, request.FILES
+            else:
+                try:
+                    multipart_data, files = MultiPartParser(
+                        request.META,
+                        request,
+                        request.upload_handlers,
+                    ).parse()
+                except MultiPartParserError as error:
+                    raise APIError(
+                        "invalid_multipart",
+                        "Request body must be valid multipart form data.",
+                    ) from error
+            payload = multipart_data.dict()
+        else:
+            payload = parse_json(request)
+            files = request.FILES
+        clear_logo = payload.pop("clear_logo", False)
+        if is_multipart and isinstance(clear_logo, str):
+            clear_logo_value = clear_logo.strip().lower()
+            if clear_logo_value in {"true", "1", "on"}:
+                clear_logo = True
+            elif clear_logo_value in {"false", "0", "off", ""}:
+                clear_logo = False
+        if not isinstance(clear_logo, bool):
+            raise APIError(
+                "validation_error",
+                "clear_logo must be a boolean.",
+                fields={"clear_logo": ["Use true or false."]},
+            )
+        if clear_logo and files.get("logo"):
+            raise APIError(
+                "validation_error",
+                "Upload a logo or clear the current logo, not both.",
+                fields={"clear_logo": ["This cannot be combined with a logo upload."]},
+            )
+
+        allowed = set(SchoolIdentityForm.Meta.fields)
+        unexpected = set(payload) - allowed
+        if unexpected:
+            raise APIError(
+                "validation_error",
+                "Remove unsupported school identity fields.",
+                fields={
+                    field: ["This field cannot be changed through this endpoint."]
+                    for field in sorted(unexpected)
+                },
+            )
+
+        data = model_to_dict(instance, fields=SchoolIdentityForm.Meta.fields)
+        data.pop("logo", None)
+        data.update(payload)
+        if clear_logo:
+            data["logo-clear"] = "on"
+        form = SchoolIdentityForm(data, files, instance=instance)
+        if not form.is_valid():
+            raise APIError(
+                "validation_error",
+                "Correct the school identity details and try again.",
+                fields={
+                    field: [str(error) for error in errors]
+                    for field, errors in form.errors.items()
+                },
+            )
+
+        before = {
+            "name": instance.name,
+            "short_name": instance.short_name,
+            "address": instance.address,
+            "contact_number": instance.contact_number,
+            "logo": bool(instance.logo),
+        }
+        with transaction.atomic():
+            identity = form.save()
+            current = {
+                "name": identity.name,
+                "short_name": identity.short_name,
+                "address": identity.address,
+                "contact_number": identity.contact_number,
+                "logo": bool(identity.logo),
+            }
+            ConfigurationAuditLog.objects.create(
+                actor=request.api_user,
+                event=ConfigurationAuditLog.Event.SCHOOL_IDENTITY_CHANGED,
+                description="School identity settings updated.",
+                details={"previous": before, "current": current},
+            )
+        return success(request, _school_identity_payload(identity))
+
+
+def _school_identity_payload(instance):
+        return {
+            "name": instance.name,
+            "short_name": instance.short_name,
+            "address": instance.address,
+            "contact_number": instance.contact_number,
+            "logo_url": instance.logo.url if instance.logo else None,
+            "student_id_default_layout": instance.student_id_default_layout,
+            "student_id_default_format": instance.student_id_default_format,
+        }
+
+
+@api_endpoint(["POST"], roles=(StaffRole.ADMIN,))
+def activate_academic_year(request, year_id):
+        parse_json(request)
+        year = AcademicYear.objects.filter(pk=year_id).first()
+        if year is None:
+            raise APIError(
+                "not_found",
+                "The requested academic year does not exist.",
+                status=404,
+            )
+        with transaction.atomic():
+            lock_academic_term_updates()
+            previous_years = list(
+                AcademicYear.objects.select_for_update()
+                .filter(is_current=True)
+                .exclude(pk=year_id)
+                .order_by("pk")
+            )
+            if not year.is_current:
+                year = set_active_year(year_id)
+                ConfigurationAuditLog.objects.create(
+                    actor=request.api_user,
+                    event=ConfigurationAuditLog.Event.ACTIVE_YEAR_CHANGED,
+                    description=f"Active academic year set to {year.name}.",
+                    details={
+                        "previous_years": [
+                            {
+                                "id": str(previous.pk),
+                                "name": previous.name,
+                                "start_date": previous.start_date.isoformat(),
+                                "end_date": previous.end_date.isoformat(),
+                            }
+                            for previous in previous_years
+                        ],
+                        "new_year": {
+                            "id": str(year.pk),
+                            "name": year.name,
+                            "start_date": year.start_date.isoformat(),
+                            "end_date": year.end_date.isoformat(),
+                        },
+                    },
+                )
+        return success(request, {"id": str(year.pk), "is_current": year.is_current})
+
+
+@api_endpoint(["POST"], roles=(StaffRole.ADMIN,))
+def activate_academic_term(request, term_id):
+        parse_json(request)
+        term = AcademicTerm.objects.select_related("academic_year").filter(
+            pk=term_id
+        ).first()
+        if term is None:
+            raise APIError(
+                "not_found",
+                "The requested academic term does not exist.",
+                status=404,
+            )
+        with transaction.atomic():
+            lock_academic_term_updates()
+            previous_terms = list(
+                AcademicTerm.objects.select_for_update()
+                .filter(level=term.level, is_current=True)
+                .exclude(pk=term_id)
+                .select_related("academic_year")
+                .order_by("pk")
+            )
+            if not term.is_current:
+                term = set_active_term(term_id)
+                term = AcademicTerm.objects.select_related("academic_year").get(pk=term.pk)
+                ConfigurationAuditLog.objects.create(
+                    actor=request.api_user,
+                    event=ConfigurationAuditLog.Event.ACTIVE_TERM_CHANGED,
+                    description=(
+                        f"Active term set to {term.academic_year.name} - "
+                        f"{term.get_term_display()} ({term.get_level_display()})."
+                    ),
+                    details={
+                        "previous_terms": [
+                            {
+                                "id": str(previous.pk),
+                                "academic_year": previous.academic_year.name,
+                                "term": previous.get_term_display(),
+                                "level": previous.get_level_display(),
+                            }
+                            for previous in previous_terms
+                        ],
+                        "new_term": {
+                            "id": str(term.pk),
+                            "academic_year": term.academic_year.name,
+                            "term": term.get_term_display(),
+                            "level": term.get_level_display(),
+                        },
+                    },
+                )
+        return success(
+            request,
+            {"id": str(term.pk), "is_current": term.is_current, "level": term.level},
+        )
+
+
+_STAFF_ACCOUNT_FIELDS = frozenset(
+    {
+        "username",
+        "first_name",
+        "last_name",
+        "email",
+        "phone_number",
+        "role",
+        "password",
+        "is_active",
+    }
+)
+
+
+def _staff_account_payload(user):
+    profile = getattr(user, "profile", None)
+    role = profile.role if profile else StaffRole.UNASSIGNED
+    return {
+        "id": str(user.pk),
+        "username": user.get_username(),
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "full_name": user.get_full_name() or user.get_username(),
+        "email": user.email,
+        "phone_number": profile.phone_number if profile else "",
+        "role": role,
+        "role_display": dict(StaffRole.choices).get(role, role),
+        "is_active": user.is_active,
+        "is_superuser": user.is_superuser,
+        "last_login": user.last_login.isoformat() if user.last_login else None,
+    }
+
+
+def _staff_account_form(payload):
+    unknown = set(payload) - _STAFF_ACCOUNT_FIELDS
+    if unknown:
+        raise APIError(
+            "validation_error",
+            "Remove unsupported staff account fields.",
+            fields={
+                field: ["This field cannot be changed through this endpoint."]
+                for field in sorted(unknown)
+            },
+        )
+    if "is_active" in payload and not isinstance(payload["is_active"], bool):
+        raise APIError(
+            "validation_error",
+            "is_active must be a boolean.",
+            fields={"is_active": ["Provide true or false."]},
+        )
+    form = StaffAccountForm(payload)
+    if not form.is_valid():
+        raise APIError(
+            "validation_error",
+            "Correct the staff account and try again.",
+            fields={
+                field: [str(error) for error in errors]
+                for field, errors in form.errors.items()
+            },
+        )
+    return form
+
+
+def _write_staff_account_audit(actor, user, *, action):
+    ConfigurationAuditLog.objects.create(
+        actor=actor,
+        event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
+        description=(
+            f"Staff account {action}: {user.get_full_name() or user.get_username()}."
+        ),
+        details={
+            "user_id": str(user.pk),
+            "role": getattr(getattr(user, "profile", None), "role", ""),
+            "action": action,
+            "entity": "staff",
+        },
+    )
+
+
+@api_endpoint(["GET", "POST"], roles=(StaffRole.ADMIN,))
+@idempotent
+def staff_accounts(request):
+    User = get_user_model()
+    if request.method == "GET":
+        queryset = User.objects.filter(is_staff=True).select_related(
+            "profile"
+        ).order_by("username")
+        items, pagination = paginate(request, queryset, _staff_account_payload)
+        return success(request, items, pagination=pagination)
+
+    payload = parse_json(request)
+    form_payload = {"is_active": True, **payload}
+    form = _staff_account_form(form_payload)
+    data = form.cleaned_data
+    if not data["password"]:
+        raise APIError(
+            "validation_error",
+            "A starting password is required for a new staff account.",
+            fields={"password": ["This field is required."]},
+        )
+
+    try:
+        with transaction.atomic():
+            user = User(
+                username=data["username"],
+                first_name=data["first_name"],
+                last_name=data["last_name"],
+                email=data["email"],
+                is_staff=True,
+                is_active=data["is_active"],
+            )
+            user.set_password(data["password"])
+            user.save()
+            profile, _created = UserProfile.objects.get_or_create(user=user)
+            profile.role = data["role"]
+            profile.phone_number = data["phone_number"]
+            profile.save(update_fields=["role", "phone_number", "updated_at"])
+            _write_staff_account_audit(request.api_user, user, action="created")
+    except IntegrityError as error:
+        if User.objects.filter(username=data["username"]).exists():
+            raise Conflict(
+                "A staff account with that login name already exists.",
+                code="staff_account_conflict",
+            ) from error
+        raise
+
+    return success(request, _staff_account_payload(user), status=201)
+
+
+@api_endpoint(["PATCH", "DELETE"], roles=(StaffRole.ADMIN,))
+def staff_account_detail(request, staff_id):
+    User = get_user_model()
+    user = (
+        User.objects.filter(is_staff=True, pk=staff_id)
+        .select_related("profile")
+        .first()
+    )
+    if user is None:
+        raise NotFound("That staff account was not found.")
+
+    if request.method == "DELETE":
+        if user.pk == request.api_user.pk:
+            raise Conflict(
+                "You cannot remove your own account here.",
+                code="staff_account_protected",
+            )
+        if user.is_superuser:
+            raise Conflict(
+                "Superadmin accounts must be managed by a superadmin.",
+                code="staff_account_protected",
+            )
+        user_id = str(user.pk)
+        display_name = user.get_full_name() or user.get_username()
+        try:
+            with transaction.atomic():
+                user.delete()
+                ConfigurationAuditLog.objects.create(
+                    actor=request.api_user,
+                    event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
+                    description=f"Staff account removed: {display_name}.",
+                    details={
+                        "user_id": user_id,
+                        "action": "remove",
+                        "entity": "staff",
+                    },
+                )
+        except ProtectedError as error:
+            raise Conflict(
+                "This staff account is still referenced by protected records.",
+                code="staff_account_in_use",
+            ) from error
+        return success(request, {"id": user_id, "deleted": True})
+
+    payload = parse_json(request)
+    if not payload:
+        raise APIError(
+            "validation_error",
+            "Provide at least one staff account field to update.",
+            fields={"non_field_errors": ["The request body cannot be empty."]},
+        )
+    profile = getattr(user, "profile", None)
+    form_payload = {
+        "username": user.get_username(),
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "email": user.email,
+        "phone_number": profile.phone_number if profile else "",
+        "role": profile.role if profile else StaffRole.UNASSIGNED,
+        "password": "",
+        "is_active": user.is_active,
+        **payload,
+    }
+    form = _staff_account_form(form_payload)
+    data = form.cleaned_data
+    try:
+        with transaction.atomic():
+            user.username = data["username"]
+            user.first_name = data["first_name"]
+            user.last_name = data["last_name"]
+            user.email = data["email"]
+            user.is_staff = True
+            user.is_active = data["is_active"]
+            if data["password"]:
+                user.set_password(data["password"])
+            user.save()
+            profile, _created = UserProfile.objects.get_or_create(user=user)
+            profile.role = data["role"]
+            profile.phone_number = data["phone_number"]
+            profile.save(update_fields=["role", "phone_number", "updated_at"])
+            _write_staff_account_audit(request.api_user, user, action="updated")
+    except IntegrityError as error:
+        if User.objects.filter(username=data["username"]).exclude(pk=staff_id).exists():
+            raise Conflict(
+                "A staff account with that login name already exists.",
+                code="staff_account_conflict",
+            ) from error
+        raise
+
+    return success(request, _staff_account_payload(user))

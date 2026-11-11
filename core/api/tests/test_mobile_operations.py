@@ -1,6 +1,9 @@
 import json
+from datetime import date
+from unittest.mock import patch
 
 from django.core.cache import cache
+from django.http import HttpResponse
 from django.test import TestCase, override_settings
 
 from core.api.tests.factories import (
@@ -13,7 +16,16 @@ from core.api.tests.factories import (
     login,
     token_from,
 )
-from core.models import AuditEvent, DataExportLog, GroupSMSCampaign, StaffRole
+from core.models import (
+    AcademicTerm,
+    AuditEvent,
+    ClassGroup,
+    ConfigurationAuditLog,
+    DataExportLog,
+    GroupSMSCampaign,
+    SMSConfiguration,
+    StaffRole,
+)
 
 
 @override_settings(TENANCY_ENABLED=False)
@@ -23,11 +35,18 @@ class MobileOperationsApiTests(TestCase):
         create_school()
         self.house = create_house("Unity House")
         guardian = create_guardian()
-        create_student("MOB-001", house=self.house, guardian=guardian)
+        class_group = ClassGroup.objects.create(name="1A1")
+        create_student(
+            "MOB-001",
+            house=self.house,
+            guardian=guardian,
+            class_group=class_group,
+        )
         self.admin = create_staff("admin", role=StaffRole.ADMIN)
         create_staff("second-admin", role=StaffRole.ADMIN)
         create_staff("senior", role=StaffRole.SENIOR_HOUSEMASTER, senior=True)
         create_staff("hm", role=StaffRole.HOUSEMASTER, house=self.house)
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
 
     def _token(self, username):
         return token_from(login(self.client, username))
@@ -47,6 +66,86 @@ class MobileOperationsApiTests(TestCase):
         response = self._get("hm", "/api/v1/reports/?report=housing")
         self.assertEqual(response.status_code, 200, response.content)
         self.assertGreaterEqual(response.json()["data"]["record_count"], 1)
+
+    def test_housemaster_can_read_scoped_kpi_and_demographics_reports(self):
+        other_house = create_house("Other House")
+        create_student("MOB-002", house=other_house)
+
+        kpi = self._get(
+            "hm",
+            "/api/v1/reports/boarding-kpi/?page_size=100",
+        )
+        self.assertEqual(kpi.status_code, 200, kpi.content)
+        kpi_tiles = kpi.json()["data"]["kpi_tiles"]
+        self.assertEqual(
+            next(tile[1] for tile in kpi_tiles if tile[0] == "Boarders"),
+            1,
+        )
+
+        demographics = self._get(
+            "hm",
+            "/api/v1/reports/demographics/?page_size=100",
+        )
+        self.assertEqual(demographics.status_code, 200, demographics.content)
+        data = demographics.json()["data"]
+        self.assertEqual(data["summary"][0], ["Boarders", 1])
+        house_section = next(
+            section
+            for section in data["sections"]
+            if section["title"] == "House by gender composition"
+        )
+        self.assertEqual(
+            [row[0] for row in house_section["rows"]],
+            ["Unity House"],
+        )
+
+    @patch("core.services.reports.get_boarding_kpi_pack")
+    def test_kpi_report_defaults_to_current_term(self, get_report):
+        term = AcademicTerm.objects.get(is_current=True)
+        get_report.return_value = {
+            "title": "Boarding Termly KPI Pack",
+            "sections": [],
+            "record_count": 0,
+        }
+
+        response = self._get("hm", "/api/v1/reports/boarding-kpi/?page_size=10")
+
+        self.assertEqual(response.status_code, 200, response.content)
+        get_report.assert_called_once_with(
+            house_id=self.house.pk,
+            term=term,
+            date_from=None,
+            date_to=None,
+        )
+
+    @patch("core.services.reports.get_sms_usage_summary")
+    def test_sms_usage_report_reuses_filters_and_house_scope(self, get_report):
+        term = AcademicTerm.objects.get(is_current=True)
+        get_report.return_value = {
+            "title": "SMS Delivery & Usage",
+            "gauge": {"used": 3, "limit": 10, "percent": 30.0},
+            "sections": [
+                {"title": "Deliveries by event", "rows": [("Approved", 1)]},
+                {"title": "Failure reasons", "rows": []},
+            ],
+            "record_count": 1,
+        }
+
+        response = self._get(
+            "hm",
+            f"/api/v1/reports/sms-usage/?date_from=2026-11-01"
+            f"&date_to=2026-11-10&term={term.pk}&page_size=1",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        get_report.assert_called_once_with(
+            house_id=self.house.pk,
+            date_from=date(2026, 11, 1),
+            date_to=date(2026, 11, 10),
+            term_id=term.pk,
+        )
+        self.assertEqual(response.json()["data"]["gauge"]["used"], 3)
+        self.assertEqual(response.json()["pagination"]["total"], 1)
 
     def test_report_data_paginates_rows_across_report_sections(self):
         first = self._get(
@@ -93,6 +192,48 @@ class MobileOperationsApiTests(TestCase):
         event = AuditEvent.objects.get(action=AuditEvent.Action.EXPORT)
         self.assertIn("csv", event.summary)
 
+    def test_boarding_kpi_export_uses_house_scope_and_audited_file_service(self):
+        response = self._get(
+            "hm",
+            "/api/v1/reports/boarding-kpi/export/?format=csv",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response["Content-Type"], "text/csv; charset=utf-8")
+        export = DataExportLog.objects.get()
+        self.assertEqual(export.actor.get_username(), "hm")
+        event = AuditEvent.objects.get(action=AuditEvent.Action.EXPORT)
+        self.assertIn("Boarding Termly KPI Pack", event.summary)
+
+    @patch("core.services.report_export.export_report_response")
+    @patch("core.services.reports.get_boarding_kpi_pack")
+    def test_kpi_export_forwards_validated_filters_and_house_scope(
+        self,
+        get_report,
+        export_response,
+    ):
+        term = AcademicTerm.objects.get(is_current=True)
+        get_report.return_value = {"title": "KPI", "sections": []}
+        export_response.return_value = HttpResponse("export")
+
+        response = self._get(
+            "hm",
+            f"/api/v1/reports/boarding-kpi/export/?date_from=2026-11-01"
+            f"&term={term.pk}&format=xlsx",
+        )
+
+        self.assertEqual(response.status_code, 200)
+        get_report.assert_called_once_with(
+            house_id=self.house.pk,
+            term=term,
+            date_from=date(2026, 11, 1),
+            date_to=None,
+        )
+        self.assertEqual(
+            export_response.call_args.kwargs["file_format"],
+            "xlsx",
+        )
+
     def test_admin_audit_feed_is_paginated_and_excludes_private_metadata(self):
         AuditEvent.record(
             actor=self.admin,
@@ -109,6 +250,63 @@ class MobileOperationsApiTests(TestCase):
         self.assertEqual(body["data"][0]["summary"], "Updated a student allocation.")
         self.assertNotIn("metadata", body["data"][0])
 
+    def test_configuration_audit_report_is_admin_only_and_date_filtered(self):
+        event = ConfigurationAuditLog.objects.create(
+            actor=self.admin,
+            event=ConfigurationAuditLog.Event.SCHOOL_IDENTITY_CHANGED,
+            description="Updated the school contact details.",
+        )
+        older_event = ConfigurationAuditLog.objects.create(
+            actor=self.admin,
+            event=ConfigurationAuditLog.Event.SCHOOL_IDENTITY_CHANGED,
+            description="Older configuration change.",
+        )
+        ConfigurationAuditLog.objects.filter(pk=older_event.pk).update(
+            created_at="2000-01-01T00:00:00Z"
+        )
+        report_date = event.created_at.date().isoformat()
+        expected_count = ConfigurationAuditLog.objects.filter(
+            created_at__date=event.created_at.date()
+        ).count()
+        expected_type_count = (
+            ConfigurationAuditLog.objects.filter(
+                created_at__date=event.created_at.date()
+            )
+            .values("event")
+            .distinct()
+            .count()
+        )
+
+        response = self._get(
+            "admin",
+            f"/api/v1/reports/config-audit/?date_from={report_date}"
+            f"&date_to={report_date}&page_size=1",
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["data"]
+        self.assertEqual(data["title"], "Configuration Audit Trail")
+        self.assertEqual(len(data["rows"]), 1)
+        self.assertIn(
+            "Updated the school contact details.",
+            [row[3] for row in data["rows"]],
+        )
+        self.assertNotIn(
+            "Older configuration change.", [row[3] for row in data["rows"]]
+        )
+        self.assertEqual(
+            response.json()["pagination"]["total"],
+            expected_count + expected_type_count,
+        )
+
+        forbidden = self._get("hm", "/api/v1/reports/config-audit/")
+        self.assertEqual(forbidden.status_code, 403)
+        invalid = self._get(
+            "admin",
+            "/api/v1/reports/config-audit/?term=unsupported",
+        )
+        self.assertEqual(invalid.status_code, 400)
+
     def test_sms_campaign_requires_admin_and_a_second_admin_decision(self):
         forbidden = self._post(
             "hm",
@@ -119,6 +317,15 @@ class MobileOperationsApiTests(TestCase):
             },
         )
         self.assertEqual(forbidden.status_code, 403)
+        senior_forbidden = self._post(
+            "senior",
+            "/api/v1/sms/campaigns/",
+            {
+                "scope": GroupSMSCampaign.Scope.ALL_BOARDERS,
+                "message": "Boarding reminder",
+            },
+        )
+        self.assertEqual(senior_forbidden.status_code, 403)
 
         created = self._post(
             "admin",
@@ -146,6 +353,7 @@ class MobileOperationsApiTests(TestCase):
             {"approve": False, "decision_note": "Needs review"},
         )
         self.assertEqual(same_admin.status_code, 400)
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
 
         rejected = self._post(
             "second-admin",
@@ -162,3 +370,109 @@ class MobileOperationsApiTests(TestCase):
             after__status=GroupSMSCampaign.Status.REJECTED,
         )
         self.assertEqual(decision_event.actor.get_username(), "second-admin")
+
+    def test_form_campaign_preview_and_creation_use_form_and_house_scopes(self):
+        payload = {
+            "scope": GroupSMSCampaign.Scope.FORM,
+            "form": "1",
+            "message": "Form notice",
+        }
+        preview = self._post("admin", "/api/v1/sms/campaigns/preview/", payload)
+        self.assertEqual(preview.status_code, 200, preview.content)
+        preview_data = preview.json()["data"]
+        self.assertEqual(preview_data["estimated_recipients"], 1)
+        self.assertEqual(preview_data["withheld_opt_outs"], 0)
+        self.assertEqual(preview_data["unreachable_students"], 0)
+        self.assertNotIn("phone_number", preview_data)
+        self.assertFalse(GroupSMSCampaign.objects.exists())
+
+        created = self._post("admin", "/api/v1/sms/campaigns/", payload)
+        self.assertEqual(created.status_code, 201, created.content)
+        campaign = GroupSMSCampaign.objects.get(pk=created.json()["data"]["id"])
+        self.assertEqual(campaign.scope, GroupSMSCampaign.Scope.FORM)
+        self.assertEqual(campaign.form, "1")
+        self.assertIsNone(campaign.house)
+
+        approved = self._post(
+            "second-admin",
+            f"/api/v1/sms/campaigns/{campaign.pk}/decision/",
+            {"approve": True, "decision_note": "Form verified"},
+        )
+        self.assertEqual(approved.status_code, 200, approved.content)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, GroupSMSCampaign.Status.APPROVED)
+
+        in_house = self._post(
+            "admin",
+            "/api/v1/sms/campaigns/",
+            {
+                "scope": GroupSMSCampaign.Scope.FORM_IN_HOUSE,
+                "form": "1",
+                "house_id": str(self.house.pk),
+                "message": "House form notice",
+            },
+        )
+        self.assertEqual(in_house.status_code, 201, in_house.content)
+        in_house_campaign = GroupSMSCampaign.objects.get(
+            pk=in_house.json()["data"]["id"]
+        )
+        self.assertEqual(in_house_campaign.form, "1")
+        self.assertEqual(in_house_campaign.house, self.house)
+
+    def test_paused_sms_blocks_campaign_preview_and_creation(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        payload = {
+            "scope": GroupSMSCampaign.Scope.ALL_BOARDERS,
+            "message": "Boarding reminder",
+        }
+
+        preview = self._post("admin", "/api/v1/sms/campaigns/preview/", payload)
+        created = self._post("admin", "/api/v1/sms/campaigns/", payload)
+        listing = self._get("senior", "/api/v1/sms/campaigns/")
+
+        self.assertEqual(preview.status_code, 409)
+        self.assertEqual(preview.json()["error"]["code"], "sms_dispatch_disabled")
+        self.assertEqual(created.status_code, 409)
+        self.assertEqual(listing.status_code, 200, listing.content)
+        self.assertFalse(listing.json()["data"]["sms_enabled"])
+        self.assertFalse(GroupSMSCampaign.objects.exists())
+
+    def test_emergency_broadcast_requires_reason_and_second_person_review(self):
+        payload = {
+            "scope": GroupSMSCampaign.Scope.ALL_BOARDERS,
+            "message": "Urgent safety notice",
+            "reason": "A safety incident requires immediate contact.",
+        }
+        sent = self._post("senior", "/api/v1/sms/campaigns/emergency/", payload)
+        self.assertEqual(sent.status_code, 201, sent.content)
+        campaign = sent.json()["data"]
+        self.assertEqual(campaign["status"], GroupSMSCampaign.Status.EMERGENCY_SENT)
+        self.assertEqual(campaign["emergency_reason"], payload["reason"])
+        self.assertEqual(campaign["recipient_count"], 1)
+
+        no_reason = self._post(
+            "admin",
+            "/api/v1/sms/campaigns/emergency/",
+            {**payload, "reason": ""},
+        )
+        self.assertEqual(no_reason.status_code, 400)
+
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        self_review = self._post(
+            "senior",
+            f"/api/v1/sms/campaigns/{campaign['id']}/emergency-review/",
+            {"outcome": GroupSMSCampaign.ReviewOutcome.UPHELD},
+        )
+        self.assertEqual(self_review.status_code, 400)
+
+        reviewed = self._post(
+            "admin",
+            f"/api/v1/sms/campaigns/{campaign['id']}/emergency-review/",
+            {"outcome": GroupSMSCampaign.ReviewOutcome.UPHELD},
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.content)
+        self.assertEqual(
+            reviewed.json()["data"]["review_outcome"],
+            GroupSMSCampaign.ReviewOutcome.UPHELD,
+        )
+        self.assertEqual(reviewed.json()["data"]["reviewed_by"], "admin")

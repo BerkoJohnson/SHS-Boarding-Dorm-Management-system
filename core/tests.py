@@ -131,6 +131,24 @@ class DashboardViewTests(TestCase):
         self.assertEqual(context['active_out'], 0)
         self.assertEqual(context['overdue_count'], 0)
 
+    def test_dashboard_redesign_preserves_metrics_and_accessible_register_controls(self):
+        self.client.force_login(self.user)
+
+        response = self.client.get('/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '<h1')
+        self.assertContains(response, 'Campus dashboard')
+        self.assertContains(response, 'Dorm occupancy')
+        self.assertContains(response, 'Student movement & exeats')
+        self.assertContains(response, 'Care & discipline')
+        self.assertContains(response, 'Students enrolled')
+        self.assertContains(response, 'Search exeat register')
+        self.assertContains(response, 'Filter exeats by status')
+        self.assertContains(response, 'Recent student exeat and gate activity')
+        self.assertContains(response, 'scope="col"')
+        self.assertNotContains(response, 'Live campus sync')
+
     def test_dashboard_htmx_partial_render(self):
         """HTMX requests with table_only=1 should return the dashboard_table partial."""
         self.client.force_login(self.user)

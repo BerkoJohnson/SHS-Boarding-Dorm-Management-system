@@ -6,48 +6,50 @@
 {% block content %}
 
 {% if recent_sms_failures > 0 %}
-<div class="mb-3 rounded-xl border border-amber-300 bg-amber-50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
-    <div class="flex items-center gap-2.5 text-xs text-amber-900 font-medium">
+<div role="status" class="mb-4 flex flex-col justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 shadow-sm sm:flex-row sm:items-center dark:border-amber-800 dark:bg-amber-950/40">
+    <div class="flex items-center gap-3 text-sm font-medium text-amber-950 dark:text-amber-100">
         <span class="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse shrink-0"></span>
         <span><strong>SMS Notice:</strong> {{ recent_sms_failures }} parent notification(s) failed in the last 24 hours. Check SMS credits or provider status.</span>
     </div>
-    <a href="{% url 'core:sms_usage' %}" class="px-2.5 py-1 bg-amber-700 hover:bg-amber-800 text-white rounded text-[11px] font-bold shrink-0 self-start sm:self-auto">
+    <a href="{% url 'core:sms_usage' %}" class="shrink-0 self-start rounded-lg bg-amber-800 px-3 py-2 text-xs font-bold text-white transition hover:bg-amber-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-800 sm:self-auto dark:bg-amber-700 dark:hover:bg-amber-600">
         Inspect SMS Log
     </a>
 </div>
 {% elif not sms_enabled and can_view_config %}
-<div class="mb-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5 flex items-center justify-between gap-2 text-xs text-slate-600">
+<div class="mb-4 flex flex-col items-start justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 sm:flex-row sm:items-center dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
     <div class="flex items-center gap-2">
         <span class="w-2 h-2 rounded-full bg-slate-400 shrink-0"></span>
         <span>SMS notifications are currently <strong>paused (disabled)</strong>. Parents will not receive automated leave alerts.</span>
     </div>
-    <a href="{% url 'core:configuration' %}" class="text-[11px] font-semibold text-brand-600 hover:underline shrink-0">
+    <a href="{% url 'core:configuration' %}" class="shrink-0 text-xs font-semibold text-brand-700 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 dark:text-sky-300 dark:focus-visible:outline-sky-400">
         Configure SMS &rarr;
     </a>
 </div>
 {% endif %}
 
-<section class="mb-4 rounded-2xl border border-slate-200/80 bg-gradient-to-br from-slate-50 via-white to-slate-100 p-4 text-slate-900 shadow-lg shadow-slate-200/60 ring-1 ring-slate-200/80 dark:border-slate-700 dark:bg-gradient-to-br dark:from-slate-950 dark:via-slate-900 dark:to-brand-950 dark:text-white dark:shadow-slate-950/20 dark:ring-slate-700">
-    <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+<section class="mb-5 rounded-2xl border border-slate-200 bg-gradient-to-br from-white via-white to-slate-100 p-5 text-slate-900 shadow-sm shadow-slate-200/60 ring-1 ring-slate-200/70 sm:p-6 dark:border-slate-700 dark:from-slate-900 dark:via-slate-900 dark:to-slate-800 dark:text-white dark:shadow-slate-950/20 dark:ring-slate-700">
+    <div class="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
-            <p class="text-[10px] font-semibold uppercase tracking-[0.22em] text-slate-500 dark:text-slate-300">Operations overview</p>
-            <h1 class="mt-2 text-2xl font-bold tracking-tight text-slate-900 dark:text-white sm:text-3xl">Campus control dashboard</h1>
+            <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-brand-700 dark:text-sky-300">Operations overview</p>
+            <h1 class="mt-2 text-2xl font-bold tracking-tight text-slate-950 dark:text-white sm:text-3xl">Campus dashboard</h1>
+            <p class="mt-1.5 max-w-2xl text-sm text-slate-600 dark:text-slate-300">Review student housing, leave activity, and care at a glance.</p>
         </div>
-        <div class="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-600 dark:text-slate-200">
-            <span class="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white/85 px-2.5 py-1.5 shadow-sm shadow-slate-200/60 dark:border-white/15 dark:bg-white/5 dark:shadow-none">
-                <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
-                Live campus sync
+        <div class="flex shrink-0 items-center gap-3 rounded-xl border border-slate-200 bg-white/80 px-4 py-3 dark:border-slate-700 dark:bg-slate-800/80">
+            <span class="flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50 text-brand-700 dark:bg-brand-500/15 dark:text-sky-300" aria-hidden="true">
+                <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m16-13a4 4 0 010 8m4 5v-2a4 4 0 00-3-3.87M9 11a4 4 0 100-8 4 4 0 000 8z"/>
+                </svg>
             </span>
-            <span class="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white/85 px-2.5 py-1.5 shadow-sm shadow-slate-200/60 dark:border-white/15 dark:bg-white/5 dark:shadow-none">
-                <span class="h-2 w-2 rounded-full bg-sky-500"></span>
-                {{ total_students }} tracked students
+            <span>
+                <span class="block text-xl font-bold leading-tight text-slate-900 dark:text-white">{{ total_students }}</span>
+                <span class="mt-0.5 block text-xs font-medium text-slate-600 dark:text-slate-300">Students enrolled</span>
             </span>
         </div>
     </div>
 </section>
 
-<section class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
-    <article class="rounded-xl border border-slate-200/90 bg-gradient-to-br from-white via-slate-50 to-slate-100 p-3 shadow-sm shadow-slate-200/50 transition duration-200 hover:-translate-y-0.5 hover:shadow-md dark:border-slate-700 dark:from-slate-800/90 dark:via-slate-800/90 dark:to-slate-900/90 dark:shadow-slate-950/20">
+<section aria-label="Operational metrics" class="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4 xl:gap-4">
+    <article class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/40 transition duration-200 hover:-translate-y-0.5 hover:shadow-md motion-reduce:transform-none motion-reduce:transition-none dark:border-slate-700 dark:bg-slate-800/90 dark:shadow-slate-950/20">
         <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
                 <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-300">
@@ -55,9 +57,9 @@
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m16-13a4 4 0 010 8m4 5v-2a4 4 0 00-3-3.87M9 11a4 4 0 100-8 4 4 0 000 8z"/>
                     </svg>
                 </span>
-                <h2 class="text-xs font-semibold text-slate-700 dark:text-slate-200">Student population</h2>
+                <h2 class="text-sm font-semibold text-slate-800 dark:text-slate-100">Student population</h2>
             </div>
-            <span class="rounded-full border border-slate-200 bg-white/80 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-slate-500 dark:border-slate-600 dark:bg-slate-700/70 dark:text-slate-200">Total</span>
+            <span class="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-slate-600 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-200">Total</span>
         </div>
         <div class="mt-2 flex items-end justify-between gap-3">
             <p class="text-2xl font-bold leading-none tracking-tight text-slate-900 dark:text-white">{{ total_students }}</p>
@@ -66,16 +68,16 @@
         <div class="mt-2.5 grid grid-cols-2 border-t border-slate-100 pt-2 dark:border-slate-700">
             <div>
                 <p class="text-sm font-semibold leading-none text-slate-800 dark:text-slate-100">{{ total_boarders }}</p>
-                <p class="mt-1 text-[10px] text-slate-500 dark:text-slate-300">Boarding</p>
+                <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">Boarding</p>
             </div>
             <div class="border-l border-slate-100 pl-3 dark:border-slate-700">
                 <p class="text-sm font-semibold leading-none text-slate-800 dark:text-slate-100">{{ day_students_count }}</p>
-                <p class="mt-1 text-[10px] text-slate-500 dark:text-slate-300">Day students</p>
+                <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">Day students</p>
             </div>
         </div>
     </article>
 
-    <article class="rounded-xl border border-slate-200/90 bg-gradient-to-br from-white via-violet-50/30 to-slate-100 p-3 shadow-sm shadow-slate-200/50 transition duration-200 hover:-translate-y-0.5 hover:shadow-md dark:border-slate-700 dark:from-slate-800/90 dark:via-slate-800/90 dark:to-slate-900/90 dark:shadow-slate-950/20">
+    <article class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/40 transition duration-200 hover:-translate-y-0.5 hover:shadow-md motion-reduce:transform-none motion-reduce:transition-none dark:border-slate-700 dark:bg-slate-800/90 dark:shadow-slate-950/20">
         <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
                 <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-300">
@@ -83,20 +85,20 @@
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 21h18M5 21V7l8-4v18m0-10h6v10M8 9h1m-1 4h1m-1 4h1"/>
                     </svg>
                 </span>
-                <h2 class="text-xs font-semibold text-slate-700 dark:text-slate-200">Dorm occupancy</h2>
+                <h2 class="text-sm font-semibold text-slate-800 dark:text-slate-100">Dorm occupancy</h2>
             </div>
             <span class="text-lg font-bold leading-none text-violet-700 dark:text-violet-300">{{ occupancy_rate }}%</span>
         </div>
-        <div class="mt-3 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700" role="progressbar" aria-label="Dorm bed occupancy" aria-valuenow="{% if occupancy_rate > 100 %}100{% else %}{{ occupancy_rate }}{% endif %}" aria-valuemin="0" aria-valuemax="100">
+        <div class="mt-4 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700" role="progressbar" aria-label="Dorm bed occupancy" aria-valuenow="{% if occupancy_rate > 100 %}100{% else %}{{ occupancy_rate }}{% endif %}" aria-valuemin="0" aria-valuemax="100">
             <div class="h-full rounded-full bg-violet-500" style="width: {{ occupancy_rate }}%; max-width: 100%;"></div>
         </div>
-        <div class="mt-2 flex items-center justify-between gap-2 text-[10px]">
-            <span class="font-medium text-slate-600 dark:text-slate-300">{{ total_boarders }} of {{ total_capacity }} beds occupied</span>
-            <span class="text-slate-400 dark:text-slate-400">Bed capacity</span>
+        <div class="mt-2 flex items-center justify-between gap-2 text-xs">
+            <span class="font-medium text-slate-700 dark:text-slate-200">{{ total_boarders }} of {{ total_capacity }} beds occupied</span>
+            <span class="text-slate-500 dark:text-slate-400">Bed capacity</span>
         </div>
     </article>
 
-    <article class="rounded-xl border border-slate-200/90 bg-gradient-to-br from-white via-sky-50/30 to-slate-100 p-3 shadow-sm shadow-slate-200/50 transition duration-200 hover:-translate-y-0.5 hover:shadow-md dark:border-slate-700 dark:from-slate-800/90 dark:via-slate-800/90 dark:to-slate-900/90 dark:shadow-slate-950/20">
+    <article class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/40 transition duration-200 hover:-translate-y-0.5 hover:shadow-md motion-reduce:transform-none motion-reduce:transition-none dark:border-slate-700 dark:bg-slate-800/90 dark:shadow-slate-950/20">
         <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
                 <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-500/10 dark:text-sky-300">
@@ -104,31 +106,30 @@
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M13 5l7 7-7 7M20 12H4"/>
                     </svg>
                 </span>
-                <h2 class="text-xs font-semibold text-slate-700 dark:text-slate-200">Student movement & exeats</h2>
+                <h2 class="text-sm font-semibold text-slate-800 dark:text-slate-100">Student movement & exeats</h2>
             </div>
-            <span class="rounded-full border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-sky-700 dark:border-sky-500/20 dark:bg-sky-500/10 dark:text-sky-300">Live</span>
         </div>
         <div class="mt-2.5 grid grid-cols-3 gap-2">
             <div>
                 <p class="text-lg font-bold leading-none text-sky-700 dark:text-sky-300">{{ active_out }}</p>
-                <p class="mt-1 text-[10px] leading-tight text-slate-500 dark:text-slate-300">Currently out</p>
+                <p class="mt-1 text-xs leading-tight text-slate-600 dark:text-slate-300">Currently out</p>
             </div>
             <div>
                 <p class="text-lg font-bold leading-none {% if pending_exeats %}text-amber-600 dark:text-amber-300{% else %}text-slate-800 dark:text-slate-100{% endif %}">{{ pending_exeats }}</p>
-                <p class="mt-1 text-[10px] leading-tight text-slate-500 dark:text-slate-300">Pending approval</p>
+                <p class="mt-1 text-xs leading-tight text-slate-600 dark:text-slate-300">Pending approval</p>
             </div>
             <div>
                 <p class="text-lg font-bold leading-none {% if overdue_count %}text-rose-600 dark:text-rose-300{% else %}text-slate-800 dark:text-slate-100{% endif %}">{{ overdue_count }}</p>
-                <p class="mt-1 text-[10px] leading-tight text-slate-500 dark:text-slate-300">Overdue returns</p>
+                <p class="mt-1 text-xs leading-tight text-slate-600 dark:text-slate-300">Overdue returns</p>
             </div>
         </div>
-        <div class="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 border-t border-slate-100 pt-2 text-[10px] text-slate-500 dark:border-slate-700 dark:text-slate-300">
+        <div class="mt-3 flex flex-wrap gap-x-3 gap-y-1 border-t border-slate-100 pt-2.5 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
             <span>Town/day <strong class="text-slate-700 dark:text-slate-100">{{ town_exeats_count }}</strong></span>
             <span>Weekend <strong class="text-slate-700 dark:text-slate-100">{{ weekend_exeats_count }}</strong></span>
         </div>
     </article>
 
-    <article class="rounded-xl border border-slate-200/90 bg-gradient-to-br from-white via-rose-50/30 to-slate-100 p-3 shadow-sm shadow-slate-200/50 transition duration-200 hover:-translate-y-0.5 hover:shadow-md dark:border-slate-700 dark:from-slate-800/90 dark:via-slate-800/90 dark:to-slate-900/90 dark:shadow-slate-950/20">
+    <article class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-200/40 transition duration-200 hover:-translate-y-0.5 hover:shadow-md motion-reduce:transform-none motion-reduce:transition-none dark:border-slate-700 dark:bg-slate-800/90 dark:shadow-slate-950/20">
         <div class="flex items-center justify-between gap-2">
             <div class="flex items-center gap-2">
                 <span class="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-300">
@@ -136,49 +137,50 @@
                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
                     </svg>
                 </span>
-                <h2 class="text-xs font-semibold text-slate-700 dark:text-slate-200">Care & discipline</h2>
+                <h2 class="text-sm font-semibold text-slate-800 dark:text-slate-100">Care & discipline</h2>
             </div>
-            <span class="rounded-full border border-rose-200 bg-rose-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.12em] text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/10 dark:text-rose-300">Focus</span>
         </div>
         <div class="mt-3 grid grid-cols-2 gap-2">
             <div class="flex items-center gap-2">
                 <p class="text-lg font-bold leading-none text-rose-600 dark:text-rose-300">{{ medical_exeats_count }}</p>
-                <p class="text-[10px] leading-tight text-slate-500 dark:text-slate-300">Medical leaves</p>
+                <p class="text-xs leading-tight text-slate-600 dark:text-slate-300">Medical leaves</p>
             </div>
             <div class="flex items-center gap-2 border-l border-slate-100 pl-3 dark:border-slate-700">
                 <p class="text-lg font-bold leading-none text-amber-600 dark:text-amber-300">{{ active_disciplinary_count }}</p>
-                <p class="text-[10px] leading-tight text-slate-500 dark:text-slate-300">Active conduct records</p>
+                <p class="text-xs leading-tight text-slate-600 dark:text-slate-300">Active conduct records</p>
             </div>
         </div>
     </article>
 </section>
 
 <!-- MASTER WORKSPACE CARD: STUDENT EXEATS & MOVEMENT REGISTER (MATCHING 'TRANSACTIONS' TABLE) -->
-<section class="overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-2xs ring-1 ring-slate-200/80 dark:border-slate-700 dark:bg-slate-800/90 dark:ring-slate-700"
+<section aria-labelledby="dashboard-exeat-heading" class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm shadow-slate-200/40 ring-1 ring-slate-200/70 dark:border-slate-700 dark:bg-slate-800/90 dark:ring-slate-700"
          x-data="{ selectAll: false, liveOnly: false }">
 
     <!-- Card Header with Table Title, Integrated Search, and Filter Controls -->
-    <div class="flex flex-col justify-between gap-3 border-b border-slate-200/80 bg-gradient-to-r from-slate-50 to-white px-4 py-3.5 md:flex-row md:items-center dark:border-slate-700 dark:from-slate-800/90 dark:to-slate-800/70">
+    <div class="flex flex-col justify-between gap-4 border-b border-slate-200/80 bg-slate-50/80 px-4 py-4 sm:px-5 xl:flex-row xl:items-center dark:border-slate-700 dark:bg-slate-800/70">
         
         <!-- Left: Title & Subtitle -->
         <div>
             <div class="flex items-center gap-2">
-                <h2 class="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100">Student Exeat & Gate Register</h2>
-                <span id="dashboard-exeat-total-count" class="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600 shadow-sm shadow-slate-200/50 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-200 dark:shadow-none">
+                <h2 id="dashboard-exeat-heading" class="text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">Student Exeat & Gate Register</h2>
+                <span id="dashboard-exeat-total-count" aria-live="polite" aria-atomic="true" class="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 shadow-sm shadow-slate-200/50 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-200 dark:shadow-none">
                     {{ total_matching_exeats }} Total
                 </span>
             </div>
-            <p class="mt-0.5 text-2xs text-slate-500 dark:text-slate-300">
+            <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">
                 Real-time tracking of boarding leave permissions, campus gate checkouts, and student returns
             </p>
         </div>
 
         <!-- Center & Right: Search Input & Controls -->
-        <div class="flex flex-wrap items-center gap-2.5">
+        <div class="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-[minmax(14rem,1fr)_auto_auto] xl:flex xl:w-auto xl:items-center">
             
             <!-- Table Search Input -->
-            <div class="relative w-full sm:w-72">
+            <div class="relative w-full xl:w-64">
+                <label for="dashboard-exeat-search" class="sr-only">Search exeat register</label>
                 <input type="text" 
+                       id="dashboard-exeat-search"
                        name="q"
                        value="{{ search_query }}"
                        placeholder="Search student, pass #, house..." 
@@ -186,8 +188,8 @@
                        hx-trigger="input changed delay:300ms, search"
                        hx-target="#dashboard-table-container"
                        hx-include="[name='status']"
-                       class="w-full rounded-lg border border-slate-200 bg-slate-50/80 py-1.5 pl-8 pr-3 text-xs text-slate-800 placeholder-slate-400 shadow-2xs transition focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-500 dark:border-slate-600 dark:bg-slate-700/80 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:bg-slate-700">
-                <svg class="absolute left-2.5 top-2 h-3.5 w-3.5 text-slate-400 dark:text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                       class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 pl-9 text-sm text-slate-900 placeholder-slate-500 shadow-sm transition focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-500 dark:bg-slate-900 dark:text-slate-100 dark:placeholder-slate-400 dark:focus:border-sky-400">
+                <svg class="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400 dark:text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
                 </svg>
             </div>
@@ -208,12 +210,14 @@
 
             <!-- Status Dropdown Filter (Matching 'Showed issues' in image) -->
             <div class="relative">
+                <label for="dashboard-exeat-status" class="sr-only">Filter exeats by status</label>
                 <select name="status" 
+                        id="dashboard-exeat-status"
                         hx-get="{% url 'core:dashboard' %}?table_only=1"
                         hx-trigger="change"
                         hx-target="#dashboard-table-container"
                         hx-include="[name='q']"
-                        class="cursor-pointer rounded-lg border border-slate-200 bg-slate-50/80 py-1.5 pl-2.5 pr-7 text-xs font-medium text-slate-700 shadow-2xs transition focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-500 dark:border-slate-600 dark:bg-slate-700/80 dark:text-slate-100 dark:focus:bg-slate-700">
+                        class="min-h-11 w-full cursor-pointer rounded-lg border border-slate-300 bg-white py-2 pl-3 pr-8 text-sm font-medium text-slate-800 shadow-sm transition focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 sm:w-auto dark:border-slate-500 dark:bg-slate-900 dark:text-slate-100 dark:focus:border-sky-400">
                     <option value="all" {% if current_status_filter == 'all' %}selected{% endif %}>Show: All Leaves</option>
                     <option value="active" {% if current_status_filter == 'active' %}selected{% endif %}>Show: Active (Out)</option>
                     <option value="pending" {% if current_status_filter == 'pending' %}selected{% endif %}>Show: Pending Approval</option>
@@ -228,13 +232,13 @@
                     hx-trigger="click"
                     hx-target="#dashboard-table-container"
                     hx-include="[name='q'], [name='status']"
-                    class="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white px-0 text-xs font-medium text-slate-600 shadow-2xs transition hover:bg-slate-50 hover:text-slate-800 sm:h-auto sm:w-auto sm:gap-1.5 sm:px-2.5 sm:py-1.5 dark:border-slate-600 dark:bg-slate-700 dark:text-slate-100 dark:hover:bg-slate-600"
+                    class="inline-flex min-h-11 w-full shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm transition hover:bg-slate-100 hover:text-slate-950 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 sm:w-auto dark:border-slate-500 dark:bg-slate-900 dark:text-slate-100 dark:hover:bg-slate-700 dark:focus-visible:outline-sky-400"
                     title="Refresh exeat statuses"
                     aria-label="Refresh exeat statuses">
                 <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7v5h-5M4 17v-5h5m-4.5-3a8 8 0 0113.2-3L20 12M4 12l2.3 2.5A8 8 0 0019.5 14"/>
                 </svg>
-                <span class="hidden sm:inline">Refresh</span>
+                <span>Refresh</span>
             </button>
 
         </div>

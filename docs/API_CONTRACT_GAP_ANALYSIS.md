@@ -1,7 +1,7 @@
 # Mobile API contract gap analysis
 
-- **Status:** analysis, contract correction, and Phase 2 implementation note
-- **Date:** 2026-10-27
+- **Status:** implementation and verification in progress; client acceptance remains open
+- **Date:** 2026-11-10
 - **Branch inspected:** `staging/render-preview`
 - **Primary contract:** `docs/API.md`
 - **Route inventory:** `core/api/urls.py`
@@ -25,13 +25,23 @@ actually needs, renders, or retries is an assumption unless it is written in
 
 | Area | Verified position | Gap or correction |
 | :--- | :--- | :--- |
-| Roll-call corrections | Model, request/review services, evidence rule, reviewer separation, in-app notifications, audit events, and closed-session rejection exist. List, detail, request, and decision routes are now exposed through the API. | Cancellation remains unimplemented. The `cancelled` status has no service or route. The service itself trusts the caller for role/house scope; the API applies that scope before calling it. |
-| Report export | CSV, XLSX, and PDF are produced synchronously; `DataExportLog` and `AuditEvent` are written; house scope is applied. | No report-template metadata and no API asynchronous or signed download flow. Scheduled report email exists outside the mobile API. |
-| Report and audit filters | Reports support `report`, `date_from`, `date_to`, and `term`; audit supports `action`, `date_from`, and `date_to`. Housemasters are scoped to their house. | No caller-selected house, form/class, or status report filters. No house/form/status audit filters. Point-in-time reports accept date/term filters but ignore them through the API. |
-| Gate verification and pass tokens | Verify/depart/return exist; movements are idempotent and server-recorded. The QR identifier is a rotatable UUID `public_token` with optional expiry. | The token is not signed or short-lived; expiry defaults to never. Gate-duty enforcement is bypassed by the API. Two documented gate claims do not match current behavior. |
+| Exeat workflow parity | Individual and bulk decisions, role-required confirmations, public guardian consent, and post-hoc review queue/decisions are exposed through shared policies and services. Emergency passes remain individually reviewed. | Cross-client acceptance remains open; the web workflow remains authoritative for policy and side effects. |
+| Gate terminal overview | A scoped overview returns presence counts, active and recent movements, awaiting-departure requests, and current-year activity. | Gate officer movement history is account-scoped; external client acceptance remains open. |
+| Housing occupancy and global search | Admin/senior occupancy data and role-scoped cross-workflow search now have API routes with pagination and category-level scope. | These are newly added API read surfaces; client acceptance and performance on representative production-sized data remain open. |
+| Roll-call workflows | Session start/list/detail, marking, bulk present, completion, voiding, absence follow-up resolution, and post-closure correction request/review are available in the API. The routes reuse services and retain house/owner scope and attendance audit records. | Correction cancellation remains unimplemented. The `cancelled` status has no service or route. The underlying correction service trusts the caller for role/house scope; the API applies that scope before calling it. |
+| Reports and exports | Detailed reports, boarding KPI read/export, point-in-time boarding demographics, SMS usage, administrator-only configuration audit, and CSV/XLSX/PDF export are exposed. Report access is house-scoped where applicable; exports write `DataExportLog` and `AuditEvent`. Staff can manage their own scheduled report email subscriptions through the API. | There is no report-template metadata or asynchronous/signed download flow; scheduled delivery uses the existing background email service. |
+| Report and audit filters | Reports support `report`, `date_from`, `date_to`, and `term`; the `AuditEvent` feed supports `action`, `date_from`, and `date_to`; configuration audit supports `date_from` and `date_to`. Housemasters are scoped to their house on operational reports. | No caller-selected house, form/class, or status report filters. No house/form/status audit filters. Point-in-time reports accept date/term filters but ignore them through the API. |
+| Guardian SMS campaigns | Campaign list and preview, all four recipient scopes, standard admin approval, emergency send and second-person review, paused-SMS guards, shared quota/opt-out resolution, and campaign audit/delivery services are exposed. Preview and campaign responses do not reveal guardian phone numbers. | External client acceptance and tenant-enabled verification remain open; the web workflow remains authoritative for copy and interaction design. |
+| Student lifecycle and form choices | Registration/edit, import preview/commit/template, progression preview/confirm, allocation, and dependent class/dormitory/room choices are exposed with shared form/service validation. | Actual mobile-client acceptance and tenant-enabled verification remain open. |
+| Gate verification and pass tokens | Verify/depart/return exist; movements are idempotent and server-recorded. Departure/return call `can_log_gate_check()`; admission and index numbers are unique model fields. The QR identifier is a rotatable UUID `public_token` with optional expiry. | The token is not signed or short-lived; expiry defaults to never. Only successful student scans produce `STUDENT_SCAN` events. Verification does not require active gate duty. |
 | Notifications and FCM | Notification feeds and device registration/deactivation exist. Logout deactivates push registrations. | No FCM/APNs sender, provider configuration, push outbox, retry task, or delivery audit exists in this checkout. |
-| Authorization and audit | Tenant-bound bearer tokens, role checks, house scoping, and `AuditEvent` model methods exist. Gate-duty web routes and the model exist. | Audit immutability is application-level only. No mobile gate-duty routes. API gate endpoints do not call `can_log_gate_check`. |
-| Student cards | The API returns the student summary, `public_token`, expiry, public URL, and layout choices. | No separate card number or issue-date field in the response or the student model. No issue/reissue lifecycle beyond QR rotation. |
+| SMS opt-out register | Admin-only list, record/reactivate, and revoke API endpoints reuse the existing form and service, preserve actor/history fields, and return only the final four phone digits. | No inbound STOP processor; staff must still record requests manually, as in the web workflow. |
+| Public token workflows | Guardian consent previews a pending request and records a one-time answer through `record_guardian_decision`. Student-pass status and movement-concern reporting are also available through a public JSON endpoint. Both use feature gates, per-IP POST throttling where applicable, no-store/noindex headers, and avoid returning bearer tokens or unnecessary student identity. | No external guardian/client acceptance has been verified. The student token is rotatable and optionally expiring, but is not signed or short-lived by default. |
+| Authorization and audit | Tenant-bound bearer tokens, role checks, house scoping, and `AuditEvent` model methods exist. Gate-duty management and capacity-exception list/create API routes enforce their role policies; API departure/return enforce the shared gate-duty policy. | Audit immutability is application-level only. Gate officers have no self-service shift-list API. Whether verification should require active duty remains a policy choice. |
+| Configuration and staff accounts | Admin-only operational settings, SMS state, school identity, academic year/term activation, allowlisted entity CRUD, and staff-account list/create/update/remove are exposed. These endpoints reuse existing forms and activation services, enforce dependent-record deletion guards, and audit mutations. | Arbitrary configuration/model access remains excluded. Staff account removal prevents self-deletion and superuser deletion, matching the configuration hub. |
+| Dormitory capacity exceptions | Admin/senior API list/create endpoints reuse web form/model validation, record approval and audit attribution, and support idempotent creation. | No cancellation operation exists in either the web workflow or API. |
+| Conduct and disputes | Conduct list/detail/create and dispute list/detail/create/decision are exposed by the mobile API; the API reuses house scoping, forms, and the dispute service. | Conduct correction and any unmodeled review workflow remain unavailable. Client acceptance has not been verified because the Android client is outside this checkout. |
+| Student cards | Staff API returns the student summary, `public_token`, expiry, public URL, and layout choices; admin API can queue, poll, and download private batch-card archives. Public JSON pass status and movement-concern reporting share the existing HTML pass-state logic and report form. | No separate card number or issue-date field in the response or the student model. No issue/reissue lifecycle beyond QR rotation. External client acceptance remains unverified. |
 
 ## 3. Area detail
 
@@ -98,8 +108,9 @@ actually needs, renders, or retries is an assumption unless it is written in
 - CSV values are guarded against spreadsheet formula injection; XLSX uses the
   same guard.
 - A scheduled report email service exists in `core/services/scheduled_reports.py`
-  and a Celery task, but it is a web subscription feature, not an API download
-  flow.
+  and a Celery task. The mobile API now exposes staff-owned list, subscribe/
+  update/reactivate, and deactivate operations; delivery remains asynchronous
+  and only targets the subscriber's own account email.
 
 **Gaps**
 
@@ -109,6 +120,15 @@ actually needs, renders, or retries is an assumption unless it is written in
   export job, signed URL, expiry, or download-history endpoint.
 - The export endpoint is a `GET`; repeated calls create repeated export audit
   rows. That is defensible for an audit trail, but it is not idempotent.
+- Scheduled subscription management is available only for roles allowed by
+  `REPORT_ROLES` and when `advanced_reports` is enabled. The API reuses
+  `ScheduledReportEmailForm`, `next_report_run()`, model uniqueness, the
+  existing delivery service, and web-equivalent audit behavior. It never
+  accepts a caller-selected recipient address.
+- The admin-only SMS opt-out API reuses `SMSOptOutForm`,
+  `record_opt_out()`, and `revoke_opt_out()`. It retains the web workflow's
+  active-student guardian check and operator attribution while omitting full
+  phone numbers from responses. Inbound STOP processing remains absent.
 
 **Assumptions**
 
@@ -132,7 +152,9 @@ actually needs, renders, or retries is an assumption unless it is written in
   point-in-time report functions simply do not consume them.
 - Housemaster scope comes from `get_house_scope()`; administrators and Senior
   Housemasters receive school-wide data.
-- The audit endpoint supports `action`, `date_from`, and `date_to` only.
+- `/audit/events/` supports `action`, `date_from`, and `date_to`; the distinct
+  `/reports/config-audit/` report supports `date_from` and `date_to` and reads
+  `ConfigurationAuditLog`.
 - `AuditEvent` has `target_type`, `target_id`, and `metadata`, but no house,
   form, or status field.
 
@@ -141,7 +163,7 @@ actually needs, renders, or retries is an assumption unless it is written in
 - No caller-selected house filter. A school-wide caller cannot narrow a report to
   one house, and a housemaster cannot widen beyond the assigned house.
 - No form/class or status filter on report rows.
-- No house/form/status audit filters.
+- No house/form/status filters on either audit surface.
 - The API silently accepts date/term on point-in-time reports. This is a
   contract ambiguity: the web UI disables the controls, but the API does not
   reject or flag them.
@@ -169,26 +191,28 @@ actually needs, renders, or retries is an assumption unless it is written in
   defaults to `0`, meaning a newly rotated token never expires.
 - The approved `Exeat` is the pass record; depart/return use `exeat_id`.
 - `can_log_gate_check()` enforces gate-duty assignment when
-  `OperationalSettings.gate_duty_enforcement_enabled` is on. The web gate views
-  call it.
-- Gate-duty assignment models and web create/cancel routes exist.
+  `OperationalSettings.gate_duty_enforcement_enabled` is on. Web gate views and
+  the API departure/return endpoints call it.
+- Gate-duty assignment models, web create/cancel routes, and mobile API
+  list/create/cancel routes exist. The mobile API limits management to admins
+  and senior housemasters, matching the web policy.
 
 **Gaps**
 
-- The API gate endpoints check only the `A/G` role. They do **not** call
-  `can_log_gate_check()`. A Gate Officer with no active assignment can call the
-  API even when the school has enabled enforcement. This is a verified
-  authorization gap.
-- No mobile API routes expose gate-duty assignments. Whether the mobile client
-  needs to list its own shifts or manage assignments is unconfirmed.
-- `docs/API.md` says ambiguous admission/index matches return `409
-  ambiguous_code` with candidates. The implementation uses `.first()` for
-  admission/index and silently picks one; only a partial **exeat number** returns
-  a `200` ambiguous list.
-- `docs/API.md` says every scan is audited. `STUDENT_SCAN` is written only after
-  a successful student QR or admission/index resolution. Exeat-number matches,
-  ambiguous lists, no-match results, and expired QR scans do not currently write
-  an audit event.
+- `depart()` and `record_return()` enforce `can_log_gate_check()` and map
+  denial to `403 gate_duty_required`; API tests cover the no-assignment case.
+  `verify()` intentionally checks the `A/G` role and feature flag but does not
+  require a current shift because it is a read/scan operation.
+- Gate officers cannot list only their own assignments through the mobile API;
+  the current management endpoint is admin/senior-only to match the web UI.
+  Whether a gate-officer self-service shift endpoint is needed by the client
+  remains unconfirmed.
+- Admission and index number fields are `unique=True`, so duplicate student
+  identifiers cannot be created through the model/database constraints. Only a
+  partial **exeat number** returns a `200` ambiguous list.
+- `STUDENT_SCAN` is written only after successful student QR or
+  admission/index resolution. Exeat-number matches, ambiguous lists, no-match
+  results, and expired QR scans do not currently write an audit event.
 - Gate movement recording updates `ExeatMovement` or `ExeatReconciliation`; it
   does not write a separate `AuditEvent` row. The old documentation’s claim that
   gate movements are recorded in `AuditEvent` was inaccurate.
@@ -203,9 +227,19 @@ actually needs, renders, or retries is an assumption unless it is written in
 - If signed tokens are required, the design must cover key rotation, TTL,
   replay, revocation, printed-card migration, and gate error responses before
   implementation.
-- Whether gate-duty enforcement should apply to `verify` (a read/scan action) or
-  only to `depart`/`return` (state changes) needs a decision. Applying it to
-  depart/return is the minimum consistent with the model help text.
+- Whether gate-duty enforcement should also apply to `verify` (a read/scan
+  action) remains a product decision. Current behavior requires the gate role
+  and entitlement but not an active shift.
+
+### 3.4a Dormitory capacity exceptions
+
+The web workflow is restricted to administrators and senior housemasters and
+supports creating and listing temporary capacity increases. The API now exposes
+the same scoped-role create/list operations through
+`/operations/capacity-exceptions/`, reuses `DormitoryCapacityExceptionForm` and
+model validation, records the authenticated approver and audit event, and
+supports idempotent creation. The model enforces non-overlap and a maximum
+seven-day period. Neither the web workflow nor this API exposes cancellation.
 
 ### 3.5 Notifications and push
 
@@ -256,10 +290,9 @@ actually needs, renders, or retries is an assumption unless it is written in
 - Audit immutability is application-level only. A queryset `.update()` or direct
   SQL can still modify rows; no database trigger, permission, or constraint
   proves immutability at the database layer.
-- The API gate-duty bypass described above is the main authorization gap found in
-  this pass.
-- There are no mobile gate-duty routes, so mobile lifecycle coverage is
-  incomplete if the client needs to view or manage shifts.
+- Gate-duty assignment management is available to admins and senior
+  housemasters through the API. Gate officers still cannot list only their own
+  shifts; whether they need that self-service operation is unconfirmed.
 
 **Assumptions**
 
@@ -297,6 +330,73 @@ actually needs, renders, or retries is an assumption unless it is written in
 - Card ownership, reissue semantics, and whether a card expiry is distinct from
   the QR expiry must be decided before a schema change.
 
+### 3.8 School workflow routes added in the current implementation
+
+The current API work adds:
+
+- `POST /students/register/` and `POST /students/<id>/edit/` for
+  administrator/senior-housemaster student creation and editing, reusing
+  `StudentRegistrationForm` for calendar, identifier, guardian,
+  programme/class, photo, and placement validation. Both record audit events
+  and accept idempotency keys.
+- `POST /students/import/preview/` and `/students/import/commit/` for
+  feature-gated roster validation and atomic import. The signed preview is
+  user- and file-bound.
+- `POST /students/progression/preview/` and `/students/progression/confirm/`
+  for signed, cohort-digest-bound promotion using the existing progression
+  form and service, with audit and idempotent confirmation.
+- `GET/POST /gate/duty-assignments/` and
+  `POST /gate/duty-assignments/<id>/cancel/` for authorized, audited shift
+  management with the existing overlap and staff-role model validation.
+- `GET /late-returns/`, `GET /late-returns/<id>/`, and
+  `POST /late-returns/<id>/resolve/` for house-scoped investigation review
+  through the shared resolution service.
+- `GET/POST /operations/capacity-exceptions/` for admin/senior list and
+  creation, reusing the existing form/model validation and
+  audit/idempotency behavior. Cancellation is unavailable in both the web
+  workflow and API.
+- `GET/POST /reports/scheduled-emails/` and
+  `POST /reports/scheduled-emails/<id>/deactivate/` for each authorized staff
+  member to manage only their own report subscriptions and deliver to only
+  their own staff email.
+- `GET/POST /sms/opt-outs/` and
+  `POST /sms/opt-outs/<id>/revoke/` for administrator-only manual consent
+  register management, without returning complete phone numbers.
+- `GET/POST /conduct/` and `GET /conduct/<id>/` for scoped conduct register
+  access and creation. Creation uses the existing form and records audit
+  attribution.
+- `GET/POST /disputes/`, `GET /disputes/<id>/`, and
+  `POST /disputes/<id>/decision/` for scoped dispute intake and the existing
+  decision service, including its reviewer separation and notifications.
+- `POST /exeats/bulk-approve/`, `GET /exeats/reviews/`, and
+  `POST /exeats/reviews/<id>/decision/` for eligible routine batch approvals
+  and the administrator/senior post-hoc review queue. Emergency passes remain
+  individually reviewed. The existing `POST /exeats/<id>/confirm/` route
+  records required staff confirmations.
+- `GET /gate/overview/` for the scoped gate terminal, including current
+  presence, active/recent movements, awaiting departures, and academic-year
+  activity.
+- `GET /houses/occupancy/` and `GET /search/` for admin/senior occupancy
+  oversight and category-level role-scoped global search.
+- `GET /reports/boarding-kpi/export/` for the existing KPI report service's
+  filtered CSV/XLSX/PDF export with shared export/audit records.
+- `GET /students/import/template/` and
+  `GET /students/registration-options/` for roster headers and dependent
+  class/dormitory/available-room options.
+- `GET/POST /configuration/staff/` and
+  `PATCH/DELETE /configuration/staff/<id>/` for administrator-only staff
+  account management through `StaffAccountForm`, with password exclusion from
+  responses and configuration audit attribution.
+
+These are bounded additions, not proof of system-wide parity. Student
+lifecycle API coverage now also includes dependent form choices and the
+downloadable roster template. The complete route-family disposition is in §9.8;
+external client acceptance, representative-data performance, and
+tenant-enabled verification remain open. A broader web progression regression
+currently fails because a completed SHS 3 student is absent from the registry;
+that failure is outside the API implementation. See `docs/API.md` for request
+fields and response semantics.
+
 ## 4. Corrections to the earlier summary
 
 | Earlier statement | Corrected position |
@@ -310,7 +410,7 @@ actually needs, renders, or retries is an assumption unless it is written in
 | Audit events are append-only. | Model-enforced append-only at the application layer; database-level immutability is not proven. |
 | Gate movements are recorded in the audit trail. | Movement timestamps live on `ExeatMovement`/`ExeatReconciliation`; they are not separate `AuditEvent` rows. |
 | Student cards have no card number or issue date. | Correct for both the API response and the model. |
-| Gate duty has web routes/models but no mobile routes. | Correct, and the API also bypasses the enforcement helper. |
+| Gate duty has web routes/models but no mobile routes. | Incorrect; the API exposes admin/senior list/create/cancel assignment routes and applies shared feature and validation policies. A gate-officer self-service shift list remains absent. |
 | Report filters lack house/form/status. | Correct, and audit filters also lack house/form/status. |
 
 ## 5. Decisions required before implementation
@@ -327,13 +427,13 @@ contract or an ADR, not inferred from the current code.
 | D5 | Define card number, issue date, card expiry, ownership, and reissue semantics. | A schema change without ownership rules creates duplicate identifiers and printing problems. |
 | D6 | Decide whether audit immutability must be enforced at the database layer and what retention applies. | The current model methods do not stop queryset updates or direct SQL. |
 | D7 | **Resolved 2026-10-27:** cancellation is not in v1. The `cancelled` status remains unused; callers must request a new correction instead. | The decision removes cancellation from the Phase 2 scope. A future cancellation feature needs a service transition, audit event, and permission rule. |
-| D8 | Decide whether gate-duty enforcement applies to verification as well as departure/return. | The current API applies neither. |
+| D8 | **Resolved for v1:** verification requires the gate role and `exeat_gate` entitlement but not an active assignment; departure/return require `can_log_gate_check()`. | Verification is read-only and the gate role remains the access boundary; changing this policy requires explicit product approval. |
 
 ## 6. Backend-first plan and dependencies
 
 ### Phase 0 - Freeze the contract (blocking)
 
-D1 and D7 are resolved. Resolve the remaining decisions (D2-D6 and D8) and
+D1, D7, and D8 are resolved. Resolve the remaining decisions (D2-D6) and
 produce a short contract addendum with endpoint lists, roles, payloads, status
 codes, scope rules, and explicit “not in v1” items. Do not start schema or client
 work before D2-D6 are decided.
@@ -417,28 +517,29 @@ relies on the existing tenant-bound token tests.
 types fail; point-in-time semantics are explicit; house/tenant boundaries cannot
 be crossed; export audit rows contain the same filters the caller used.
 
-### Phase 4 - Close gate authorization and token gaps
+### Phase 4 - Gate authorization and token decisions
 
-1. Call `can_log_gate_check()` in the API depart/return endpoints when the
-   setting is enabled. Return a stable `403 gate_duty_required` (or the agreed
-   code), and add tests for enforcement on/off and the administrator bypass.
-2. Decide whether `verify` also requires an active assignment (D8).
+1. **Implemented in this checkout:** API departure/return call
+   `can_log_gate_check()` and return `403 gate_duty_required` when enforcement
+   is on and the actor has no active assignment. Gate Officer denial and
+   administrator bypass are tested in the API lifecycle suite.
+2. Keep the resolved D8 policy: verification is a read/scan action that does
+   not require an active shift; role and feature checks still apply.
 3. Add mobile gate-duty read routes only if the client needs them. Reuse the
    existing assignment model and web validation; do not duplicate overlap or
    approver rules.
 4. Fix the two contract mismatches:
-   - detect duplicate admission/index matches and return a defined ambiguity
-     response, or document the first-match behavior; and
-   - either audit every verification outcome with safe metadata or narrow the
-     documentation to successful student scans.
+   - admission and index identifiers are unique model/database fields; and
+   - narrow the contract to the existing successful-student-scan audit
+     behavior. Broader scan-outcome auditing remains optional.
 5. If signed tokens are required (D3), design and migrate them separately. The
    current UUID is a public identifier, not a pass token; do not describe it as
    signed or short-lived.
 
-**Dependencies:** D3, D8.
-**Acceptance:** API and web enforce the same gate-duty rule; failed scans have
-defined audit behavior; ambiguity never silently selects the wrong student;
-token rotation/revocation tests pass.
+**Dependencies:** D3. D8 is resolved for v1.
+**Acceptance:** API and web enforce the same movement gate-duty rule; verification
+policy is documented; scan auditing and identifier uniqueness are accurately
+described; token rotation/revocation tests pass.
 
 ### Phase 5 - Implement push delivery
 
@@ -494,7 +595,7 @@ pass on a tenant test environment.
 ## 7. Recommended sequence
 
 ```text
-D1 and D7 resolved; D2-D6 and D8 remain
+D1, D7, and D8 resolved; D2-D6 remain
     |
     +--> Phase 1 contract correction (done)
     |
@@ -502,7 +603,7 @@ D1 and D7 resolved; D2-D6 and D8 remain
     |
     +--> Phase 3 reporting contract (after D2)
     |
-    +--> Phase 4 gate authorization/token (after D3, D8)
+    +--> Phase 4 gate authorization/token (after D3)
     |
     +--> Phase 5 push delivery (after D4 and credentials)
     |
@@ -523,3 +624,248 @@ D1 and D7 resolved; D2-D6 and D8 remain
   ownership decision.
 - Do not rely on `AuditEvent.save()` as proof of database immutability.
 - Do not let the API and web diverge on gate-duty enforcement.
+
+## 9. System-wide API completion roadmap
+
+The phases above address known mobile API contract gaps. They do **not** by
+themselves establish that the API represents the whole school application. This
+roadmap expands the scope to a deliberate, testable API parity target while
+keeping the HTML interface and platform/operator surfaces separate.
+
+### 9.1 Target and scope boundaries
+
+**Target:** an authorized mobile or third-party client can complete every
+approved school operational workflow using documented JSON endpoints, without
+reimplementing business rules or bypassing web/API authorization. The API is a
+supported interface to the system, not a second implementation of its business
+logic.
+
+**In scope by default:** tenant-scoped school workflows currently available
+through `core/` web views, including students and progression, exeats and
+guardian decisions, gate and roll call, conduct and disputes, notifications,
+configuration, reports and exports, guardian messaging, and operational
+follow-up. The API only exposes a workflow to roles already authorized for that
+workflow; web availability does not imply every API role may use it.
+
+**Out of scope unless separately approved:**
+
+- Django Admin, server-rendered page/navigation behavior, and HTML-only
+  interactions such as HTMX fragments.
+- Public vendor marketing/enquiry pages in `website/`.
+- Deployment, backup/restore, migration, import-seeding, and other operator
+  management commands.
+- A platform-operator API for tenant provisioning, subscriptions, billing,
+  support access, or backups. These belong to a separately authenticated
+  platform API and must not be mixed into tenant staff endpoints.
+- Push delivery, signed QR/pass tokens, asynchronous exports, and expanded
+  student-card lifecycle metadata unless the product decisions in §5 approve
+  those capabilities.
+
+**Initial assumptions:** the first client is the staff mobile app; parity means
+approved school workflows rather than reproducing every screen; existing
+services, models, roles, feature entitlements, and tenant boundaries remain
+authoritative. Resolve these assumptions with the product owner before adding
+new data models or changing workflow semantics.
+
+### 9.2 Phase A — Establish the API parity baseline
+
+1. Build a route inventory from `core/urls.py`, `core/api/urls.py`, and the
+   school-facing forms/templates. Classify each web route as:
+   - a reusable business operation;
+   - a read/list/detail operation;
+   - an HTML-only presentation route;
+   - an operator/platform function; or
+   - obsolete/duplicate behavior.
+2. Map each in-scope operation to an existing API endpoint, shared service,
+   model transition, permission check, audit event, and focused test. Record
+   `implemented`, `partial`, `missing`, or `excluded` with evidence; do not
+   infer completeness from route names alone.
+3. Specifically validate API parity candidates visible in the web route map:
+   student registration/import/promotion, conduct incidents, disputes,
+   guardian exeat decisions, configuration entities/settings, and any
+   remaining report/demographics operations. Reconfirm the implemented gate
+   duty, late-return, capacity-exception, scheduled-report, and SMS opt-out
+   flows against the current web behavior rather than treating them as missing.
+4. Compare request methods, validation, side effects, response fields,
+   pagination/filter behavior, feature gates, role/house scope, and error
+   semantics for each corresponding web/API operation.
+5. Add an API coverage matrix to this document or a linked contract appendix,
+   recording the accepted scope and a named acceptance test for every row.
+
+**Exit criteria:** all school-facing routes have a disposition; all required
+workflows have an owner and priority; unclear or intentionally omitted
+capabilities are explicitly marked as decisions or exclusions.
+
+### 9.3 Phase B — Close authorization and workflow correctness gaps
+
+1. Re-verify the existing API departure/return gate-duty checks and keep the
+   resolved D8 verification policy consistent with §5 and Phase 4.
+2. Audit each API mutation against its web counterpart for role, house,
+   tenant, feature-entitlement, active-calendar, state-transition, and
+   approval rules. Put rules in shared services/policies where possible.
+3. Ensure request identity and approver identity always come from the
+   authenticated token, never caller-supplied user IDs.
+4. Make consequential state changes transactional and idempotent where
+   retries could otherwise create duplicate records or side effects.
+5. Verify sensitive read endpoints apply scope before serialization; test
+   cross-house, cross-role, cross-feature, and cross-tenant denial paths.
+6. Define consistent audit behavior for successful and rejected sensitive
+   operations, without logging credentials, guardian phone numbers, or
+   unnecessary student data.
+
+**Exit criteria:** API permissions are no weaker than the corresponding web
+workflow; shared business transitions behave identically; regression tests
+prove tenant isolation and prevent privilege/scope widening.
+
+### 9.4 Phase C — Implement approved missing school workflows
+
+Use the Phase A matrix to sequence these bounded slices; only implement items
+accepted as in-scope. Reuse existing forms' validation intent, domain services,
+and models, but define JSON serializers and stable error shapes at the API
+boundary.
+
+1. **Student lifecycle:** registration/editing, roster import preview and
+   commit, progression preview and confirmation, and any explicitly required
+   lifecycle action. Preserve uniqueness, cohort confirmation, required-field,
+   allocation, and audit behavior. Treat uploads as bounded, validated
+   multipart operations with explicit limits and error responses.
+2. **Conduct and disputes:** list/detail/create and authorized review or
+   resolution transitions, including linked student/house scoping, state
+   checks, evidence/reason validation where required, and audit/notification
+   effects.
+3. **Exeat/guardian workflows:** compare web request, review, confirmation,
+   guardian consent/decision, override, reconciliation, and cancellation
+   semantics. Expose only approved token flows; do not return reusable
+   guardian decision secrets in ordinary authenticated responses.
+4. **Gate and operational follow-up:** gate-duty assignment read/write if
+   needed by the client, late-return incident resolution, and capacity
+   exceptions. Reuse existing overlap, assignment, approver, and gate-duty
+   policy; do not duplicate checks in views.
+5. **Configuration:** expose only explicitly authorized settings and
+   reference-data operations. Separate low-risk reference reads from
+   privileged writes, preserve singleton/active-term invariants, enforce
+   feature gates, and audit changes. Do not expose arbitrary model CRUD.
+6. **Reports and scheduled work:** scheduled report subscription list/create/
+   reactivate/deactivate is implemented; delivery remains asynchronous email
+   to the subscribing staff member. Assess whether approved demographics are
+   needed, clearly separate synchronous export from asynchronous jobs, and
+   resolve D2 filter semantics and D6 audit retention before extending queries.
+7. **Guardian messaging:** campaign approval and opt-out register API routes
+   exist and reuse server-side recipient/consent safeguards. Verify paused-SMS
+   behavior and quota/delivery parity against the web flow; never expose
+   guardian contact lists to mobile clients.
+8. **Optional infrastructure:** implement push, card metadata, signed pass
+   tokens, or asynchronous export only after their decisions and operational
+   prerequisites are approved in §5.
+
+For each slice, define endpoint/methods, request and response schema, role and
+scope matrix, feature key, state machine, idempotency behavior, audit and
+notification effects, and error/status mapping before implementation.
+
+**Exit criteria per slice:** focused API tests cover success, validation,
+permission denial, scope denial, invalid state, replay/race behavior where
+relevant, audit/notification effects, and tenant isolation; web regression
+tests remain green for shared workflows; migrations are reversible and
+tenant-safe when required.
+
+### 9.5 Phase D — Publish a reliable API contract
+
+1. Keep `core/api/urls.py` and tests authoritative; update `docs/API.md` in the
+   same change as every endpoint or contract change.
+2. Document authentication, role/scope rules, feature gates, pagination,
+   ordering, filtering, upload limits, idempotency, status codes, and
+   side-effects for every endpoint.
+3. Choose and maintain a machine-readable OpenAPI contract if supported by
+   the agreed client/tooling. It must match actual behavior and avoid
+   undocumented generated defaults.
+4. Add contract checks for representative success/error envelopes and ensure
+   unknown API routes continue to return JSON.
+5. Version incompatible changes deliberately; preserve `/api/v1/` behavior
+   or publish a migration path rather than silently changing established
+   clients.
+
+**Exit criteria:** a client can implement the accepted workflows using the
+published contract alone; no documented endpoint, role, field, or status
+contradicts the implementation/tests.
+
+### 9.6 Phase E — Client and release verification
+
+1. Run API suites with tenancy disabled and enabled, using isolated PostgreSQL
+   test databases and the repository's test-database cautions in
+   `task_plan.md` §6–7.
+2. Exercise each accepted workflow against a tenant test environment with the
+   actual mobile client, including token refresh/revocation, retries, uploads,
+   deep links, and offline behavior where applicable.
+3. Verify representative users for every role and house assignment, plus
+   disabled feature flags and two-tenant isolation.
+4. Validate performance on large paginated lists, avoid unbounded nested
+   responses, and confirm export/upload size limits and query behavior.
+5. Release in slices behind existing feature controls where appropriate;
+   provide migration/backfill/rollback steps for schema changes and monitor
+   API error rates, task failures, and audit records.
+
+**System-completion exit criteria:** every accepted school workflow in the
+coverage matrix is either implemented and client-verified or explicitly
+excluded with product-owner approval; all authorization and tenant-boundary
+tests pass; API documentation is current; no known critical workflow gap or
+web/API business-rule divergence remains.
+
+### 9.7 Consolidated dependency order
+
+```text
+Scope and product decisions
+        |
+        v
+Phase A: route/workflow coverage matrix
+        |
+        v
+Phase B: authorization and shared-workflow correctness
+        |
+        +--> Phase C: prioritized feature slices
+        |         (dependencies and policy decisions per slice)
+        |
+        v
+Phase D: contract/docs/schema checks
+        |
+        v
+Phase E: tenant-aware client and release verification
+```
+
+Known decisions D2-D6 in §5 remain blockers only for the capabilities
+they affect. The route/workflow inventory and authorization review can proceed
+without deciding optional push, card metadata, or signed-token work.
+
+### 9.8 `core/urls.py` route-family disposition
+
+This table classifies the school-facing route families declared in
+`core/urls.py`. It records workflow/API coverage separately from HTML
+presentation and external acceptance; API presence alone does not certify
+tenant-enabled behavior or mobile-client usability.
+
+| Web route family | API disposition | Explicit boundary or remaining check |
+| :--- | :--- | :--- |
+| Login, logout, and dashboard (`login/`, `logout/`, `/`) | Token login/refresh/logout, device/session management, metadata, dashboard summary, and search are available through `/auth/`, `/meta/`, `/dashboard/`, and `/search/`. | HTML sign-in/navigation and dashboard rendering remain web-only. |
+| Houses and student registry (`houses/`, `students/`) | Reference data, occupancy, paginated list/detail/search, dependent registration/allocation options, register/edit, photo, import/template/preview/commit, progression preview/confirm, ID-card read/export, and public-token rotation are exposed. | HTML card layout and print presentation remain web-only; client and tenant-enabled checks remain open. |
+| Exeats and public guardian/student flows (`exeats/`, `verify/student/`, guardian decision token route) | List/detail, request, approve/reject, bulk approval, confirmation, override, cancel, reschedule, reconcile, post-hoc review, public guardian decision, and public student pass/status routes exist. | Printable/HTMX page behavior is excluded. External public-link/client acceptance remains open. |
+| Conduct and disputes (`conduct/`, `disputes/`) | Conduct list/detail/create and dispute list/detail/create/decision are exposed with role and house scoping. | Any unmodeled conduct correction/review transition remains excluded until a domain workflow exists. |
+| Gate, roll call, and operational follow-up (`operations/`) | Gate overview/verify/depart/return; roll-call session, entry, correction, notification, and absence-follow-up operations; gate-duty assignments; late-return resolution; and capacity exceptions are exposed. | The API voids roll-call sessions to preserve history. Gate duty has no separate officer self-service shift-list operation. Active-duty verification policy remains the documented v1 decision. |
+| Notifications and global search (`notifications/`, `search/`) | Paginated notifications, read/read-all, device registration/deactivation, and scoped global search are exposed. | Push provider delivery, retries, and delivery audit are not implemented in this checkout. |
+| Reports and scheduled work (`reports/`) | Detailed reports, exports, KPI/demographics/SMS usage, scheduled report subscriptions, and configuration audit are exposed. | Print/HTMX rendering is web-only. Point-in-time reports currently accept but ignore period filters; asynchronous exports are excluded. |
+| Guardian messaging (`reports/sms-group/`, `reports/sms-opt-out/`) | Campaign list/preview, all recipient scopes, standard approval, emergency send/review, pause behavior, opt-out record/revoke, and shared quota/delivery safeguards are exposed. | SMS broker/provider integration is existing infrastructure; inbound STOP processing is not implemented. Tenant-specific SMS workflow and client acceptance remain open. |
+| Configuration (`configuration/`, `operations/settings/`) | School identity, SMS and operational settings, academic activation, allowlisted configuration entities, staff accounts, and student-card export operations have API routes. | The HTML hub and arbitrary model CRUD are excluded; only explicit settings/entity operations are supported. |
+
+The route-family comparison found and closed the missing configuration-audit
+report and guardian-SMS preview/emergency workflow routes. The disposition does
+not imply the overall system-completion exit criteria above are met: tenant-
+specific workflow verification beyond token isolation, client acceptance,
+representative-data performance, and product-owner approval of optional
+exclusions are still release gates.
+
+**Verification evidence (2026-11-10):** all `core.api.tests` passed (257 tests)
+against an isolated PostgreSQL test database. The tenancy-enabled
+`tenancy.test_api_isolation` suite passed (3 tests), provisioning two disposable
+tenant schemas and verifying hostname-bound token isolation, school-specific
+metadata, and tenant-local logout. Django system and migration drift checks,
+Python compilation, and `git diff --check` passed. This verifies server-side
+API tests and tenant token isolation, not client acceptance or integrations
+that are absent from this repository.

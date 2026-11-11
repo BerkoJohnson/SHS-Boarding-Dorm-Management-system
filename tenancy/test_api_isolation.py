@@ -15,7 +15,7 @@ from django.contrib.auth import get_user_model
 from django.core.cache import cache
 from django.core.management import call_command
 from django.db import connection
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 from django_pgschemas.schema import activate_public
 
 from tenancy.models import Tenant
@@ -154,6 +154,52 @@ class ApiTokenTenantIsolationTests(TransactionTestCase):
         meta_b = self._call("get", self.domain_b, "/api/v1/meta/", self.token_b)
         self.assertEqual(
             meta_b.json()["data"]["school"]["name"], "Tenant B High School"
+        )
+
+    @override_settings(PUBLIC_WEBSITE_DOMAIN="marketing.example.test")
+    def test_school_directory_paginates_and_selected_address_resolves_school(self):
+        marketing_host = "marketing.example.test"
+        first_page = self.client.get(
+            "/api/v1/public/schools/?page=1&page_size=1",
+            secure=True,
+            HTTP_HOST=marketing_host,
+        )
+        self.assertEqual(first_page.status_code, 200, first_page.content)
+        first_body = first_page.json()
+        self.assertEqual(first_body["pagination"]["total"], 2)
+        self.assertTrue(first_body["pagination"]["has_next"])
+        first_school = first_body["data"][0]
+        self.assertEqual(
+            first_school["api_base_url"],
+            f"https://{first_school['domain']}/api/v1",
+        )
+
+        second_page = self.client.get(
+            "/api/v1/public/schools/?page=2&page_size=1",
+            secure=True,
+            HTTP_HOST=marketing_host,
+        )
+        self.assertEqual(second_page.status_code, 200, second_page.content)
+        self.assertFalse(second_page.json()["pagination"]["has_next"])
+        second_school = second_page.json()["data"][0]
+
+        selected_school = next(
+            school
+            for school in (first_school, second_school)
+            if school["name"] == "Tenant A High School"
+        )
+        identity = self.client.get(
+            "/api/v1/public/school/",
+            secure=True,
+            HTTP_HOST=selected_school["domain"],
+        )
+        self.assertEqual(identity.status_code, 200, identity.content)
+        self.assertEqual(
+            identity.json()["data"]["school"]["name"], selected_school["name"]
+        )
+        self.assertEqual(
+            identity.json()["data"]["api_base_url"],
+            selected_school["api_base_url"],
         )
 
     def test_logout_on_one_school_does_not_revoke_the_other(self):
