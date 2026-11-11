@@ -5,6 +5,7 @@
 
 {% block content %}
 <div class="space-y-4">
+  {% include "core/partials/connection_status.html" %}
   <div class="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs">
     <div class="flex items-center gap-2">
       <h1 class="text-base font-bold text-slate-900">Gate Security</h1>
@@ -30,4 +31,5 @@
 {% block extra_scripts %}
 <script src="{% static 'js/html5-qrcode.min.js' %}"></script>
 <script src="{% static 'js/gate_scanner.js' %}"></script>
+<script src="{% static 'js/action_feedback.js' %}" defer></script>
 {% endblock %}

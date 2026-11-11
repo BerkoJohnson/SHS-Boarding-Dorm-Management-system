@@ -39,6 +39,7 @@ from core.models import (
     RollCallCorrection,
     RollCallEntry,
     RollCallSession,
+    SMSDelivery,
     StaffNotification,
     StaffRole,
     Student,
@@ -153,6 +154,7 @@ def _make_fixtures():
 def _make_exeat(
     f,
     *,
+    student=None,
     status=Exeat.Status.PENDING,
     exeat_type=Exeat.ExeatType.TOWN,
     expected_departure=None,
@@ -161,7 +163,7 @@ def _make_exeat(
 ):
     now = timezone.now()
     return Exeat.objects.create(
-        student=f.student,
+        student=student or f.student,
         academic_term=f.term,
         exeat_type=exeat_type,
         reason="Full P1 regression fixture",
@@ -417,6 +419,41 @@ class LateReturnTests(TestCase):
             title="Student missed expected return",
         )
         self.assertEqual(notifications.count(), 1)
+
+    def test_overdue_pass_without_departure_notifies_staff_only_and_is_idempotent(self):
+        now = timezone.now()
+        exeat = _make_exeat(
+            self.f,
+            status=Exeat.Status.APPROVED,
+            approved_by=self.f.hm,
+            expected_departure=now - timedelta(hours=5),
+            expected_return=now - timedelta(hours=1),
+        )
+
+        enqueue_overdue_exeat_reminders()
+        enqueue_overdue_exeat_reminders()
+
+        notification = StaffNotification.objects.get(
+            user=self.f.hm_user,
+            kind=StaffNotification.Kind.EXEAT_REVIEW,
+            title="Approved pass has no recorded departure",
+        )
+        self.assertIn("no gate departure is recorded", notification.message)
+        self.assertIn("No guardian late-return message was sent", notification.message)
+        self.assertEqual(
+            notification.url,
+            reverse("core:exeat_detail", args=[exeat.pk]),
+        )
+        self.assertEqual(
+            StaffNotification.objects.filter(
+                user=self.f.hm_user,
+                kind=StaffNotification.Kind.EXEAT_REVIEW,
+                title="Approved pass has no recorded departure",
+            ).count(),
+            1,
+        )
+        self.assertFalse(SMSDelivery.objects.filter(exeat=exeat).exists())
+        self.assertFalse(LateReturnIncident.objects.filter(exeat=exeat).exists())
 
     def test_incident_escalates_to_headmaster_after_six_hours(self):
         exeat = self._overdue_exeat(hours_late=3)
@@ -698,6 +735,218 @@ class DisputeWorkflowTests(TestCase):
         response = self.client.get(reverse("core:dispute_cases"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Formal dispute cases")
+
+    def test_dispute_register_renders_modal_and_searchable_student_picker(self):
+        self.client.force_login(self.f.admin_user)
+
+        response = self.client.get(reverse("core:dispute_cases"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "data-dispute-dialog")
+        self.assertContains(response, "data-open-dispute-modal")
+        self.assertContains(response, "data-dispute-student-search")
+        self.assertContains(response, "Search by student name or admission number")
+        self.assertContains(response, "data-dispute-category-select")
+        self.assertContains(response, "data-dispute-supporting-toggle")
+        self.assertContains(response, 'data-dispute-evidence-field="exeat" hidden')
+        self.assertContains(
+            response,
+            'data-dispute-evidence-field="roll_call_entry" hidden',
+        )
+        self.assertContains(response, "data-dispute-roll-call-select")
+
+    def test_roll_call_options_are_scoped_to_the_selected_student(self):
+        second_student = Student.objects.create(
+            admission_no="P1-002",
+            index_number="P1-IDX-002",
+            full_name="P1 Second Student",
+            gender=Student.Gender.MALE,
+            programme=self.f.programme,
+            house=self.f.house,
+            dormitory=self.f.dormitory,
+            residency=Student.ResidencyStatus.BOARDING,
+        )
+        session = RollCallSession.objects.create(
+            house=self.f.house,
+            session_type=RollCallSession.SessionType.EVENING,
+            date=timezone.localdate(),
+            created_by=self.f.hm_user,
+        )
+        own_entry = RollCallEntry.objects.create(
+            session=session,
+            student=self.f.student,
+            status=RollCallEntry.Status.ABSENT,
+        )
+        RollCallEntry.objects.create(
+            session=session,
+            student=second_student,
+            status=RollCallEntry.Status.PRESENT,
+        )
+        self.client.force_login(self.f.hm_user)
+
+        response = self.client.get(
+            reverse("core:dispute_roll_call_entries"),
+            {"student": str(self.f.student.pk)},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["results"],
+            [
+                {
+                    "id": str(own_entry.pk),
+                    "text": (
+                        f"{session.get_session_type_display()} · "
+                        f"{session.date:%d %b %Y} · "
+                        f"{own_entry.get_status_display()}"
+                    ),
+                }
+            ],
+        )
+
+    def test_exeat_options_are_scoped_to_the_selected_student(self):
+        second_student = Student.objects.create(
+            admission_no="P1-002",
+            index_number="P1-IDX-002",
+            full_name="P1 Second Student",
+            gender=Student.Gender.MALE,
+            programme=self.f.programme,
+            house=self.f.house,
+            dormitory=self.f.dormitory,
+            residency=Student.ResidencyStatus.BOARDING,
+        )
+        second_exeat = _make_exeat(self.f, student=second_student)
+        self.client.force_login(self.f.hm_user)
+
+        response = self.client.get(
+            reverse("core:dispute_exeats"),
+            {"student": str(self.f.student.pk)},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json()["results"],
+            [
+                {
+                    "id": str(self.exeat.pk),
+                    "text": (
+                        f"{self.exeat.exeat_number} · "
+                        f"{self.exeat.get_exeat_type_display()} · "
+                        f"{self.exeat.get_status_display()}"
+                    ),
+                }
+            ],
+        )
+
+        second_response = self.client.get(
+            reverse("core:dispute_exeats"),
+            {"student": str(second_student.pk)},
+        )
+
+        self.assertEqual(second_response.status_code, 200)
+        self.assertEqual(
+            second_response.json()["results"],
+            [
+                {
+                    "id": str(second_exeat.pk),
+                    "text": (
+                        f"{second_exeat.exeat_number} · "
+                        f"{second_exeat.get_exeat_type_display()} · "
+                        f"{second_exeat.get_status_display()}"
+                    ),
+                }
+            ],
+        )
+
+    def test_dispute_form_rejects_another_students_exeat(self):
+        second_student = Student.objects.create(
+            admission_no="P1-002",
+            index_number="P1-IDX-002",
+            full_name="P1 Second Student",
+            gender=Student.Gender.MALE,
+            programme=self.f.programme,
+            house=self.f.house,
+            dormitory=self.f.dormitory,
+            residency=Student.ResidencyStatus.BOARDING,
+        )
+        other_exeat = _make_exeat(self.f, student=second_student)
+        self.client.force_login(self.f.hm_user)
+
+        response = self.client.post(
+            reverse("core:dispute_create"),
+            {
+                "student": str(self.f.student.pk),
+                "category": DisputeCase.Category.EXEAT,
+                "exeat": str(other_exeat.pk),
+                "details": "The student disputes this exeat record.",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "Select a valid choice",
+            response.context["form"]["exeat"].errors[0],
+        )
+
+    def test_dispute_form_rejects_another_students_roll_call_entry(self):
+        second_student = Student.objects.create(
+            admission_no="P1-002",
+            index_number="P1-IDX-002",
+            full_name="P1 Second Student",
+            gender=Student.Gender.MALE,
+            programme=self.f.programme,
+            house=self.f.house,
+            dormitory=self.f.dormitory,
+            residency=Student.ResidencyStatus.BOARDING,
+        )
+        session = RollCallSession.objects.create(
+            house=self.f.house,
+            session_type=RollCallSession.SessionType.EVENING,
+            date=timezone.localdate(),
+            created_by=self.f.hm_user,
+        )
+        other_entry = RollCallEntry.objects.create(
+            session=session,
+            student=second_student,
+        )
+        self.client.force_login(self.f.hm_user)
+
+        response = self.client.post(
+            reverse("core:dispute_create"),
+            {
+                "student": str(self.f.student.pk),
+                "category": DisputeCase.Category.ATTENDANCE,
+                "roll_call_entry": str(other_entry.pk),
+                "details": "The student disputes this attendance record.",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "Select a valid choice",
+            response.context["form"]["roll_call_entry"].errors[0],
+        )
+
+    def test_invalid_modal_submission_returns_register_with_dialog_open(self):
+        self.client.force_login(self.f.admin_user)
+
+        response = self.client.post(
+            f"{reverse('core:dispute_create')}?modal=1",
+            {
+                "student": str(self.f.student.pk),
+                "category": DisputeCase.Category.EXEAT,
+                "include_supporting_record": "1",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, "core/operations/disputes.html")
+        self.assertTrue(response.context["open_dispute_modal"])
+        self.assertContains(response, 'data-auto-open="true"')
+        self.assertRegex(
+            response.content.decode(),
+            r'<input[^>]*name="include_supporting_record"[^>]*checked',
+        )
 
 
 class ReportExportTests(TestCase):

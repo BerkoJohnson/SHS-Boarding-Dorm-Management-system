@@ -82,6 +82,14 @@ class StudentIDExportApiTests(TestCase):
         self.assertEqual(StudentIDExport.objects.count(), 1)
         enqueue.assert_called_once()
 
+    @patch("core.tasks.generate_student_id_export.delay")
+    def test_new_layout_is_accepted_for_card_export(self, enqueue):
+        response = self._post({"layout": "heritage"})
+
+        self.assertEqual(response.status_code, 202, response.content)
+        self.assertEqual(response.json()["data"]["layout"], "heritage")
+        enqueue.assert_called_once()
+
     def test_invalid_export_options_and_unknown_fields_are_rejected(self):
         invalid_layout = self._post({"layout": "custom"})
         invalid_format = self._post({"image_format": "pdf"})

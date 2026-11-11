@@ -37,7 +37,7 @@ class RollCallCorrectionApiTests(TestCase):
             "RC-001", full_name="Akosua Danso", house=self.house, gender="female"
         )
         create_student("RC-002", full_name="Kwame Asare", house=self.house)
-        create_student(
+        self.other_student = create_student(
             "RC-003", full_name="Yaa Owusu", house=self.other_house, gender="female"
         )
         self.admin = create_staff("admin", role=StaffRole.ADMIN)
@@ -50,6 +50,11 @@ class RollCallCorrectionApiTests(TestCase):
         )
         self.tutor = create_staff(
             "tutor", role=StaffRole.HOUSE_TUTOR, house=self.house
+        )
+        self.hm.profile.roll_call_dormitories.add(self.student.dormitory)
+        self.tutor.profile.roll_call_dormitories.add(self.student.dormitory)
+        self.other_hm.profile.roll_call_dormitories.add(
+            self.other_student.dormitory
         )
         self.gate = create_staff("gate", role=StaffRole.GATE_OFFICER)
         self._tokens = {}
@@ -75,10 +80,16 @@ class RollCallCorrectionApiTests(TestCase):
         return self.client.get(path, **auth(self._token(username)))
 
     def _start(self, username="hm", session_type=RollCallSession.SessionType.EVENING):
+        student = (
+            self.other_student if username == "other-hm" else self.student
+        )
         response = self._post(
             username,
             "/api/v1/roll-call/sessions/",
-            {"session_type": session_type},
+            {
+                "session_type": session_type,
+                "dormitory_id": str(student.dormitory_id),
+            },
         )
         self.assertEqual(response.status_code, 201, response.content)
         return response.json()["data"]

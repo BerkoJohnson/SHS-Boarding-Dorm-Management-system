@@ -17,6 +17,7 @@ from core.models import (
     AcademicTerm,
     AcademicYear,
     AuditEvent,
+    Dormitory,
     DisciplinaryRecord,
     RollCallAbsenceFollowUp,
     RollCallEntry,
@@ -47,7 +48,7 @@ class RollCallApiTests(TestCase):
         self.house = create_house("Unity House")
         self.other_house = create_house("Other House")
         self.student_one = create_student(
-            "RC-001", full_name="Akosua Danso", house=self.house, gender="female"
+            "RC-001", full_name="Akosua Danso", house=self.house
         )
         self.student_two = create_student(
             "RC-002", full_name="Kwame Asare", house=self.house
@@ -55,6 +56,8 @@ class RollCallApiTests(TestCase):
         self.other_student = create_student(
             "RC-003", full_name="Yaa Owusu", house=self.other_house, gender="female"
         )
+        self.house_dormitory = self.student_one.dormitory
+        self.other_dormitory = self.other_student.dormitory
         self.admin = create_staff("admin", role=StaffRole.ADMIN)
         self.senior = create_staff(
             "senior", role=StaffRole.SENIOR_HOUSEMASTER, senior=True
@@ -69,6 +72,10 @@ class RollCallApiTests(TestCase):
         self.tutor = create_staff(
             "tutor", role=StaffRole.HOUSE_TUTOR, house=self.house
         )
+        self.hm.profile.roll_call_dormitories.add(self.house_dormitory)
+        self.co_hm.profile.roll_call_dormitories.add(self.house_dormitory)
+        self.tutor.profile.roll_call_dormitories.add(self.house_dormitory)
+        self.other_hm.profile.roll_call_dormitories.add(self.other_dormitory)
         self.gate = create_staff("gate", role=StaffRole.GATE_OFFICER)
 
     def _post(self, username, path, payload=None):
@@ -85,15 +92,23 @@ class RollCallApiTests(TestCase):
         return self.client.get(path, **auth(token))
 
     def _start(self, username="hm", **overrides):
-        payload = {"session_type": RollCallSession.SessionType.EVENING}
+        dormitory = (
+            self.other_dormitory if username == "other-hm" else self.house_dormitory
+        )
+        payload = {
+            "session_type": RollCallSession.SessionType.EVENING,
+            "dormitory_id": str(dormitory.pk),
+        }
         payload.update(overrides)
         response = self._post(username, "/api/v1/roll-call/sessions/", payload)
         self.assertEqual(response.status_code, 201, response.content)
         return response.json()["data"]
 
-    def test_housemaster_starts_session_with_house_roster(self):
+    def test_housemaster_starts_session_with_selected_dormitory_roster(self):
         data = self._start()
         self.assertEqual(data["house"]["id"], str(self.house.pk))
+        self.assertEqual(data["gender"], Dormitory.GenderBlock.MALE)
+        self.assertEqual(data["dormitory"]["id"], str(self.house_dormitory.pk))
         self.assertEqual(data["status"], RollCallSession.Status.IN_PROGRESS)
         self.assertEqual(len(data["entries"]), 2)
         self.assertEqual(
@@ -108,45 +123,125 @@ class RollCallApiTests(TestCase):
         )
         self.assertEqual(data["counts"]["unmarked"], 2)
 
+    def test_same_house_can_run_separate_sessions_for_each_dormitory(self):
+        create_student(
+            "RC-004", full_name="Ama Boateng", house=self.house, gender="female"
+        )
+        second_girls_block = Dormitory.objects.create(
+            house=self.house,
+            name="Second Girls Block",
+            gender=Dormitory.GenderBlock.FEMALE,
+            capacity=50,
+        )
+        create_student(
+            "RC-005",
+            full_name="Abena Owusu",
+            house=self.house,
+            gender="female",
+            dormitory=second_girls_block,
+        )
+
+        boys = self._start()
+        self.hm.profile.roll_call_dormitories.add(second_girls_block)
+        girls = self._start(dormitory_id=str(second_girls_block.pk))
+
+        self.assertNotEqual(boys["id"], girls["id"])
+        self.assertEqual(
+            {entry["student"]["gender"] for entry in boys["entries"]},
+            {"male"},
+        )
+        self.assertEqual(
+            {entry["student"]["gender"] for entry in girls["entries"]},
+            {"female"},
+        )
+        self.assertEqual(len(girls["entries"]), 1)
+
+    def test_staff_dormitory_scope_hides_and_blocks_unassigned_dormitories(self):
+        girl = create_student(
+            "RC-004", full_name="Ama Boateng", house=self.house, gender="female"
+        )
+        girls_dormitory = girl.dormitory
+        denied_start = self._post(
+            "hm",
+            "/api/v1/roll-call/sessions/",
+            {
+                "session_type": RollCallSession.SessionType.EVENING,
+                "dormitory_id": str(girls_dormitory.pk),
+            },
+        )
+        self.assertEqual(denied_start.status_code, 400)
+        girls_session = self._start(
+            "admin",
+            dormitory_id=str(girls_dormitory.pk),
+        )
+
+        listed = self._get("hm", "/api/v1/roll-call/sessions/").json()["data"]
+        self.assertEqual(listed, [])
+        detail = self._get(
+            "hm", f"/api/v1/roll-call/sessions/{girls_session['id']}/"
+        )
+        self.assertEqual(detail.status_code, 404)
+        update = self._post(
+            "hm",
+            f"/api/v1/roll-call/sessions/{girls_session['id']}/entries/"
+            f"{girls_session['entries'][0]['id']}/",
+            {"status": RollCallEntry.Status.PRESENT},
+        )
+        self.assertEqual(update.status_code, 404)
+        self.assertEqual(girls_session["entries"][0]["student"]["id"], str(girl.pk))
+
     def test_starting_same_slot_reuses_existing_session(self):
         first = self._start()
         response = self._post(
-            "hm", "/api/v1/roll-call/sessions/", {"session_type": "Evening"}
+            "hm",
+            "/api/v1/roll-call/sessions/",
+            {
+                "session_type": "Evening",
+                "dormitory_id": str(self.house_dormitory.pk),
+            },
         )
         self.assertEqual(response.status_code, 200, response.content)
         self.assertTrue(response.json()["meta"]["reused_existing"])
         self.assertEqual(response.json()["data"]["id"], first["id"])
 
-    def test_admin_must_specify_house(self):
+    def test_all_staff_must_specify_a_dormitory(self):
         missing = self._post(
             "admin", "/api/v1/roll-call/sessions/", {"session_type": "Evening"}
         )
         self.assertEqual(missing.status_code, 400)
-        self.assertIn("house_id", missing.json()["error"]["fields"])
+        self.assertIn("dormitory_id", missing.json()["error"]["fields"])
 
         response = self._post(
             "admin",
             "/api/v1/roll-call/sessions/",
-            {"house_id": str(self.other_house.pk), "session_type": "Evening"},
+            {
+                "dormitory_id": str(self.other_dormitory.pk),
+                "session_type": "Evening",
+            },
         )
         self.assertEqual(response.status_code, 201, response.content)
         data = response.json()["data"]
         self.assertEqual(data["house"]["id"], str(self.other_house.pk))
         self.assertEqual(len(data["entries"]), 1)
 
-    def test_tutor_can_start_for_own_house_only(self):
+    def test_tutor_can_start_only_for_assigned_dormitories(self):
         response = self._post(
             "tutor",
             "/api/v1/roll-call/sessions/",
-            {"house_id": str(self.other_house.pk), "session_type": "Morning"},
+            {
+                "dormitory_id": str(self.other_dormitory.pk),
+                "session_type": "Morning",
+            },
         )
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(
-            response.json()["error"]["code"], "house_scope_denied"
-        )
+        self.assertEqual(response.status_code, 400)
 
         started = self._post(
-            "tutor", "/api/v1/roll-call/sessions/", {"session_type": "Morning"}
+            "tutor",
+            "/api/v1/roll-call/sessions/",
+            {
+                "session_type": "Morning",
+                "dormitory_id": str(self.house_dormitory.pk),
+            },
         )
         self.assertEqual(started.status_code, 201, started.content)
 
@@ -156,10 +251,15 @@ class RollCallApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 403)
 
-    def test_session_list_is_house_scoped(self):
+    def test_session_list_is_dormitory_scoped(self):
         own = self._start()
         self._post(
-            "other-hm", "/api/v1/roll-call/sessions/", {"session_type": "Evening"}
+            "other-hm",
+            "/api/v1/roll-call/sessions/",
+            {
+                "session_type": "Evening",
+                "dormitory_id": str(self.other_dormitory.pk),
+            },
         )
 
         response = self._get("hm", "/api/v1/roll-call/sessions/")

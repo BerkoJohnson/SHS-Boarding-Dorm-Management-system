@@ -39,6 +39,17 @@ def validate_tenant_mode(schema):
     return schema
 
 
+def get_active_tenant(schema):
+    """Resolve only active schools for operational data writes."""
+
+    tenant = Tenant.objects.filter(schema_name=schema, is_active=True).first()
+    if tenant is None:
+        raise CommandError(
+            f"Tenant schema '{schema}' was not found or is inactive."
+        )
+    return tenant
+
+
 def tenant_context(schema):
     """Return the tenant context manager for ``schema``.
 
@@ -47,10 +58,7 @@ def tenant_context(schema):
 
     if not schema:
         return nullcontext()
-    tenant = Tenant.objects.filter(schema_name=schema).first()
-    if tenant is None:
-        raise CommandError(f"Tenant schema '{schema}' was not found.")
-    return tenant
+    return get_active_tenant(schema)
 
 
 def format_validation_error(error):

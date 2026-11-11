@@ -992,7 +992,17 @@ class StudentAccessTests(TestCase):
         self.assertEqual(
             response.json()["data"]["public_token"], str(original)
         )
+        self.assertEqual(
+            response.json()["data"]["layouts"],
+            ["classic", "crest", "modern", "heritage", "ocean"],
+        )
         self.assertIn("/verify/student/", response.json()["data"]["public_qr_url"])
+        detail = self.client.get(
+            f"/api/v1/students/{self.student_a1.pk}/", **auth(token)
+        )
+        self.assertEqual(detail.status_code, 200)
+        self.assertNotIn("public_token", detail.json()["data"])
+        self.assertNotIn("public_qr_url", detail.json()["data"])
 
         rotated = self.client.post(
             f"/api/v1/students/{self.student_a1.pk}/rotate-public-token/",

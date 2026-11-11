@@ -469,6 +469,8 @@ class ExeatCreateViewTests(TestCase):
         self.assertContains(response, 'New Exeat Request')
         self.assertContains(response, 'The assigned Housemaster/Housemistress or Senior Housemaster/mistress')
         self.assertContains(response, 'Submit for approval')
+        self.assertContains(response, 'Save on this device')
+        self.assertContains(response, 'A saved draft stays in this browser on this device.')
         self.assertNotContains(response, 'Save & Issue Pass')
         self.assertNotContains(response, 'Request Routing & Status')
         self.assertContains(response, 'hx-trigger="input changed delay:250ms"')
@@ -543,12 +545,14 @@ class ExeatCreateViewTests(TestCase):
         )
         response = self.client.get(f'/exeats/{exeat.pk}/')
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b'Official Boarding Student Leave Authorization', response.content)
+        self.assertIn(b'Student Exeat Pass', response.content)
         self.assertContains(response, 'Exeat request')
         self.assertContains(response, 'aria-label="Breadcrumb"')
         self.assertContains(response, 'id="student-details-heading"')
         self.assertContains(response, 'id="leave-plan-heading"')
         self.assertContains(response, 'id="gate-activity-heading"')
+        self.assertContains(response, 'Pass status')
+        self.assertNotContains(response, 'Academic policy')
         content = response.content.decode()
         self.assertLess(
             content.index('id="student-details-heading"'),
@@ -565,6 +569,24 @@ class ExeatCreateViewTests(TestCase):
         self.assertNotContains(response, 'SCHOOL NAME')
         self.assertIn(exeat.exeat_number.encode(), response.content)
         self.assertIn(b'Unknown', response.content)
+
+    def test_pending_exeat_detail_shows_academic_policy_checks(self):
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.boarder,
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            expected_departure=now + timezone.timedelta(hours=1),
+            expected_return=now + timezone.timedelta(hours=5),
+            destination='Regional Hospital',
+            reason='Medical appointment',
+            status=Exeat.Status.PENDING,
+        )
+
+        response = self.client.get(f'/exeats/{exeat.pk}/')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Academic policy')
+        self.assertContains(response, 'Medical confirmation')
 
     def test_rejected_exeat_detail_renders_rejection_reason(self):
         now = timezone.now()
@@ -2076,6 +2098,32 @@ class RollCallAndGateTests(TestCase):
             self.assertIn('/login/', response.url)
         self.assertEqual(self.client.get('/operations/').status_code, 404)
 
+    def test_roll_call_corrections_link_is_in_header_for_admin_and_senior_only(self):
+        corrections_url = 'href="/operations/roll-call/corrections/"'
+
+        self.client.force_login(self.user_hm)
+        regular_housemaster_response = self.client.get('/operations/roll-call/')
+        self.assertNotContains(regular_housemaster_response, corrections_url)
+        self.assertNotContains(self.client.get('/'), corrections_url)
+
+        self.hm.is_senior_housemaster = True
+        self.hm.save(update_fields=['is_senior_housemaster'])
+        senior_response = self.client.get('/operations/roll-call/')
+        self.assertEqual(senior_response.content.count(corrections_url.encode()), 1)
+        self.assertNotContains(self.client.get('/'), corrections_url)
+
+        admin = User.objects.create_user(
+            username='roll_call_admin',
+            password='password123',
+        )
+        admin_profile = get_user_profile(admin)
+        admin_profile.role = StaffRole.ADMIN
+        admin_profile.save(update_fields=['role'])
+        self.client.force_login(admin)
+        admin_response = self.client.get('/operations/roll-call/')
+        self.assertEqual(admin_response.content.count(corrections_url.encode()), 1)
+        self.assertNotContains(self.client.get('/'), corrections_url)
+
     def test_roll_call_and_gate_permissions_are_separate_in_sidebar_and_pages(self):
         """House staff see only their authorized workspace and sidebar link."""
         self.client.force_login(self.user_hm)
@@ -2085,7 +2133,7 @@ class RollCallAndGateTests(TestCase):
         self.assertContains(home_response, 'href="/operations/roll-call/"')
         self.assertNotContains(home_response, 'href="/operations/gate/"')
         self.assertContains(home_response, 'href="/operations/late-returns/"')
-        self.assertContains(home_response, 'href="/operations/roll-call/corrections/"')
+        self.assertNotContains(home_response, 'href="/operations/roll-call/corrections/"')
         self.assertContains(home_response, 'href="/disputes/"')
         self.assertNotContains(home_response, 'href="/operations/gate-duty/"')
 
@@ -2168,6 +2216,10 @@ class RollCallAndGateTests(TestCase):
             home_response,
             'href="/operations/gate/"',
         )
+        self.assertNotContains(
+            home_response,
+            'href="/operations/roll-call/corrections/"',
+        )
         response = self.client.get('/operations/roll-call/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.client.get('/operations/gate/').status_code, 302)
@@ -2194,7 +2246,7 @@ class RollCallAndGateTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.context['can_log_gate'])
-        self.assertContains(response, 'Movement logging is unavailable')
+        self.assertContains(response, 'Verification Only')
         self.assertContains(response, 'Active duty assignment required')
         self.assertNotContains(response, 'Check Out')
 
@@ -2979,12 +3031,12 @@ class RollCallAndGateTests(TestCase):
         self.assertContains(response, 'grid-cols-12')
         self.assertContains(response, 'break-words')
         self.assertContains(response, 'name="status"')
+        self.assertContains(response, 'hx-swap="outerHTML"')
         self.assertRegex(
             response.content.decode(),
             rf'<form(?=[^>]*method="post")'
             rf'(?=[^>]*action="/operations/roll-call/entry/{entries[0].id}/")'
             rf'(?=[^>]*hx-post="/operations/roll-call/entry/{entries[0].id}/")'
-            rf'(?=[^>]*hx-trigger="change")'
             rf'(?=[^>]*hx-target="#entry-row-{entries[0].id}")'
             r'[^>]*>',
         )
@@ -3263,6 +3315,78 @@ class RollCallAndGateTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertIn(self.boarder1.full_name.encode(), resp.content)
         self.assertIn(exeat.exeat_number.encode(), resp.content)
+
+    def test_gate_ready_count_only_includes_passes_that_can_depart_now(self):
+        now = timezone.now()
+        expired_boarder = Student.objects.create(
+            admission_no='SHS-2026-B3',
+            index_number='IDX-2026-B3',
+            full_name='Third Boarding Student',
+            gender=Student.Gender.MALE,
+            date_of_birth=now.date() - timezone.timedelta(days=365 * 16),
+            programme=self.programme,
+            residency=Student.ResidencyStatus.BOARDING,
+            house=self.house,
+            dormitory=self.dorm,
+        )
+        with override_settings(
+            EXEAT_ALLOWED_START_HOUR=0,
+            EXEAT_ALLOWED_END_HOUR=24,
+        ):
+            for student, departure, expected_return, reason in (
+                (
+                    self.boarder1,
+                    now - timezone.timedelta(minutes=10),
+                    now + timezone.timedelta(hours=1),
+                    "Ready now",
+                ),
+                (
+                    self.boarder2,
+                    now + timezone.timedelta(minutes=10),
+                    now + timezone.timedelta(hours=1),
+                    "Scheduled later",
+                ),
+                (
+                    expired_boarder,
+                    now - timezone.timedelta(hours=2),
+                    now - timezone.timedelta(hours=1),
+                    "Already expired",
+                ),
+            ):
+                Exeat.objects.create(
+                    student=student,
+                    academic_term=self.term,
+                    exeat_type=Exeat.ExeatType.TOWN,
+                    expected_departure=departure,
+                    expected_return=expected_return,
+                    destination="Town",
+                    reason=reason,
+                    status=Exeat.Status.APPROVED,
+                    approved_by=self.hm,
+                )
+
+        self.client.force_login(self.user_gate)
+        with override_settings(
+            EXEAT_ALLOWED_START_HOUR=0,
+            EXEAT_ALLOWED_END_HOUR=24,
+        ):
+            response = self.client.get("/operations/gate/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["awaiting_departure_count"], 3)
+        self.assertEqual(response.context["ready_for_exit_count"], 1)
+        self.assertContains(response, "Ready to Exit Now")
+        self.assertContains(response, "Movement Logging Available")
+        self.assertContains(response, "sm:hidden")
+
+        with override_settings(
+            EXEAT_ALLOWED_START_HOUR=24,
+            EXEAT_ALLOWED_END_HOUR=24,
+        ):
+            response = self.client.get("/operations/gate/")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.context["gate_departure_window_open"])
+        self.assertEqual(response.context["ready_for_exit_count"], 0)
+        self.assertContains(response, "Outside gate hours")
 
 
 class HouseScopedAccessTests(TestCase):

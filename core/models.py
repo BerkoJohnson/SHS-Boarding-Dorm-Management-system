@@ -26,6 +26,14 @@ ROLL_CALL_SESSION_TIMEOUT = timedelta(hours=1)
 
 REFERENCE_ATTEMPTS = 8
 
+STUDENT_ID_LAYOUT_CHOICES = (
+    ("classic", "Classic"),
+    ("crest", "Crest"),
+    ("modern", "Modern"),
+    ("heritage", "Heritage"),
+    ("ocean", "Ocean"),
+)
+
 
 def _reference_token():
     """Random tail for generated institutional references (48 bits of entropy)."""
@@ -169,6 +177,13 @@ class AcademicYear(BaseModel):
         ordering = ["-start_date"]
         verbose_name = "Academic Year"
         verbose_name_plural = "Academic Years"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["is_current"],
+                condition=models.Q(is_current=True),
+                name="unique_current_academic_year",
+            )
+        ]
 
     def clean(self):
         super().clean()
@@ -186,15 +201,16 @@ class AcademicYear(BaseModel):
             else:
                 self.name = f"{start_year}/{end_year} Academic Year"
 
-        # Ensure only one active academic year exists at a time
+        # Serialize activation when an existing current year can be locked;
+        # the conditional database constraint also covers the no-current race.
         if self.is_current:
-            # Auto-activate if this is the first/only academic year - prevent calendar lock
-            AcademicYear.objects.filter(is_current=True).exclude(pk=self.pk).update(
-                is_current=False
-            )
-            # If no other current years exist, keep this one as current
-            if not AcademicYear.objects.filter(is_current=True).exclude(pk=self.pk).exists():
-                pass  # Keep this year as the only current year
+            with transaction.atomic():
+                AcademicYear.objects.select_for_update().filter(
+                    is_current=True
+                ).exclude(pk=self.pk).update(is_current=False)
+                self.full_clean()
+                super().save(*args, **kwargs)
+            return
 
         self.full_clean()
         super().save(*args, **kwargs)
@@ -782,6 +798,12 @@ class UserProfile(BaseModel):
         default=StaffRole.UNASSIGNED,
         help_text="Institutional operational role governing permissions.",
     )
+    roll_call_dormitories = models.ManyToManyField(
+        "Dormitory",
+        blank=True,
+        related_name="roll_call_staff",
+        help_text="Dormitories this account may access for roll call.",
+    )
     phone_number = models.CharField(max_length=17, blank=True)
 
     class Meta:
@@ -1078,8 +1100,8 @@ class Student(BaseModel):
         null=True,
         blank=True,
         help_text=(
-            "When set, the public QR link stops working at this time. "
-            "Leave empty for a link that never expires."
+            "The public QR link stops working at this time. New tokens use the "
+            "configured finite lifetime."
         ),
     )
     full_name = models.CharField(max_length=200)
@@ -1730,60 +1752,59 @@ class Exeat(BaseModel):
 
     def clean(self):
         super().clean()
-        if self.student_id and self._state.adding:
-            from core.services.calendar_guard import resolve_operational_term
-
-            resolve_operational_term(self, student=self.student)
-
         if self._state.adding:
+            if self.student_id:
+                from core.services.calendar_guard import resolve_operational_term
+
+                resolve_operational_term(self, student=self.student)
+
             from tenancy.entitlements import feature_enabled
 
             if not feature_enabled("exeat_gate"):
                 raise ValidationError(
                     "This tenant's subscription does not include exeat management."
                 )
-        # 1. Day students validation
-        if (
-            self.student_id
-            and getattr(self, "student", None)
-            and self.student.residency == Student.ResidencyStatus.DAY
-        ):
-            raise ValidationError(
-                {"student": "Day students do not require boarding exeat passes."}
-            )
-        if (
-            self.student_id
-            and getattr(self, "student", None)
-            and self.student.status == Student.EnrollmentStatus.COMPLETED
-        ):
-            raise ValidationError(
-                {"student": "Completed students cannot receive new exeat passes."}
-            )
-
-        # 2. Date order validation
-        if self.expected_departure and self.expected_return:
-            if self.expected_return <= self.expected_departure:
+            if (
+                self.student_id
+                and getattr(self, "student", None)
+                and self.student.residency == Student.ResidencyStatus.DAY
+            ):
                 raise ValidationError(
                     {
-                        "expected_return": "Expected return time must be after expected departure time."
+                        "student": "Day students do not require boarding exeat passes."
                     }
                 )
+            if (
+                self.student_id
+                and getattr(self, "student", None)
+                and self.student.status == Student.EnrollmentStatus.COMPLETED
+            ):
+                raise ValidationError(
+                    {"student": "Completed students cannot receive new exeat passes."}
+                )
 
+            if self.expected_departure and self.expected_return:
+                if self.expected_return <= self.expected_departure:
+                    raise ValidationError(
+                        {
+                            "expected_return": "Expected return time must be after expected departure time."
+                        }
+                    )
 
-        if not self.is_emergency_override:
-            from core.services.exeat_times import (
-                in_allowed_exeat_window,
-                night_window_message,
-            )
+            if not self.is_emergency_override:
+                from core.services.exeat_times import (
+                    in_allowed_exeat_window,
+                    night_window_message,
+                )
 
-            schedule_errors = {
-                field_name: night_window_message()
-                for field_name in ("expected_departure", "expected_return")
-                if getattr(self, field_name) is not None
-                and not in_allowed_exeat_window(getattr(self, field_name))
-            }
-            if schedule_errors:
-                raise ValidationError(schedule_errors)
+                schedule_errors = {
+                    field_name: night_window_message()
+                    for field_name in ("expected_departure", "expected_return")
+                    if getattr(self, field_name) is not None
+                    and not in_allowed_exeat_window(getattr(self, field_name))
+                }
+                if schedule_errors:
+                    raise ValidationError(schedule_errors)
 
         if (
             self.status == self.Status.APPROVED
@@ -3021,11 +3042,7 @@ class SchoolConfiguration(models.Model):
     student_id_default_layout = models.CharField(
         max_length=10,
         default="crest",
-        choices=(
-            ("classic", "Classic"),
-            ("crest", "Crest"),
-            ("modern", "Modern"),
-        ),
+        choices=STUDENT_ID_LAYOUT_CHOICES,
     )
     student_id_default_format = models.CharField(
         max_length=4,
@@ -3636,7 +3653,14 @@ class RollCallSession(BaseModel):
         null=True,
         blank=True,
         related_name="roll_call_sessions",
-        help_text="Optional specific dormitory block (or all blocks in house if blank).",
+        help_text="Dormitory block covered by this session; blank is retained for legacy records.",
+    )
+    gender = models.CharField(
+        max_length=1,
+        choices=Dormitory.GenderBlock.choices,
+        null=True,
+        blank=True,
+        help_text="Dormitory gender snapshot; blank on legacy sessions.",
     )
     academic_term = models.ForeignKey(
         AcademicTerm,
@@ -3683,18 +3707,25 @@ class RollCallSession(BaseModel):
                     status="In Progress",
                     dormitory__isnull=False,
                 ),
-                name="unique_in_progress_roll_call_session",
+                name="unique_in_progress_roll_call_dormitory",
             ),
-            # PostgreSQL 14 does not support NULLS NOT DISTINCT. A separate
-            # constraint for the house-wide (dormitory IS NULL) case keeps the
-            # documented PostgreSQL 14 minimum working.
+            models.UniqueConstraint(
+                fields=["house", "session_type", "date", "gender"],
+                condition=models.Q(
+                    status="In Progress",
+                    dormitory__isnull=True,
+                    gender__isnull=False,
+                ),
+                name="unique_in_progress_roll_call_gender_house",
+            ),
             models.UniqueConstraint(
                 fields=["house", "session_type", "date"],
                 condition=models.Q(
                     status="In Progress",
                     dormitory__isnull=True,
+                    gender__isnull=True,
                 ),
-                name="unique_in_progress_roll_call_house_wide",
+                name="unique_in_progress_roll_call_legacy_house",
             ),
         ]
 
@@ -3703,6 +3734,11 @@ class RollCallSession(BaseModel):
         from core.services.calendar_guard import resolve_operational_term
 
         resolve_operational_term(self)
+        if self.gender and self.dormitory_id:
+            if self.dormitory.gender != self.gender:
+                raise ValidationError(
+                    {"gender": "The selected dormitory belongs to a different gender."}
+                )
         if self._state.adding:
             from tenancy.entitlements import feature_enabled
 

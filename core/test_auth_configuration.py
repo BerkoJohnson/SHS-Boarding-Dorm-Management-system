@@ -149,6 +149,13 @@ class SchoolConfigurationTests(TestCase):
             password="secure-test-password",
         )
         UserProfile.objects.filter(user=admin_user).update(role=StaffRole.ADMIN)
+        house = House.objects.create(name="Staff Assignment House")
+        dormitory = Dormitory.objects.create(
+            house=house,
+            name="Girls Block",
+            gender=Dormitory.GenderBlock.FEMALE,
+            capacity=50,
+        )
         self.client.force_login(admin_user)
 
         response = self.client.post(
@@ -160,6 +167,7 @@ class SchoolConfigurationTests(TestCase):
                 "email": "ama@example.com",
                 "phone_number": "+233201234567",
                 "role": StaffRole.HOUSEMASTER,
+                "roll_call_dormitories": [str(dormitory.pk)],
                 "password": "temporary-test-password",
                 "is_active": "on",
             },
@@ -171,6 +179,10 @@ class SchoolConfigurationTests(TestCase):
         self.assertTrue(staff.is_staff)
         self.assertEqual(staff_profile.role, StaffRole.HOUSEMASTER)
         self.assertEqual(staff_profile.phone_number, "+233201234567")
+        self.assertEqual(
+            set(staff_profile.roll_call_dormitories.values_list("pk", flat=True)),
+            {dormitory.pk},
+        )
         audit_event = ConfigurationAuditLog.objects.get(
             event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
         )

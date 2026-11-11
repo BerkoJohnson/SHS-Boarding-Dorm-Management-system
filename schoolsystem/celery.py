@@ -4,11 +4,9 @@ from celery import Celery
 from celery.signals import task_postrun, task_prerun, worker_process_init
 
 
-if not os.getenv('DJANGO_SETTINGS_MODULE'):
-    if os.getenv('RENDER') == 'true' or os.getenv('PORT'):
-        os.environ['DJANGO_SETTINGS_MODULE'] = 'schoolsystem.settings.production'
-    else:
-        os.environ['DJANGO_SETTINGS_MODULE'] = 'schoolsystem.settings.development'
+from schoolsystem.settings.runtime import select_settings
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", select_settings())
 
 app = Celery("schoolsystem")
 app.config_from_object("django.conf:settings", namespace="CELERY")

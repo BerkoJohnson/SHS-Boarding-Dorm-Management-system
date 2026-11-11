@@ -28,14 +28,14 @@ Two caveats worth memorising:
 - Keys using `value:` belong to the Blueprint. If you would rather tune one in the dashboard, move it to
   `sync: false` first, or the next sync will overwrite your change.
 
-This repository's `render.yaml` currently sets **24** keys inline and leaves **20** for the first-apply prompt:
+This repository's `render.yaml` currently sets **24** keys inline and leaves **19** for the first-apply prompt:
 
 ```
 PGHOST  PGDATABASE  PGUSER  PGPASSWORD  DJANGO_SECRET_KEY  ALLOWED_HOSTS
 NEON_STORAGE_BUCKET  AWS_ENDPOINT_URL_S3  AWS_REGION  AWS_ACCESS_KEY_ID  AWS_SECRET_ACCESS_KEY
-EMAIL_BACKEND  EMAIL_HOST_USER  EMAIL_HOST_PASSWORD
+EMAIL_BACKEND  DJANGO_ADMINS  SERVER_EMAIL  EMAIL_HOST_USER  EMAIL_HOST_PASSWORD
 SMS_ONLINE_GH_API_KEY  DEMO_REQUEST_SMS_TO
-EDEN_PORTAL_LOGIN_URL  CACHE_BACKEND  CACHE_LOCATION  REDIS_URL
+EDEN_PORTAL_LOGIN_URL
 ```
 
 > ⚠️ `sync: false` is **not** honoured inside an `envVarGroup` — Render accepts it silently and the variable
@@ -75,6 +75,11 @@ ones. `production.py` refuses to boot if any are missing.
 | `TENANCY_ENABLED` | `True` for a multi-school deployment, `False` for a single school | R |
 | `CSRF_TRUSTED_ORIGINS` | see below | R |
 | `ALLOWED_HOSTS` | leave **empty** while `TENANCY_ENABLED=True` | O |
+| `DJANGO_ADMINS` | Comma-separated error-notification recipients | R S |
+| `SERVER_EMAIL` | Explicit sender address for server error email | R S |
+
+Production refuses to start without at least one valid `DJANGO_ADMINS` recipient and an explicit
+`SERVER_EMAIL`. Configure both with real addresses when SMTP is enabled.
 
 `DJANGO_SECRET_KEY` must be **≥ 50 characters with ≥ 5 unique characters**, or production refuses to start.
 Do **not** use Render's `generateValue: true` for it: that mints a base64-encoded 256-bit value
@@ -126,7 +131,6 @@ These are independent: either can be enabled without the other.
 | `EMAIL_USE_TLS` | `True` | R |
 | `DEFAULT_FROM_EMAIL` | `berkojohnson@gmail.com` | R |
 | `DEMO_REQUEST_NOTIFY_EMAILS` | `berkojohnson@gmail.com` | R |
-| `SERVER_EMAIL` | defaults to `DEFAULT_FROM_EMAIL` | O |
 | `EMAIL_USE_SSL` | `False` — mutually exclusive with `EMAIL_USE_TLS` | O |
 | `EMAIL_TIMEOUT` | `10` | O |
 
@@ -166,6 +170,7 @@ These are independent: either can be enabled without the other.
 | `AWS_SECRET_ACCESS_KEY` | secret key | R S |
 | `CACHE_BACKEND` | `django.core.cache.backends.redis.RedisCache` | R |
 | `CACHE_LOCATION` | `redis://<host>:6379/1` | R |
+| `CACHE_REDIS_DB` | `1` | Cache uses a logical Redis database separate from the Celery broker |
 | `REDIS_URL` | Celery broker — needed only for the worker/beat services | O |
 | `BACKGROUND_JOBS_ENABLED` | `False` on the web-only blueprint; set `True` only when worker + Beat run | O |
 | `TRUSTED_PROXY_COUNT` | `1` | O |
@@ -240,12 +245,16 @@ Safe defaults already exist for all of these; set them only if you want to tune 
 | `EDEN_SYS_COMPANY` / `EDEN_SYS_SHORT_NAME` / `EDEN_SYS_PRODUCT_NAME` | `Eden Creative Systems` / `Edensys` / `SHS Boarding & Dorm Management System` | Site branding |
 | `EDEN_SYS_PHONE` / `EDEN_SYS_EMAIL` / `EDEN_SYS_DOMAIN` | `+233 24 816 0391` / `berkojohnson@gmail.com` / `ecreativesys.com` | Site contact details |
 | `EDEN_SYS_ATTRIBUTION` | `Developed by Eden Creative Systems (Edensys)` | Footer line |
-| `PLATFORM_ADMIN_DOMAIN` | *(empty)* | Platform-admin hostname |
+| `PLATFORM_ADMIN_DOMAIN` | *(empty)* | Reserved hostname; no unauthenticated status endpoint is exposed |
+| `LOG_LEVEL` | `INFO` | Console log threshold |
 | `SMS_TIME_ZONE` / `SMS_HTTP_TIMEOUT` / `SMS_MAX_ATTEMPTS` | `UTC` / `10` / `5` | School SMS dispatch |
 | `DEMO_REQUEST_RATE_LIMIT` / `DEMO_REQUEST_RATE_WINDOW` | `5` / `3600` | Demo-form throttle per IP |
 | `LOGIN_RATE_LIMIT` / `LOGIN_RATE_WINDOW` | `10` / `300` | Login throttle |
 | `PUBLIC_REPORT_RATE_LIMIT` / `PUBLIC_REPORT_RATE_WINDOW` | `5` / `3600` | Public report throttle |
-| `STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS` | `0` (never expires) | QR token lifetime |
+| `STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS` | `180` | Public student QR token lifetime; production requires a positive value |
+| `SMS_STALE_DELIVERY_HOURS` | `24` | Expiry of queued SMS quota reservations |
+| `GUARDIAN_DECISION_TTL_HOURS` | `48` | Guardian decision-link lifetime, capped at scheduled departure |
+| `GUARDIAN_DECISION_RATE_LIMIT` / `GUARDIAN_DECISION_RATE_WINDOW` | `10` / `600` | Guardian decision-link attempts per client IP |
 | `MEDIA_ROOT` | `<project>/media` | Only for `filesystem` storage |
 | `CSP_REPORT_URI` | *(empty)* | Must be a safe relative path or HTTPS URL |
 | `SECURE_HSTS_INCLUDE_SUBDOMAINS` / `SECURE_HSTS_PRELOAD` | `false` | Require HSTS > 0 first |

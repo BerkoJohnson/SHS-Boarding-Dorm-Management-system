@@ -1011,7 +1011,7 @@ LIMIT_FEATURES = {
     "max_students": ("Maximum enrolled students", int),
     "max_staff": ("Maximum staff accounts", int),
     "max_dormitories": ("Maximum configured dormitories", int),
-    "max_sms_monthly": ("Monthly SMS send limit (0=unlimited)", int),
+    "max_sms_monthly": ("Monthly SMS send limit (0=none; unset=unlimited)", int),
 }
 
 PLAN_DEFAULTS = {

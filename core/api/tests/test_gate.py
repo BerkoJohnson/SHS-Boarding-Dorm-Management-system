@@ -15,7 +15,13 @@ from core.api.tests.factories import (
     login,
     token_from,
 )
-from core.models import AuditEvent, Exeat, ExeatMovement, StaffRole
+from core.models import (
+    AuditEvent,
+    Exeat,
+    ExeatMovement,
+    GateDutyAssignment,
+    StaffRole,
+)
 
 
 class GateVerifyTests(TestCase):
@@ -82,6 +88,7 @@ class GateVerifyTests(TestCase):
         self.assertEqual(before_data["summary"]["total_boarders"], 1)
         self.assertEqual(before_data["summary"]["awaiting_departure"], 1)
         self.assertEqual(before_data["summary"]["currently_out"], 0)
+        self.assertIsNone(before_data["current_duty"])
 
         ExeatMovement.objects.create(
             exeat=self.exeat,
@@ -100,6 +107,25 @@ class GateVerifyTests(TestCase):
             self.exeat.exeat_number,
         )
         self.assertEqual(after_data["recent_movements"]["pagination"]["total"], 1)
+
+    def test_gate_overview_includes_the_officers_current_shift(self):
+        now = timezone.now()
+        assignment = GateDutyAssignment.objects.create(
+            user=self.gate,
+            approved_by=self.admin,
+            gate_name="Main Gate",
+            starts_at=now - timedelta(minutes=10),
+            ends_at=now + timedelta(hours=2),
+        )
+        token = token_from(login(self.client, "gate"))
+
+        response = self.client.get("/api/v1/gate/overview/", **auth(token))
+
+        self.assertEqual(response.status_code, 200, response.content)
+        current_duty = response.json()["data"]["current_duty"]
+        self.assertEqual(current_duty["id"], str(assignment.pk))
+        self.assertEqual(current_duty["gate_name"], "Main Gate")
+        self.assertTrue(current_duty["is_active"])
 
     @patch(
         "core.services.operational.gate_duty_enforcement_enabled",

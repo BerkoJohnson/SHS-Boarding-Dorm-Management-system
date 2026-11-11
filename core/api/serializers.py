@@ -198,9 +198,6 @@ def student_detail(request, student):
                 else None
             ),
             "completed_on": iso(student.completed_on),
-            "public_token": str(student.public_token),
-            "public_token_expires_at": iso(student.public_token_expires_at),
-            "public_qr_url": public_qr_url(request, student),
             "created_at": iso(student.created_at),
             "updated_at": iso(student.updated_at),
         }
@@ -221,6 +218,7 @@ def movement_payload(exeat):
 
 
 def exeat_summary(exeat):
+    category = getattr(exeat, "category", None)
     return {
         "id": str(exeat.pk),
         "exeat_number": exeat.exeat_number,
@@ -232,6 +230,11 @@ def exeat_summary(exeat):
         "expected_return": iso(exeat.expected_return),
         "is_active": exeat.is_active,
         "is_emergency_override": exeat.is_emergency_override,
+        "guardian_consent": {
+            "required": bool(category and category.guardian_consent_required),
+            "decision": exeat.guardian_decision or None,
+            "decided_at": iso(exeat.guardian_decided_at),
+        },
         "student": {
             "id": str(exeat.student_id),
             "full_name": exeat.student.full_name,
@@ -279,9 +282,78 @@ def exeat_detail(exeat):
             "policy": policy,
             "policy_override_reason": exeat.policy_override_reason,
             "reconciliation": reconciliation_payload(exeat),
+            "confirmations": confirmation_history(exeat),
         }
     )
     return payload
+
+
+def confirmation_history(exeat):
+    return [
+        {
+            "id": str(confirmation.pk),
+            "confirmation_type": confirmation.confirmation_type,
+            "requested_role": confirmation.requested_role,
+            "status": confirmation.status,
+            "confirmed_by": (
+                {
+                    "id": str(confirmation.confirmed_by_id),
+                    "full_name": (
+                        confirmation.confirmed_by.get_full_name()
+                        or confirmation.confirmed_by.get_username()
+                    ),
+                }
+                if confirmation.confirmed_by_id
+                else None
+            ),
+            "confirmed_at": iso(confirmation.confirmed_at),
+            "notes": confirmation.notes,
+            "created_at": iso(confirmation.created_at),
+        }
+        for confirmation in exeat.confirmations.select_related(
+            "confirmed_by"
+        ).order_by("created_at", "pk")
+    ]
+
+
+def gate_duty_payload(assignment):
+    user = assignment.user
+    approver = assignment.approved_by
+    cancelled_by = assignment.cancelled_by
+    return {
+        "id": str(assignment.pk),
+        "user": {
+            "id": str(user.pk),
+            "username": user.get_username(),
+            "full_name": user.get_full_name() or user.get_username(),
+        },
+        "gate_name": assignment.gate_name,
+        "starts_at": iso(assignment.starts_at),
+        "ends_at": iso(assignment.ends_at),
+        "is_temporary": assignment.is_temporary,
+        "reason": assignment.reason,
+        "is_active": assignment.is_active_at(),
+        "approved_by": (
+            {
+                "id": str(approver.pk),
+                "full_name": approver.get_full_name() or approver.get_username(),
+            }
+            if approver
+            else None
+        ),
+        "cancelled_at": iso(assignment.cancelled_at),
+        "cancelled_by": (
+            {
+                "id": str(cancelled_by.pk),
+                "full_name": (
+                    cancelled_by.get_full_name() or cancelled_by.get_username()
+                ),
+            }
+            if cancelled_by
+            else None
+        ),
+        "created_at": iso(assignment.created_at),
+    }
 
 
 def review_payload(review):
@@ -385,6 +457,8 @@ def roll_call_session_payload(session):
         "dormitory": (
             dormitory_payload(session.dormitory) if session.dormitory else None
         ),
+        "gender": session.gender,
+        "gender_display": session.get_gender_display() if session.gender else None,
         "academic_term": (
             term_payload(session.academic_term) if session.academic_term else None
         ),

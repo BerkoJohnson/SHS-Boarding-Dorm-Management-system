@@ -337,6 +337,9 @@ def enqueue_exeat_event_sms(
             audience=audience,
             decision_link=recipient_decision_link,
         )
+        quota_exhausted = False
+        delivery = None
+        created = False
         with transaction.atomic():
             # Serialize the monthly-SMS check with the row that consumes budget.
             with quota_guard("max_sms_monthly", schema_name=tenant_schema):
@@ -349,23 +352,29 @@ def enqueue_exeat_event_sms(
                         "tenant monthly SMS limit was reached",
                         exeat.pk,
                     )
-                    continue
-                delivery, created = SMSDelivery.objects.get_or_create(
-                    dedupe_key=dedupe_key,
-                    defaults={
-                        "exeat": exeat,
-                        "conversation": (
-                            conversation
-                            if audience == GUARDIAN_AUDIENCE
-                            else None
-                        ),
-                        "event_type": event_type,
-                        "recipient_name": recipient_name,
-                        "phone_number": phone_number,
-                        "message": message,
-                        "status": SMSDelivery.Status.QUEUED,
-                    },
-                )
+                    quota_exhausted = True
+                else:
+                    delivery, created = SMSDelivery.objects.get_or_create(
+                        dedupe_key=dedupe_key,
+                        defaults={
+                            "exeat": exeat,
+                            "conversation": (
+                                conversation
+                                if audience == GUARDIAN_AUDIENCE
+                                else None
+                            ),
+                            "event_type": event_type,
+                            "recipient_name": recipient_name,
+                            "phone_number": phone_number,
+                            "message": message,
+                            "status": SMSDelivery.Status.QUEUED,
+                        },
+                    )
+        if quota_exhausted:
+            from core.services.sms_alerts import notify_sms_quota_exhausted
+
+            notify_sms_quota_exhausted()
+            continue
         deliveries.append(delivery)
         if created:
             transaction.on_commit(
@@ -373,10 +382,6 @@ def enqueue_exeat_event_sms(
                     delivery_id, tenant_schema=schema
                 )
             )
-    if deliveries:
-        from core.services.sms_alerts import notify_sms_quota_low
-
-        notify_sms_quota_low()
     return deliveries
 
 
@@ -487,9 +492,6 @@ def enqueue_secondary_guardian_fallback(delivery: SMSDelivery) -> SMSDelivery | 
                 tenant_schema=schema,
             )
         )
-        from core.services.sms_alerts import notify_sms_quota_low
-
-        notify_sms_quota_low()
     return fallback
 
 

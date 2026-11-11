@@ -310,7 +310,7 @@ seven-day period. Neither the web workflow nor this API exposes cancellation.
   - `public_token`;
   - `public_token_expires_at`;
   - `public_qr_url`;
-  - `layouts` (`classic`, `crest`, `modern`).
+  - `layouts` (`classic`, `crest`, `modern`, `heritage`, `ocean`).
 - `POST /students/<id>/rotate-public-token/` rotates the token and returns the
   new value and URL.
 - The `Student` model has no `card_number`, `card_issued_at`, or card-specific

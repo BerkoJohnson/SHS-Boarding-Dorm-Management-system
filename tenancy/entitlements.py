@@ -59,7 +59,7 @@ def quota_limit(key, *, schema_name=None):
     if not settings.TENANCY_ENABLED:
         return None
     value = entitlement_value(key, schema_name=schema_name)
-    if value is None or (key == "max_sms_monthly" and value == 0):
+    if value is None:
         return None
     return int(value)
 

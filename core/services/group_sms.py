@@ -1,8 +1,10 @@
 """Approval and dispatch workflow for guardian group SMS campaigns."""
 
+import hashlib
 import logging
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.urls import reverse
@@ -29,13 +31,54 @@ from core.services.sms_optout import opted_out_numbers
 from tenancy.entitlements import quota_guard, sms_quota_allows
 
 logger = logging.getLogger(__name__)
+IDEMPOTENCY_WINDOW_SECONDS = 120
+
+
+def _reserve_campaign_submission(
+    *,
+    actor,
+    scope,
+    house,
+    message,
+    form,
+    emergency_reason="",
+):
+    fingerprint = "\0".join(
+        (
+            str(actor.pk),
+            str(scope),
+            str(getattr(house, "pk", "")),
+            (form or "").strip(),
+            message,
+            (emergency_reason or "").strip(),
+        )
+    )
+    digest = hashlib.sha256(fingerprint.encode("utf-8")).hexdigest()
+    key = f"sms-send:{digest}"
+    marker = f"pending:{actor.pk}"
+    if cache.add(key, marker, timeout=IDEMPOTENCY_WINDOW_SECONDS):
+        return key, None
+
+    value = cache.get(key)
+    if value and not str(value).startswith("pending:"):
+        campaign = GroupSMSCampaign.objects.filter(pk=value).first()
+        if campaign is not None:
+            return key, campaign
+    raise ValidationError(
+        "An identical SMS submission is already being processed. "
+        "Wait briefly before trying again."
+    )
+
+
+def _remember_campaign_submission(key, campaign):
+    cache.set(key, str(campaign.pk), timeout=IDEMPOTENCY_WINDOW_SECONDS)
 
 
 def _require_sms_administrator(actor):
     profile = get_user_profile(actor)
     if not actor.is_superuser and (not profile or profile.role != StaffRole.ADMIN):
         raise PermissionDenied(
-            "Only the Headmaster account may manage group SMS until a bursar role exists."
+            "Only an ADMIN account may manage group SMS until a bursar role exists."
         )
 
 
@@ -139,6 +182,15 @@ def create_group_sms_campaign(*, actor, scope, house, message, form=""):
     _require_sms_administrator(actor)
     form = (form or "").strip()
     recipients = get_group_sms_recipients(scope, house, form)
+    idempotency_key, existing = _reserve_campaign_submission(
+        actor=actor,
+        scope=scope,
+        house=house,
+        message=message,
+        form=form,
+    )
+    if existing is not None:
+        return existing
     campaign = GroupSMSCampaign.objects.create(
         scope=scope,
         house=house,
@@ -147,6 +199,7 @@ def create_group_sms_campaign(*, actor, scope, house, message, form=""):
         recipient_count=len(recipients),
         created_by=actor,
     )
+    _remember_campaign_submission(idempotency_key, campaign)
     AuditEvent.record(
         actor=actor,
         action=AuditEvent.Action.ADMIN_EDIT,
@@ -260,9 +313,6 @@ def decide_group_sms_campaign(*, campaign_id, actor, approve, decision_note=""):
             metadata={"source": "group_sms_campaign"},
         )
 
-    from core.services.sms_alerts import notify_sms_quota_low
-
-    notify_sms_quota_low()
     for delivery in deliveries:
         transaction.on_commit(
             lambda delivery_id=delivery.pk, schema_name=tenant_schema: enqueue_sms_delivery_task(
@@ -365,10 +415,22 @@ def send_emergency_sms_campaign(*, actor, scope, house, message, reason, form=""
             "Emergency broadcasts must be sent inside a school tenant."
         )
 
+    idempotency_key, existing = _reserve_campaign_submission(
+        actor=actor,
+        scope=scope,
+        house=house,
+        message=message,
+        form=form,
+        emergency_reason=reason,
+    )
+    if existing is not None:
+        return existing
+
     campaign = None
     with quota_guard("max_sms_monthly", schema_name=tenant_schema):
         reserved_segments = len(recipients) * sms_segment_count(message)
         if not sms_quota_allows(reserved_segments, schema_name=tenant_schema):
+            cache.delete(idempotency_key)
             raise ValidationError(
                 "The current monthly SMS quota cannot cover this recipient group."
             )
@@ -394,6 +456,7 @@ def send_emergency_sms_campaign(*, actor, scope, house, message, reason, form=""
             for phone, name in recipients.items()
         ]
         SMSDelivery.objects.bulk_create(deliveries)
+        _remember_campaign_submission(idempotency_key, campaign)
 
     AuditEvent.record(
         actor=actor,
@@ -415,9 +478,6 @@ def send_emergency_sms_campaign(*, actor, scope, house, message, reason, form=""
     )
     _notify_senior_staff(campaign, actor=actor, withheld_count=len(withheld))
 
-    from core.services.sms_alerts import notify_sms_quota_low
-
-    notify_sms_quota_low()
     for delivery in deliveries:
         transaction.on_commit(
             lambda did=delivery.pk, schema_name=tenant_schema: enqueue_sms_delivery_task(

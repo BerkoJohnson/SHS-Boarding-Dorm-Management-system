@@ -7,11 +7,19 @@ from django.core.cache import cache
 from django.test import TestCase, override_settings
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 
-from core.api.tests.factories import auth, create_school, create_staff, login, token_from
+from core.api.tests.factories import (
+    auth,
+    create_house,
+    create_school,
+    create_staff,
+    login,
+    token_from,
+)
 from core.models import (
     ConfigurationAuditLog,
     AcademicTerm,
     AcademicYear,
+    Dormitory,
     OperationalSettings,
     SchoolConfiguration,
     SMSConfiguration,
@@ -25,6 +33,13 @@ class ConfigurationApiTests(TestCase):
     def setUp(self):
         cache.clear()
         create_school()
+        house = create_house("Configuration House")
+        self.dormitory = Dormitory.objects.create(
+            house=house,
+            name="Configuration Block",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=50,
+        )
         self.admin = create_staff("config-admin", role=StaffRole.ADMIN)
         create_staff(
             "config-senior",
@@ -124,6 +139,7 @@ class ConfigurationApiTests(TestCase):
                 "email": "new-staff@example.test",
                 "phone_number": "+233200000099",
                 "role": StaffRole.HOUSEMASTER,
+                "roll_call_dormitory_ids": [str(self.dormitory.pk)],
                 "password": "InitialPassword!2026",
             },
             HTTP_IDEMPOTENCY_KEY="staff-create-1",
@@ -136,6 +152,15 @@ class ConfigurationApiTests(TestCase):
         profile = UserProfile.objects.get(user=user)
         self.assertEqual(profile.role, StaffRole.HOUSEMASTER)
         self.assertEqual(profile.phone_number, "+233200000099")
+        self.assertEqual(
+            set(profile.roll_call_dormitories.values_list("pk", flat=True)),
+            {self.dormitory.pk},
+        )
+        self.assertEqual(
+            created.json()["data"]["roll_call_dormitory_ids"],
+            [str(self.dormitory.pk)],
+        )
+        self.assertIsNone(created.json()["data"]["house_id"])
         self.assertTrue(
             ConfigurationAuditLog.objects.filter(
                 actor=self.admin,
@@ -159,6 +184,7 @@ class ConfigurationApiTests(TestCase):
             {
                 "first_name": "Updated",
                 "role": StaffRole.MEDICAL,
+                "roll_call_dormitory_ids": [],
                 "is_active": False,
             },
         )
@@ -170,6 +196,14 @@ class ConfigurationApiTests(TestCase):
         self.assertTrue(user.check_password("InitialPassword!2026"))
         self.assertEqual(profile.role, StaffRole.MEDICAL)
         self.assertEqual(profile.phone_number, "+233200000099")
+        self.assertEqual(
+            list(profile.roll_call_dormitories.values_list("pk", flat=True)),
+            [],
+        )
+        self.assertEqual(
+            updated.json()["data"]["roll_call_dormitory_ids"],
+            [],
+        )
 
     def test_staff_account_creation_requires_password_and_admin_role(self):
         missing_password = self._request(
@@ -180,6 +214,7 @@ class ConfigurationApiTests(TestCase):
                 "first_name": "No",
                 "last_name": "Password",
                 "role": StaffRole.HOUSEMASTER,
+                "roll_call_dormitory_ids": [str(self.dormitory.pk)],
             },
         )
         self.assertEqual(missing_password.status_code, 400)
@@ -234,6 +269,7 @@ class ConfigurationApiTests(TestCase):
                 "first_name": "Remove",
                 "last_name": "Staff",
                 "role": StaffRole.HOUSEMASTER,
+                "roll_call_dormitory_ids": [str(self.dormitory.pk)],
                 "password": "InitialPassword!2026",
             },
         )

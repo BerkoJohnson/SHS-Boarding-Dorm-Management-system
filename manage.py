@@ -6,18 +6,9 @@ import sys
 
 def main():
     """Run administrative tasks."""
-    arguments = sys.argv[1:]
-    has_settings_option = any(
-        argument == "--settings" or argument.startswith("--settings=")
-        for argument in arguments
-    )
-    if "migrate_neon" in arguments and not has_settings_option:
-        os.environ["DJANGO_SETTINGS_MODULE"] = "schoolsystem.settings.production"
-    elif not os.getenv('DJANGO_SETTINGS_MODULE'):
-        if os.getenv('RENDER') == 'true' or os.getenv('PORT'):
-            os.environ['DJANGO_SETTINGS_MODULE'] = 'schoolsystem.settings.production'
-        else:
-            os.environ['DJANGO_SETTINGS_MODULE'] = 'schoolsystem.settings.development'
+    from schoolsystem.settings.runtime import select_settings
+
+    os.environ.setdefault("DJANGO_SETTINGS_MODULE", select_settings())
     try:
         from django.core.management import execute_from_command_line
     except ImportError as exc:

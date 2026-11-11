@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}Roll Call Staff - {{ school_configuration.name }}{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-5xl space-y-4">
+  <header class="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+    <h1 class="text-base font-bold text-slate-900">Roll Call Staff</h1>
+    <p class="mt-1 text-xs text-slate-500">
+      Assign house staff access to the specific dormitories they supervise. Each roll call
+      covers one selected dormitory.
+    </p>
+  </header>
+
+  <section class="rounded-xl border border-slate-200 bg-white p-5 shadow-xs">
+    <div class="mb-4 flex items-center justify-between gap-3">
+      <div>
+        <h2 class="text-sm font-bold text-slate-800">
+          {% if editing_user %}Edit staff account{% else %}Create staff account{% endif %}
+        </h2>
+        <p class="mt-1 text-xs text-slate-500">
+          Select one or more dormitories; staff can only start and manage roll calls for those dormitories.
+        </p>
+      </div>
+      {% if editing_user %}
+      <a href="{% url 'core:roll_call_staff_accounts' %}" class="text-xs font-medium text-slate-600 hover:text-slate-900">
+        Cancel edit
+      </a>
+      {% endif %}
+    </div>
+
+    <form method="post" action="{% url 'core:roll_call_staff_accounts' %}{% if editing_user %}?edit={{ editing_user.pk }}{% endif %}" class="space-y-4">
+      {% csrf_token %}
+      {{ form.as_p }}
+      <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700">
+        Save staff account
+      </button>
+    </form>
+  </section>
+
+  <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
+    <div class="border-b border-slate-100 bg-slate-50 px-5 py-3">
+      <h2 class="text-sm font-bold text-slate-800">House staff accounts</h2>
+    </div>
+    <div class="divide-y divide-slate-100">
+      {% for staff in staff_accounts %}
+      <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
+        <div>
+          <strong class="block text-sm text-slate-800">{{ staff.get_full_name|default:staff.username }}</strong>
+          <span class="text-xs text-slate-500">{{ staff.profile.get_role_display }}</span>
+        </div>
+        <div class="flex items-center gap-3">
+          <span class="rounded-full bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-700">
+            {% for dormitory in staff.profile.roll_call_dormitories.all %}{% if not forloop.first %}, {% endif %}{{ dormitory.house.name }} — {{ dormitory.name }}{% empty %}No dormitory assigned{% endfor %}
+          </span>
+          <a href="{% url 'core:roll_call_staff_accounts' %}?edit={{ staff.pk }}" class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">
+            Edit
+          </a>
+        </div>
+      </div>
+      {% empty %}
+      <p class="px-5 py-6 text-center text-sm text-slate-500">No house staff accounts yet.</p>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

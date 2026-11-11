@@ -24,6 +24,7 @@ from core.models import (
     AcademicTerm,
     AcademicYear,
     ConfigurationAuditLog,
+    Dormitory,
     OperationalSettings,
     SchoolConfiguration,
     SMSConfiguration,
@@ -426,6 +427,7 @@ _STAFF_ACCOUNT_FIELDS = frozenset(
         "email",
         "phone_number",
         "role",
+        "roll_call_dormitory_ids",
         "password",
         "is_active",
     }
@@ -434,6 +436,8 @@ _STAFF_ACCOUNT_FIELDS = frozenset(
 
 def _staff_account_payload(user):
     profile = getattr(user, "profile", None)
+    housemaster = getattr(user, "housemaster", None)
+    house = getattr(housemaster, "house", None)
     role = profile.role if profile else StaffRole.UNASSIGNED
     return {
         "id": str(user.pk),
@@ -443,6 +447,18 @@ def _staff_account_payload(user):
         "full_name": user.get_full_name() or user.get_username(),
         "email": user.email,
         "phone_number": profile.phone_number if profile else "",
+        "roll_call_dormitory_ids": (
+            [
+                str(dormitory_id)
+                for dormitory_id in profile.roll_call_dormitories.values_list(
+                    "pk", flat=True
+                )
+            ]
+            if profile
+            else []
+        ),
+        "house_id": str(house.pk) if house else None,
+        "house_name": house.name if house else None,
         "role": role,
         "role_display": dict(StaffRole.choices).get(role, role),
         "is_active": user.is_active,
@@ -468,7 +484,12 @@ def _staff_account_form(payload):
             "is_active must be a boolean.",
             fields={"is_active": ["Provide true or false."]},
         )
-    form = StaffAccountForm(payload)
+    form_data = dict(payload)
+    form_data["roll_call_dormitories"] = form_data.pop(
+        "roll_call_dormitory_ids", []
+    )
+    form = StaffAccountForm(form_data)
+    form.fields["roll_call_dormitories"].queryset = Dormitory.objects.all()
     if not form.is_valid():
         raise APIError(
             "validation_error",
@@ -491,6 +512,16 @@ def _write_staff_account_audit(actor, user, *, action):
         details={
             "user_id": str(user.pk),
             "role": getattr(getattr(user, "profile", None), "role", ""),
+            "roll_call_dormitory_ids": (
+                [
+                    str(dormitory_id)
+                    for dormitory_id in user.profile.roll_call_dormitories.values_list(
+                        "pk", flat=True
+                    )
+                ]
+                if hasattr(user, "profile")
+                else []
+            ),
             "action": action,
             "entity": "staff",
         },
@@ -502,14 +533,20 @@ def _write_staff_account_audit(actor, user, *, action):
 def staff_accounts(request):
     User = get_user_model()
     if request.method == "GET":
-        queryset = User.objects.filter(is_staff=True).select_related(
-            "profile"
-        ).order_by("username")
+        queryset = (
+            User.objects.filter(is_staff=True)
+            .select_related("profile", "housemaster__house")
+            .order_by("username")
+        )
         items, pagination = paginate(request, queryset, _staff_account_payload)
         return success(request, items, pagination=pagination)
 
     payload = parse_json(request)
-    form_payload = {"is_active": True, **payload}
+    form_payload = {
+        "is_active": True,
+        "roll_call_dormitory_ids": [],
+        **payload,
+    }
     form = _staff_account_form(form_payload)
     data = form.cleaned_data
     if not data["password"]:
@@ -534,7 +571,14 @@ def staff_accounts(request):
             profile, _created = UserProfile.objects.get_or_create(user=user)
             profile.role = data["role"]
             profile.phone_number = data["phone_number"]
-            profile.save(update_fields=["role", "phone_number", "updated_at"])
+            profile.save(
+                update_fields=[
+                    "role",
+                    "phone_number",
+                    "updated_at",
+                ]
+            )
+            profile.roll_call_dormitories.set(data["roll_call_dormitories"])
             _write_staff_account_audit(request.api_user, user, action="created")
     except IntegrityError as error:
         if User.objects.filter(username=data["username"]).exists():
@@ -552,7 +596,7 @@ def staff_account_detail(request, staff_id):
     User = get_user_model()
     user = (
         User.objects.filter(is_staff=True, pk=staff_id)
-        .select_related("profile")
+        .select_related("profile", "housemaster__house")
         .first()
     )
     if user is None:
@@ -605,6 +649,16 @@ def staff_account_detail(request, staff_id):
         "last_name": user.last_name,
         "email": user.email,
         "phone_number": profile.phone_number if profile else "",
+        "roll_call_dormitory_ids": (
+            [
+                str(dormitory_id)
+                for dormitory_id in profile.roll_call_dormitories.values_list(
+                    "pk", flat=True
+                )
+            ]
+            if profile
+            else []
+        ),
         "role": profile.role if profile else StaffRole.UNASSIGNED,
         "password": "",
         "is_active": user.is_active,
@@ -626,7 +680,14 @@ def staff_account_detail(request, staff_id):
             profile, _created = UserProfile.objects.get_or_create(user=user)
             profile.role = data["role"]
             profile.phone_number = data["phone_number"]
-            profile.save(update_fields=["role", "phone_number", "updated_at"])
+            profile.save(
+                update_fields=[
+                    "role",
+                    "phone_number",
+                    "updated_at",
+                ]
+            )
+            profile.roll_call_dormitories.set(data["roll_call_dormitories"])
             _write_staff_account_audit(request.api_user, user, action="updated")
     except IntegrityError as error:
         if User.objects.filter(username=data["username"]).exclude(pk=staff_id).exists():

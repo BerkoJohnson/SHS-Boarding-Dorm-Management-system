@@ -36,11 +36,21 @@ document.addEventListener("alpine:init", () => {
     Alpine.data("gateTerminalScanner", () => ({
         cameraOpen: false,
         scanStatus: "",
+        cameraStatusLabel: "",
+        cameraSupported: Boolean(
+            window.isSecureContext &&
+            navigator.mediaDevices &&
+            navigator.mediaDevices.getUserMedia
+        ),
         html5QrCode: null,
         isScanning: false,
 
         async init() {
-            // Scanner initialized and waiting for user trigger
+            this.cameraStatusLabel = !window.isSecureContext
+                ? "Camera requires HTTPS or localhost"
+                : this.cameraSupported
+                  ? "Camera supported; permission may be needed"
+                  : "Camera API unavailable";
         },
 
         async toggleCamera() {
@@ -58,13 +68,14 @@ document.addEventListener("alpine:init", () => {
                 return;
             }
 
-            // Mobile browsers require HTTPS or localhost for camera access
-            const isSecure = window.location.protocol === "https:" || 
-                             window.location.hostname === "localhost" || 
-                             window.location.hostname === "127.0.0.1";
-            if (!isSecure) {
+            if (!window.isSecureContext) {
                 this.cameraOpen = true;
                 this.scanStatus = "Camera access requires HTTPS or localhost in modern mobile browsers.";
+                return;
+            }
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                this.cameraOpen = true;
+                this.scanStatus = "Camera scanning is not supported by this browser.";
                 return;
             }
 
@@ -121,7 +132,6 @@ document.addEventListener("alpine:init", () => {
                 input.value = code.trim();
                 // Trigger HTMX search event to fetch pass details
                 if (window.htmx) {
-                    htmx.trigger(input, "search");
                     htmx.trigger(input, "input");
                 }
             }

@@ -20,7 +20,19 @@
       </p>
     </div>
 
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+      {% if can_manage_roll_call_corrections %}
+      <a href="{% url 'core:roll_call_corrections' %}"
+         class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-50">
+        <span>Roll Call Corrections</span>
+      </a>
+      {% endif %}
+      {% if can_manage_roll_call_staff %}
+      <a href="{% url 'core:roll_call_staff_accounts' %}"
+         class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-50">
+        <span>Manage Roll Call Staff</span>
+      </a>
+      {% endif %}
       <button type="button"
               @click="isNewSessionOpen = true"
               class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white font-medium rounded-lg text-xs transition shadow-xs">
@@ -99,19 +111,24 @@
                 <span class="font-bold text-xs text-slate-800 group-hover:text-brand-600 truncate">
                   {{ session.house.name }}
                 </span>
-                {% if session.status == 'In Progress' %}
-                  <span class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-50 text-amber-700 border border-amber-200">
-                    Active
+                <span class="flex shrink-0 items-center gap-1">
+                  <span class="rounded px-1.5 py-0.5 text-[9px] font-semibold bg-purple-50 text-purple-700">
+                    {{ session.dormitory.name|default:"Legacy session" }}
                   </span>
-                {% elif session.status == 'Expired' %}
-                  <span class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-rose-50 text-rose-700 border border-rose-200">
-                    Expired
-                  </span>
-                {% else %}
-                  <span class="px-1.5 py-0.5 text-[9px] font-medium rounded bg-slate-100 text-slate-500">
-                    Done
-                  </span>
-                {% endif %}
+                  {% if session.status == 'In Progress' %}
+                    <span class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-50 text-amber-700 border border-amber-200">
+                      Active
+                    </span>
+                  {% elif session.status == 'Expired' %}
+                    <span class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-rose-50 text-rose-700 border border-rose-200">
+                      Expired
+                    </span>
+                  {% else %}
+                    <span class="px-1.5 py-0.5 text-[9px] font-medium rounded bg-slate-100 text-slate-500">
+                      Done
+                    </span>
+                  {% endif %}
+                </span>
               </div>
 
               <div class="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
@@ -190,12 +207,12 @@
             </div>
 
             <div class="space-y-3 mt-4 text-xs">
-              <!-- House Selection -->
+              <!-- Dormitory Selection -->
               <div>
-                <label class="block font-semibold text-slate-700 mb-1">Target Boarding House *</label>
-                <select name="house" required class="w-full py-1.5 px-2.5 rounded-lg border border-slate-300 text-xs focus:ring-2 focus:ring-brand-500 focus:outline-none bg-slate-50/60">
-                  {% for house in houses %}
-                    <option value="{{ house.id }}">{{ house.name }}</option>
+                <label class="block font-semibold text-slate-700 mb-1">Dormitory *</label>
+                <select name="dormitory" required class="w-full py-1.5 px-2.5 rounded-lg border border-slate-300 text-xs focus:ring-2 focus:ring-brand-500 focus:outline-none bg-slate-50/60">
+                  {% for dormitory in available_roll_call_dormitories %}
+                    <option value="{{ dormitory.id }}">{{ dormitory.house.name }} — {{ dormitory.name }}</option>
                   {% endfor %}
                 </select>
               </div>

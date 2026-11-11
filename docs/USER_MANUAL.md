@@ -49,7 +49,10 @@ roster, ask the Senior Housemaster or an administrator to cover the gate.
 
 ### 2.4 Complete a roll call
 
-1. Open **Roll call** and select the correct house/session.
+1. Open **Roll call**, select the house, and start a Boys or Girls session.
+   Each session covers that gender across its dormitory blocks; never combine
+   boys and girls in one session. Your account may be limited to Boys, Girls, or
+   Both by an administrator or Senior Housemaster.
 2. Mark every student: Present, Absent, On Exeat, Infirmary, or Activity.
 3. Verify the entry for every student, then complete the session.
 4. A completed session is locked. If a correction is needed, use the

@@ -105,8 +105,14 @@ admin.site.register(user_model, TenantUserAdmin)
 
 @admin.register(UserProfile)
 class UserProfileAdmin(admin.ModelAdmin):
-    list_display = ("user", "role", "phone_number", "created_at")
-    list_filter = ("role",)
+    list_display = (
+        "user",
+        "role",
+        "phone_number",
+        "created_at",
+    )
+    list_filter = ("role", "roll_call_dormitories")
+    filter_horizontal = ("roll_call_dormitories",)
     search_fields = (
         "user__username",
         "user__first_name",
@@ -257,6 +263,9 @@ class StudentAdmin(admin.ModelAdmin):
 
     def get_queryset(self, request):
         return self.model.all_objects.get_queryset()
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
     def get_readonly_fields(self, request, obj=None):
         readonly_fields = list(super().get_readonly_fields(request, obj))

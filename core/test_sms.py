@@ -620,7 +620,7 @@ class SMSConfigurationViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertNotContains(response, "SMS Notifications")
         self.assertNotContains(response, "Enable SMS")
-        self.assertContains(response, "Student ID Export")
+        self.assertContains(response, "School Identity")
 
     def test_configuration_hub_groups_controls_into_accessible_tabs(self):
         self.client.force_login(self.admin_user)
@@ -656,10 +656,10 @@ class SMSConfigurationViewTests(TestCase):
         system_panel = html.split(
             '<section id="configuration-panel-system"', maxsplit=1
         )[1].split("</section>", maxsplit=1)[0]
-        self.assertIn("Academic Year Management", academic_panel)
-        self.assertIn("Academic Terms Management", academic_panel)
-        self.assertNotIn("Academic Year Management", system_panel)
-        self.assertNotIn("Academic Terms Management", system_panel)
+        self.assertIn("School Years", academic_panel)
+        self.assertIn("School Calendar Periods", academic_panel)
+        self.assertNotIn("School Years", system_panel)
+        self.assertNotIn("School Calendar Periods", system_panel)
         self.assertIn("SMS Notifications", system_panel)
 
     def test_configuration_classgroups_page_reload_restores_classgroups_tab(self):

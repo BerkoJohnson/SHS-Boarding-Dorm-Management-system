@@ -49,6 +49,7 @@ services:
     buildCommand: >-
       pip install -r requirements.txt &&
       python manage.py check --settings=schoolsystem.settings.build &&
+      python manage.py check --deploy --fail-level ERROR --settings=schoolsystem.settings.production &&
       python manage.py collectstatic --noinput --settings=schoolsystem.settings.build
     startCommand: >-
       gunicorn schoolsystem.wsgi:application
@@ -58,12 +59,12 @@ services:
     # release runs them automatically before taking traffic. On Free, run these
     # two commands once from the Render Shell after the first deploy:
     #
-    #   python manage.py migrate --schema public --settings=schoolsystem.settings.production
-    #   python manage.py migrate --include-dynamic-schemas --settings=schoolsystem.settings.production
+    #   DATABASE_CONNECTION_OPTIONS="-c statement_timeout=0" python manage.py migrate --schema public --settings=schoolsystem.settings.production
+    #   DATABASE_CONNECTION_OPTIONS="-c statement_timeout=0" python manage.py migrate --include-dynamic-schemas --settings=schoolsystem.settings.production
     #
     # preDeployCommand: >-
-    #   python manage.py migrate --schema public --settings=schoolsystem.settings.production &&
-    #   python manage.py migrate --include-dynamic-schemas --settings=schoolsystem.settings.production
+    #   DATABASE_CONNECTION_OPTIONS="-c statement_timeout=0" python manage.py migrate --schema public --settings=schoolsystem.settings.production &&
+    #   DATABASE_CONNECTION_OPTIONS="-c statement_timeout=0" python manage.py migrate --include-dynamic-schemas --settings=schoolsystem.settings.production
     envVars:
       - key: DJANGO_SETTINGS_MODULE
         value: schoolsystem.settings.production
@@ -115,13 +116,14 @@ services:
         sync: false
       - key: AWS_SECRET_ACCESS_KEY
         sync: false
-      # Mail transport. Deliberately NOT pinned with `value:`: a `value:` entry
-      # is re-applied on every Blueprint sync, which would silently revert a
-      # dashboard change back to the console backend. Leave blank on a staging
-      # service (falls back to the console backend, which never sends mail) and
-      # set this on a service that must send real mail:
+      # Mail transport. Production settings require a real backend; configure
+      # an SMTP backend before deploying this blueprint:
       #   django.core.mail.backends.smtp.EmailBackend
       - key: EMAIL_BACKEND
+        sync: false
+      - key: DJANGO_ADMINS
+        sync: false
+      - key: SERVER_EMAIL
         sync: false
       # Transport. Not secret, so it is set here. EMAIL_USE_TLS and
       # EMAIL_USE_SSL are mutually exclusive; only one may be true.
@@ -202,6 +204,8 @@ services:
           type: redis
           name: shs-boarding-staging-cache
           property: connectionString
+      - key: CACHE_REDIS_DB
+        value: "1"
       # Celery broker (needed only if the worker/beat services are enabled).
       - key: REDIS_URL
         fromService:

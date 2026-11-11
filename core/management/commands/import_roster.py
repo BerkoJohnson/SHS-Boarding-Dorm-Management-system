@@ -9,6 +9,7 @@ from core.services.student_import import (
     import_student_roster,
     validate_student_roster,
 )
+from tenancy.management.commands._school_setup import get_active_tenant
 
 
 class Command(BaseCommand):
@@ -26,6 +27,26 @@ class Command(BaseCommand):
             action="store_true",
             help="Validate the roster and show a preview without importing students.",
         )
+        parser.add_argument(
+            "--yes",
+            action="store_true",
+            help="Confirm a roster import without an interactive prompt.",
+        )
+
+    def _confirm_import(self, file_path, school_label, options):
+        if options["yes"]:
+            return True
+        if not getattr(self.stdout, "isatty", lambda: False)():
+            raise CommandError(
+                "Roster import needs explicit confirmation. Review the file with "
+                "--dry-run, then rerun with --yes (or run from an interactive terminal)."
+            )
+        answer = input(
+            self.style.WARNING(
+                f"Import roster from '{file_path}' into {school_label}? [y/N]: "
+            )
+        ).strip().lower()
+        return answer in {"y", "yes"}
 
     def _progress_callback(self, stage, current, total):
         if not getattr(self.stdout, "isatty", lambda: False)():
@@ -49,16 +70,23 @@ class Command(BaseCommand):
             )
 
         if schema:
-            from tenancy.models import Tenant
-
-            tenant = Tenant.objects.filter(schema_name=schema).first()
-            if tenant is None:
-                raise CommandError(f"Tenant schema '{schema}' was not found.")
+            tenant = get_active_tenant(schema)
             context = tenant
         else:
             context = nullcontext()
 
         file_path = Path(options["file_path"])
+        school_label = "the single-school database"
+        if schema:
+            school_label = f"school '{tenant.name}' ({tenant.schema_name})"
+        if not options["dry_run"] and not self._confirm_import(
+            file_path,
+            school_label,
+            options,
+        ):
+            self.stdout.write("Roster import cancelled.")
+            return
+
         try:
             with context:
                 with file_path.open("rb") as source:

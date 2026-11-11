@@ -29,6 +29,12 @@ if len(SECRET_KEY) < 50 or len(set(SECRET_KEY)) < 5:
         "five unique characters."
     )
 
+if STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS <= 0:
+    raise ImproperlyConfigured(
+        "Production requires STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS to be a positive "
+        "number of days."
+    )
+
 DEBUG = False
 
 cache_backend = CACHES["default"]["BACKEND"].lower()
@@ -90,6 +96,14 @@ if (
     raise ImproperlyConfigured(
         "Production requires a real EMAIL_BACKEND; the console backend is only "
         "safe for local or staging testing and must not be left active."
+    )
+if not ADMINS:
+    raise ImproperlyConfigured(
+        "Production requires DJANGO_ADMINS so request errors have an alert recipient."
+    )
+if not os.getenv("SERVER_EMAIL", "").strip():
+    raise ImproperlyConfigured(
+        "Production requires an explicit SERVER_EMAIL address."
     )
 
 CSP_REPORT_ONLY_POLICY = (
@@ -161,5 +175,4 @@ if SECURE_HSTS_PRELOAD and (
         "SECURE_HSTS_INCLUDE_SUBDOMAINS=true."
     )
 
-SECURE_BROWSER_XSS_FILTER = True
 SECURE_CONTENT_TYPE_NOSNIFF = True

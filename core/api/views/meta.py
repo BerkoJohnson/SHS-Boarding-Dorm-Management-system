@@ -19,9 +19,11 @@ from core.models import (
     AcademicYear,
     ClassGroup,
     DisputeCase,
+    DisciplinaryCode,
     Dormitory,
     DormitoryRoom,
     Exeat,
+    ExeatCategory,
     House,
     Programme,
     RollCallSession,
@@ -173,6 +175,39 @@ def reference(request):
         .select_related("profile", "housemaster__house")
         .order_by("first_name", "last_name", "username")
     ]
+    data["exeat_categories"] = (
+        [
+            {
+                "id": str(category.pk),
+                "code": category.code,
+                "name": category.name,
+                "description": category.description,
+                "legacy_exeat_type": category.legacy_exeat_type,
+                "allows_restricted_override": category.allows_restricted_override,
+                "required_confirmation_roles": category.required_confirmation_roles,
+                "maximum_duration_hours": category.maximum_duration_hours,
+                "guardian_consent_required": category.guardian_consent_required,
+            }
+            for category in ExeatCategory.objects.filter(is_active=True)
+        ]
+        if access["exeats_view"]
+        else []
+    )
+    data["disciplinary_codes"] = (
+        [
+            {
+                "id": str(code.pk),
+                "code": code.code,
+                "name": code.name,
+                "severity": code.severity,
+                "default_action": code.default_action,
+                "description": code.description,
+            }
+            for code in DisciplinaryCode.objects.filter(is_active=True)
+        ]
+        if access["conduct"]
+        else []
+    )
     data["counts"] = {
         "houses": len(houses),
         "dormitories": len(dormitories),

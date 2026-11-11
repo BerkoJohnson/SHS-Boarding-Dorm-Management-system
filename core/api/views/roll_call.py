@@ -11,7 +11,6 @@ from django.db.models import Count, Prefetch, Q
 from core.api.base import (
     APIError,
     Conflict,
-    Forbidden,
     NotFound,
     api_endpoint,
     apply_ordering,
@@ -29,7 +28,6 @@ from core.api.serializers import (
 from core.models import (
     Dormitory,
     Exeat,
-    House,
     RollCallAbsenceFollowUp,
     RollCallCorrection,
     RollCallEntry,
@@ -40,8 +38,7 @@ from core.permissions import (
     ADMIN_ROLES,
     ROLL_CALL_CORRECTION_ROLES,
     ROLL_CALL_ROLES,
-    filter_queryset_by_house,
-    get_house_scope,
+    filter_queryset_by_roll_call_dormitory,
 )
 from core.services.roll_call import (
     complete_roll_call_session,
@@ -118,20 +115,18 @@ def _session_queryset():
     )
 
 
-def _apply_house_scope(user, queryset, lookup="house_id"):
-    house = get_house_scope(user)
-    if house is None:
-        return queryset
-    return queryset.filter(**{lookup: house.pk})
+def _apply_dormitory_scope(user, queryset, lookup="dormitory_id"):
+    return filter_queryset_by_roll_call_dormitory(
+        user, queryset, lookup
+    )
 
 
 def _get_session(user, session_id):
-    session = _session_queryset().filter(pk=session_id).first()
+    session = _apply_dormitory_scope(
+        user,
+        _session_queryset(),
+    ).filter(pk=session_id).first()
     if session is None:
-        raise NotFound("That roll-call session was not found.")
-    house = get_house_scope(user)
-    if house is not None and session.house_id != house.pk:
-        # Do not confirm the existence of another house's muster.
         raise NotFound("That roll-call session was not found.")
     return session
 
@@ -177,28 +172,6 @@ def _detail_payload(request, session):
     return payload
 
 
-def _resolve_house(user, payload):
-    house_scope = get_house_scope(user)
-    requested = payload.get("house_id")
-    if house_scope is not None:
-        if requested and str(requested) != str(house_scope.pk):
-            raise Forbidden(
-                "You can only run roll call for your assigned house.",
-                code="house_scope_denied",
-            )
-        return house_scope
-    if not requested:
-        raise APIError(
-            "validation_error",
-            "A house_id is required for school-wide roll call.",
-            fields={"house_id": ["This field is required."]},
-        )
-    house = House.objects.filter(pk=requested).first()
-    if house is None:
-        raise NotFound("That house was not found.")
-    return house
-
-
 def _validate_session_type(value):
     if value in (None, ""):
         return RollCallSession.SessionType.EVENING
@@ -225,7 +198,7 @@ def sessions(request):
         return _start_session(request)
 
     queryset = _session_queryset()
-    queryset = _apply_house_scope(user, queryset)
+    queryset = _apply_dormitory_scope(user, queryset)
 
     status = (request.GET.get("status") or "").strip()
     if status:
@@ -261,12 +234,6 @@ def sessions(request):
 
     house_id = (request.GET.get("house_id") or "").strip()
     if house_id:
-        house = get_house_scope(user)
-        if house is not None and str(house.pk) != house_id:
-            raise Forbidden(
-                "You can only view roll call for your assigned house.",
-                code="house_scope_denied",
-            )
         queryset = queryset.filter(house_id=house_id)
 
     queryset = apply_ordering(
@@ -279,23 +246,64 @@ def sessions(request):
 def _start_session(request):
     user = request.api_user
     payload = parse_json(request)
-    house = _resolve_house(user, payload)
+    allowed = {
+        "dormitory_id",
+        "house_id",
+        "session_type",
+        "inspection_date",
+        "notes",
+    }
+    unknown = set(payload) - allowed
+    if unknown:
+        raise APIError(
+            "validation_error",
+            "Remove unsupported roll-call session fields.",
+            fields={
+                field: ["This field is not accepted."]
+                for field in sorted(unknown)
+            },
+        )
     session_type = _validate_session_type(payload.get("session_type"))
+    dormitory_id = payload.get("dormitory_id")
+    if not dormitory_id:
+        raise APIError(
+            "validation_error",
+            "Select a dormitory before starting roll call.",
+            fields={"dormitory_id": ["This field is required."]},
+        )
+    try:
+        dormitory_id = uuid.UUID(str(dormitory_id))
+    except (TypeError, ValueError, AttributeError):
+        raise APIError(
+            "validation_error",
+            "dormitory_id must be a UUID.",
+            fields={"dormitory_id": ["Use a valid UUID."]},
+        )
+    dormitory = _apply_dormitory_scope(
+        user,
+        Dormitory.objects.select_related("house"),
+        "pk",
+    ).filter(pk=dormitory_id).first()
+    if dormitory is None:
+        raise APIError(
+            "validation_error",
+            "Select an assigned dormitory.",
+            fields={
+                "dormitory_id": [
+                    "This dormitory is not available to this account."
+                ]
+            },
+        )
+    requested_house_id = payload.get("house_id")
+    if requested_house_id and str(dormitory.house_id) != str(requested_house_id):
+        raise APIError(
+            "validation_error",
+            "The selected dormitory does not belong to house_id.",
+            fields={"house_id": ["Use the house that contains dormitory_id."]},
+        )
     inspection_date = _parse_date(payload.get("inspection_date"))
     notes = str(payload.get("notes") or "").strip()
-
-    dormitory = None
-    dormitory_id = payload.get("dormitory_id")
-    if dormitory_id:
-        dormitory = Dormitory.objects.filter(
-            pk=dormitory_id, house=house
-        ).first()
-        if dormitory is None:
-            raise APIError(
-                "validation_error",
-                "That dormitory does not belong to the selected house.",
-                fields={"dormitory_id": ["Select a dormitory in this house."]},
-            )
+    house = dormitory.house
 
     conducted_by = None
     housemaster = getattr(user, "housemaster", None)
@@ -453,9 +461,7 @@ def void_session(request, session_id):
             Q(created_by=user)
             | Q(created_by__isnull=True, conducted_by__user=user)
         )
-    house = get_house_scope(user)
-    if house is not None:
-        queryset = queryset.filter(house_id=house.pk)
+    queryset = _apply_dormitory_scope(user, queryset)
     session = queryset.filter(pk=session_id).first()
     if session is None:
         raise NotFound("That roll-call session was not found.")
@@ -488,7 +494,6 @@ def _absence_follow_up_payload(follow_up):
 @api_endpoint(["POST"], roles=ROLL_CALL_ROLES, features=("roll_call",))
 @idempotent
 def resolve_absence_follow_up_view(request, follow_up_id):
-    house = get_house_scope(request.api_user)
     queryset = RollCallAbsenceFollowUp.objects.select_related(
         "entry__session__house",
         "entry__student",
@@ -497,8 +502,9 @@ def resolve_absence_follow_up_view(request, follow_up_id):
         "entry__student__class_group",
         "resolved_by",
     )
-    if house is not None:
-        queryset = queryset.filter(entry__session__house_id=house.pk)
+    queryset = _apply_dormitory_scope(
+        request.api_user, queryset, "entry__session__dormitory_id"
+    )
     follow_up = queryset.filter(pk=follow_up_id).first()
     if follow_up is None:
         raise NotFound("That absence follow-up was not found.")
@@ -581,10 +587,10 @@ def _correction_queryset():
 
 
 def _scoped_corrections(user):
-    return filter_queryset_by_house(
+    return filter_queryset_by_roll_call_dormitory(
         user,
         _correction_queryset(),
-        "entry__session__house_id",
+        "entry__session__dormitory_id",
     )
 
 

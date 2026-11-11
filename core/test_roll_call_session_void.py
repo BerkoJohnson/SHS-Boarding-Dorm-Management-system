@@ -80,6 +80,7 @@ class RollCallVoidFixture:
         profile = get_user_profile(self.user)
         profile.role = StaffRole.HOUSEMASTER
         profile.save(update_fields=["role"])
+        profile.roll_call_dormitories.add(self.dormitory)
 
     def make_student(self, admission_no, name):
         return Student.objects.create(
@@ -97,6 +98,7 @@ class RollCallVoidFixture:
     def make_session(self, **overrides):
         kwargs = {
             "house": self.house,
+            "dormitory": self.dormitory,
             "session_type": RollCallSession.SessionType.EVENING,
             "conducted_by": self.housemaster,
             "created_by": self.user,

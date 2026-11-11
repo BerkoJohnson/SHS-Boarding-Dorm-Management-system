@@ -61,6 +61,7 @@
             <!-- Approve + Cancel quick action buttons -->
             <div class="flex flex-wrap items-center gap-2 pt-1">
                 {% if exeat.exeat_type == 'Emergency' %}
+                {% if user_profile.role == 'ADMIN' or user_profile.role == 'SENIOR_HOUSEMASTER' %}
                 <a href="{% url 'core:exeat_override' exeat.id %}"
                    class="min-h-11 px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition shadow-xs">
                     <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -68,6 +69,7 @@
                     </svg>
                     Authorize emergency
                 </a>
+                {% endif %}
                 {% else %}
                 <form method="post" action="{% url 'core:exeat_action' exeat.id 'approve' %}">
                     {% csrf_token %}
@@ -99,11 +101,20 @@
                    class="px-3 py-1.5 border border-sky-200 bg-sky-50 text-sky-800 rounded-lg text-xs font-medium transition hover:bg-sky-100">
                     Reschedule
                 </a>
-                {% if exeat.exeat_type == 'Emergency' or exeat.exeat_type == 'Medical' %}
+                {% if exeat.exeat_type == 'Emergency' %}
+                {% if user_profile.role == 'ADMIN' or user_profile.role == 'SENIOR_HOUSEMASTER' %}
                 <a href="{% url 'core:exeat_override' exeat.pk %}"
                    class="px-3 py-1.5 border border-rose-200 bg-white text-rose-700 rounded-lg text-xs font-medium transition hover:bg-rose-50">
                     Emergency Override
                 </a>
+                {% endif %}
+                {% elif exeat.exeat_type == 'Medical' %}
+                {% if user_profile.role == 'ADMIN' or user_profile.role == 'SENIOR_HOUSEMASTER' or user_profile.role == 'MEDICAL' %}
+                <a href="{% url 'core:exeat_override' exeat.pk %}"
+                   class="px-3 py-1.5 border border-rose-200 bg-white text-rose-700 rounded-lg text-xs font-medium transition hover:bg-rose-50">
+                    Emergency Override
+                </a>
+                {% endif %}
                 {% endif %}
             </div>
 
@@ -230,6 +241,7 @@
     </div>
     {% endif %}
 
+    {% if exeat.status == 'Pending' %}
     <section class="bg-white border border-slate-200/90 rounded-2xl shadow-2xs p-4 print:hidden" aria-labelledby="policy-heading">
         <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
             <div>
@@ -293,167 +305,120 @@
         </form>
         {% endif %}
     </section>
+    {% endif %}
 
     <!-- Official Printable Exeat Pass Slip -->
-    <div class="bg-white border border-slate-200/90 rounded-2xl shadow-sm p-6 sm:p-8 space-y-6 print:border-none print:shadow-none">
-        
-        <!-- School identity is configured in the system settings. -->
-        <div class="text-center border-b border-slate-200/80 pb-5">
+    <div class="bg-white border border-slate-200/90 rounded-2xl shadow-sm p-4 sm:p-6 space-y-4 print:border-none print:shadow-none">
+        <header class="text-center border-b border-slate-200/80 pb-4">
             {% if school_configuration.logo %}
-            <img src="{{ school_configuration.logo.url }}" alt="{{ school_configuration.name }} logo" class="w-12 h-12 mx-auto object-contain mb-2">
+            <img src="{{ school_configuration.logo.url }}" alt="{{ school_configuration.name }} logo" class="w-10 h-10 mx-auto object-contain mb-1.5">
             {% else %}
-            <div class="w-12 h-12 mx-auto rounded-xl border-2 border-dashed border-slate-400 bg-slate-50 text-slate-500 flex items-center justify-center text-[9px] font-bold tracking-wide mb-2">
+            <div class="w-10 h-10 mx-auto rounded-lg border border-dashed border-slate-400 bg-slate-50 text-slate-500 flex items-center justify-center text-[9px] font-bold tracking-wide mb-1.5">
                 LOGO
             </div>
             {% endif %}
-            <h2 class="text-base sm:text-lg font-extrabold text-slate-900 tracking-wide uppercase">
+            <h2 class="text-base font-extrabold text-slate-900 tracking-wide uppercase">
                 {{ school_configuration.name }}
             </h2>
-            <p class="text-2xs text-slate-500 font-medium uppercase tracking-wider">
-                Official Boarding Student Leave Authorization & Gate Movement Pass
+            <p class="text-xs text-slate-500 font-medium">
+                Student Exeat Pass
             </p>
             {% if school_configuration.address or school_configuration.contact_number %}
-            <p class="mt-1 text-[9px] text-slate-400 uppercase tracking-wide">
+            <p class="mt-1 text-[10px] text-slate-500">
                 {% if school_configuration.address %}{{ school_configuration.address }}{% endif %}
                 {% if school_configuration.address and school_configuration.contact_number %} · {% endif %}
                 {% if school_configuration.contact_number %}{{ school_configuration.contact_number }}{% endif %}
             </p>
             {% endif %}
-            <div class="mt-2 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-mono font-bold text-slate-800">
-                <span>PASS NO:</span>
-                <span class="text-brand-700">{{ exeat.exeat_number }}</span>
+            <div class="mt-2 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs">
+                <span><span class="text-slate-500">Pass no.</span> <strong class="font-mono text-slate-900">{{ exeat.exeat_number }}</strong></span>
+                <span><span class="text-slate-500">Pass status</span> <strong class="text-slate-900">{{ exeat.current_state }}</strong></span>
             </div>
-        </div>
+        </header>
 
-        <section aria-labelledby="student-details-heading" class="space-y-3">
-            <div class="flex items-start gap-3">
-                <span aria-hidden="true" class="shrink-0 w-8 h-8 rounded-lg bg-sky-50 text-sky-700 border border-sky-100 flex items-center justify-center text-[11px] font-bold">01</span>
+        <section aria-labelledby="student-details-heading" class="space-y-2">
+            <h2 id="student-details-heading" class="text-sm font-bold text-slate-900">Student details</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-lg border border-slate-200">
                 <div>
-                    <h2 id="student-details-heading" class="text-sm font-bold text-slate-900">Student and boarding details</h2>
-                    <p class="text-xs text-slate-500 mt-0.5">Confirm the student's identity and house before reviewing the leave plan.</p>
-                </div>
-            </div>
-
-            <!-- Student Profile & Boarding Placement Grid -->
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50/80 p-4 rounded-xl border border-slate-200/70">
-                <div>
-                    <span class="text-2xs text-slate-400 font-semibold uppercase">Student Full Name</span>
-                    <div class="text-sm font-bold text-slate-900 mt-0.5">{{ exeat.student.full_name }}</div>
-                    <div class="text-2xs text-slate-500 mt-0.5">
-                        Admission No: <strong class="font-mono text-slate-800">{{ exeat.student.admission_no }}</strong>
+                    <span class="text-[10px] text-slate-500 font-semibold uppercase">Student</span>
+                    <div class="text-sm font-bold text-slate-900">{{ exeat.student.full_name }}</div>
+                    <div class="text-xs text-slate-600 mt-0.5">
+                        Admission no. <strong class="font-mono text-slate-800">{{ exeat.student.admission_no }}</strong>
                         {% if exeat.student.class_group %}
-                            · Class: <strong>{{ exeat.student.class_group.name }}</strong>
+                            · Class <strong>{{ exeat.student.class_group.name }}</strong>
                         {% endif %}
                     </div>
                 </div>
-
                 <div>
-                    <span class="text-2xs text-slate-400 font-semibold uppercase">House & Dormitory</span>
-                    <div class="text-sm font-bold text-slate-900 mt-0.5 flex items-center gap-1.5">
-                        <span class="w-2 h-2 rounded-full bg-slate-400"></span>
-                        <span>{{ exeat.student.house.name|default:"Unassigned House" }}</span>
-                    </div>
-                    <div class="text-2xs text-slate-500 mt-0.5">
-                        Block: <strong>{{ exeat.student.dormitory.name|default:"Not Allocated" }}</strong>
+                    <span class="text-[10px] text-slate-500 font-semibold uppercase">House / dormitory</span>
+                    <div class="text-sm font-semibold text-slate-900">
+                        {{ exeat.student.house.name|default:"Unassigned house" }}
+                        <span class="text-slate-600">/ {{ exeat.student.dormitory.name|default:"Not allocated" }}</span>
                     </div>
                 </div>
             </div>
         </section>
 
-        <section aria-labelledby="leave-plan-heading" class="space-y-3">
-            <div class="flex items-start gap-3">
-                <span aria-hidden="true" class="shrink-0 w-8 h-8 rounded-lg bg-sky-50 text-sky-700 border border-sky-100 flex items-center justify-center text-[11px] font-bold">02</span>
-                <div>
-                    <h2 id="leave-plan-heading" class="text-sm font-bold text-slate-900">Leave plan</h2>
-                    <p class="text-xs text-slate-500 mt-0.5">Check the destination, reason, and scheduled departure and return.</p>
+        <section aria-labelledby="leave-plan-heading" class="space-y-2">
+            <h2 id="leave-plan-heading" class="text-sm font-bold text-slate-900">Leave plan</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div class="p-3 rounded-lg border border-slate-200 bg-slate-50">
+                    <div class="text-[10px] text-slate-500 font-semibold uppercase">Expected departure</div>
+                    <div class="text-sm font-bold text-slate-900">{{ exeat.expected_departure|date:"d M Y, H:i" }}</div>
+                </div>
+                <div class="p-3 rounded-lg border border-slate-200 bg-slate-50">
+                    <div class="text-[10px] text-slate-500 font-semibold uppercase">Expected return</div>
+                    <div class="text-sm font-bold text-slate-900">{{ exeat.expected_return|date:"d M Y, H:i" }}</div>
                 </div>
             </div>
-
-            <!-- Leave Details Table -->
-            <div class="border border-slate-200 rounded-xl overflow-hidden text-xs">
-            <div class="grid grid-cols-2 sm:grid-cols-4 divide-x divide-y sm:divide-y-0 divide-slate-200 bg-slate-50/50">
-                <div class="p-3">
-                    <div class="text-2xs text-slate-400 font-semibold uppercase">Leave Type</div>
-                    <div class="font-bold text-slate-800 mt-0.5">{{ exeat.get_exeat_type_display }}</div>
-                </div>
-                <div class="p-3">
-                    <div class="text-2xs text-slate-400 font-semibold uppercase">Status</div>
-                    <div class="font-bold mt-0.5
-                        {% if exeat.status == 'Approved' %}text-emerald-700
-                        {% elif exeat.status == 'Pending' %}text-amber-700
-                        {% elif exeat.status == 'Rejected' %}text-rose-700
-                        {% else %}text-slate-700{% endif %}">
-                        {{ exeat.get_status_display }}
-                    </div>
-                </div>
-                <div class="p-3">
-                    <div class="text-2xs text-slate-400 font-semibold uppercase">Expected Departure</div>
-                    <div class="font-bold text-slate-800 mt-0.5">{{ exeat.expected_departure|date:"d M Y, H:i" }}</div>
-                </div>
-                <div class="p-3">
-                    <div class="text-2xs text-slate-400 font-semibold uppercase">Expected Return</div>
-                    <div class="font-bold text-slate-800 mt-0.5">{{ exeat.expected_return|date:"d M Y, H:i" }}</div>
-                </div>
-            </div>
-
-            <div class="p-3.5 border-t border-slate-200 bg-white space-y-2">
+            <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2 text-xs">
                 <div>
-                    <span class="text-2xs text-slate-400 font-semibold uppercase">Destination Address:</span>
-                    <span class="text-slate-800 font-medium ml-1">{{ exeat.destination }}</span>
+                    <dt class="text-[10px] text-slate-500 font-semibold uppercase">Leave type</dt>
+                    <dd class="font-semibold text-slate-900">{{ exeat.get_exeat_type_display }}</dd>
                 </div>
                 <div>
-                    <span class="text-2xs text-slate-400 font-semibold uppercase">Reason for Leave:</span>
-                    <span class="text-slate-800 ml-1">{{ exeat.reason }}</span>
+                    <dt class="text-[10px] text-slate-500 font-semibold uppercase">Destination</dt>
+                    <dd class="text-slate-800">{{ exeat.destination }}</dd>
+                </div>
+                <div class="sm:col-span-2">
+                    <dt class="text-[10px] text-slate-500 font-semibold uppercase">Reason</dt>
+                    <dd class="text-slate-800">{{ exeat.reason }}</dd>
                 </div>
                 {% if exeat.approval_remarks %}
-                <div>
-                    <span class="text-2xs text-slate-400 font-semibold uppercase">Conditions / Remarks:</span>
-                    <span class="text-amber-800 ml-1 font-medium">{{ exeat.approval_remarks }}</span>
+                <div class="sm:col-span-2">
+                    <dt class="text-[10px] text-slate-500 font-semibold uppercase">Conditions / remarks</dt>
+                    <dd class="text-amber-800 font-medium">{{ exeat.approval_remarks }}</dd>
                 </div>
                 {% endif %}
-            </div>
-            </div>
+            </dl>
         </section>
 
-        <section aria-labelledby="gate-activity-heading" class="space-y-3">
-            <div class="flex items-start gap-3">
-                <span aria-hidden="true" class="shrink-0 w-8 h-8 rounded-lg bg-sky-50 text-sky-700 border border-sky-100 flex items-center justify-center text-[11px] font-bold">03</span>
-                <div>
-                    <h2 id="gate-activity-heading" class="text-sm font-bold text-slate-900">Gate activity</h2>
-                    <p class="text-xs text-slate-500 mt-0.5">Actual departure and return times are recorded by gate security.</p>
-                </div>
-            </div>
-
-            <!-- Gate Movement & Verification Post Status -->
-            <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-                <h3 class="font-bold text-xs text-slate-900 uppercase tracking-wide">Campus Gate Log (Security Post)</h3>
-            
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                <div class="p-2.5 bg-white rounded-lg border border-slate-200/80">
-                    <div class="text-2xs text-slate-400 font-semibold uppercase">Actual Departure From Gate</div>
+        <section aria-labelledby="gate-activity-heading" class="space-y-2">
+            <h2 id="gate-activity-heading" class="text-sm font-bold text-slate-900">Gate activity</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                <div class="p-3 rounded-lg border border-slate-200">
+                    <div class="text-[10px] text-slate-500 font-semibold uppercase">Actual departure</div>
                     {% if exeat.movement and exeat.movement.actual_departure %}
-                        <div class="font-bold text-slate-900 mt-0.5">{{ exeat.movement.actual_departure|date:"d M Y, H:i" }}</div>
-                        <div class="text-2xs text-slate-500">Logged by: {{ exeat.movement.departure_recorded_by|default:"Gate Security" }}</div>
+                        <div class="font-semibold text-slate-900">{{ exeat.movement.actual_departure|date:"d M Y, H:i" }}</div>
+                        <div class="text-[10px] text-slate-500">Recorded by {{ exeat.movement.departure_recorded_by|default:"Gate security" }}</div>
                     {% else %}
-                        <div class="text-slate-400 italic mt-0.5">Pending Gate Departure</div>
+                        <div class="text-slate-500">Not recorded</div>
                     {% endif %}
                 </div>
-
-                <div class="p-2.5 bg-white rounded-lg border border-slate-200/80">
-                    <div class="text-2xs text-slate-400 font-semibold uppercase">Actual Return To Campus</div>
+                <div class="p-3 rounded-lg border border-slate-200">
+                    <div class="text-[10px] text-slate-500 font-semibold uppercase">Actual return</div>
                     {% if exeat.movement and exeat.movement.actual_return %}
-                        <div class="font-bold text-emerald-700 mt-0.5">{{ exeat.movement.actual_return|date:"d M Y, H:i" }}</div>
-                        <div class="text-2xs text-slate-500">Logged by: {{ exeat.movement.return_recorded_by|default:"Gate Security" }}</div>
+                        <div class="font-semibold text-slate-900">{{ exeat.movement.actual_return|date:"d M Y, H:i" }}</div>
+                        <div class="text-[10px] text-slate-500">Recorded by {{ exeat.movement.return_recorded_by|default:"Gate security" }}</div>
                     {% else %}
-                        <div class="text-slate-400 italic mt-0.5">Student has not checked back in</div>
+                        <div class="text-slate-500">Not recorded</div>
                     {% endif %}
                 </div>
-            </div>
             </div>
 
             {% if exeat.reconciliation %}
-            <div class="bg-orange-50 border border-orange-200 rounded-xl p-4 space-y-2 text-xs">
-                <h3 class="font-bold text-xs text-orange-900 uppercase tracking-wide">Movement Reconciliation</h3>
+            <div class="bg-orange-50 border border-orange-200 rounded-lg p-3 space-y-1.5 text-xs">
+                <h3 class="font-bold text-orange-900">Movement reconciliation</h3>
                 <p class="font-semibold text-orange-900">{{ exeat.reconciliation.get_outcome_display }}</p>
                 {% if exeat.reconciliation.actual_departure %}
                 <p>Best-known departure: {{ exeat.reconciliation.actual_departure|date:"d M Y, H:i" }}</p>
@@ -478,25 +443,22 @@
             {% endif %}
         </section>
 
-        <!-- Official Signatures & Stamps Footer -->
-        <div class="pt-6 border-t border-slate-200 grid grid-cols-2 gap-8 text-center text-xs">
+        <footer class="pt-4 border-t border-slate-200 grid grid-cols-2 gap-6 text-center text-xs">
             <div>
-                <div class="h-10 border-b border-dashed border-slate-300 flex items-end justify-center pb-1">
+                <div class="min-h-10 border-b border-dashed border-slate-300 flex items-end justify-center pb-1">
                     <span class="font-serif italic text-slate-800 font-bold">
                         {{ exeat.approver_display|default:"Senior Housemaster" }}
                     </span>
                 </div>
-                <div class="text-2xs text-slate-500 font-semibold mt-1">Authorizing Housemaster</div>
+                <div class="text-[10px] text-slate-600 font-semibold mt-1">Authorizing housemaster</div>
             </div>
-
             <div>
-                <div class="h-10 border-b border-dashed border-slate-300 flex items-end justify-center pb-1">
-                    <span class="text-2xs text-slate-400 italic">Gate Security Stamp / Signature</span>
+                <div class="min-h-10 border-b border-dashed border-slate-300 flex items-end justify-center pb-1">
+                    <span class="text-[10px] text-slate-500 italic">Gate security signature / stamp</span>
                 </div>
-                <div class="text-2xs text-slate-500 font-semibold mt-1">Main Gate Security Officer</div>
+                <div class="text-[10px] text-slate-600 font-semibold mt-1">Gate officer</div>
             </div>
-        </div>
-
+        </footer>
     </div>
 
     <!-- ===================================================== -->

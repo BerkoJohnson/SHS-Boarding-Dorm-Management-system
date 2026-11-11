@@ -8,8 +8,15 @@ to enforce backend access control in addition to template-level UI hiding.
 from functools import wraps
 from django.core.exceptions import PermissionDenied
 from django.contrib import messages
+from django.db.models import Q
 from django.shortcuts import redirect
-from core.models import Exeat, StaffRole, get_user_profile
+from core.models import (
+    Dormitory,
+    Exeat,
+    StaffRole,
+    UserProfile,
+    get_user_profile,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +78,14 @@ EXEAT_APPROVAL_ROLES = (
     StaffRole.ADMIN,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
+    StaffRole.MEDICAL,
+)
+
+# Housemasters may initiate emergency requests but cannot authorize a general
+# emergency override. Medical staff may authorize only medical passes.
+EXEAT_OVERRIDE_ROLES = (
+    StaffRole.ADMIN,
+    StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.MEDICAL,
 )
 
@@ -143,11 +158,39 @@ def filter_queryset_by_house(user, queryset, house_lookup):
     return queryset.filter(**{house_lookup: house.pk})
 
 
+def get_roll_call_dormitories(user):
+    """Return assigned roll-call dormitories, or None for school-wide staff."""
+    if not user or not user.is_authenticated:
+        raise PermissionDenied("An authenticated staff account is required.")
+
+    profile = get_user_profile(user)
+    if user.is_superuser or (profile and profile.role in ADMIN_ROLES):
+        return None
+    if profile is None:
+        return Dormitory.objects.none()
+    return profile.roll_call_dormitories.all()
+
+
+def filter_queryset_by_roll_call_dormitory(
+    user, queryset, dormitory_lookup="dormitory_id"
+):
+    """Restrict roll-call records to dormitories assigned to the account."""
+    dormitories = get_roll_call_dormitories(user)
+    if dormitories is None:
+        return queryset
+    return queryset.filter(
+        **{f"{dormitory_lookup}__in": dormitories.values("pk")}
+    )
+
+
 def filter_exeats_for_user(user, queryset):
     """Apply the correct exeat scope, including the medical-only role."""
     profile = get_user_profile(user)
     if profile and profile.role == StaffRole.TEACHER and not user.is_superuser:
-        return queryset
+        return queryset.filter(
+            Q(created_by=user)
+            | Q(confirmations__confirmation_type=profile.role.lower())
+        ).distinct()
     if profile and profile.role == StaffRole.MEDICAL and not user.is_superuser:
         return queryset.filter(exeat_type=Exeat.ExeatType.MEDICAL)
     return filter_queryset_by_house(user, queryset, "student__house_id")

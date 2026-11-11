@@ -6,6 +6,8 @@ from django.http import Http404
 from django.urls import path, include
 from django.views.static import serve
 
+from core.views import healthz_view
+
 def serve_school_logo(request, path):
     return serve(
         request,
@@ -26,6 +28,8 @@ def serve_tenant_school_logo(request, schema, path):
 
 
 urlpatterns = [
+    path("healthz", healthz_view, name="healthz"),
+    path("healthz/", healthz_view),
     path('admin/', admin.site.urls),
     path('api/v1/', include('core.api.urls')),
     path('', include('core.urls')),

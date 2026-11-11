@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import time
 
+from django.conf import settings
 from django.core.cache import cache
 
 
@@ -51,7 +52,13 @@ def is_rate_limited(scope, identity, limit, window):
         return False
     bucket = int(time.time() // window)
     digest = hashlib.sha256(str(identity).encode("utf-8")).hexdigest()[:32]
-    cache_key = f"ratelimit:{scope}:{digest}:{bucket}"
+    tenant_scope = ""
+    if getattr(settings, "TENANCY_ENABLED", False):
+        from django_pgschemas.schema import get_current_schema
+
+        schema = get_current_schema()
+        tenant_scope = getattr(schema, "schema_name", None) or "public"
+    cache_key = f"ratelimit:{tenant_scope}:{scope}:{digest}:{bucket}"
     try:
         if cache.add(cache_key, 1, window):
             return False

@@ -16,6 +16,7 @@ import re
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
@@ -60,6 +61,7 @@ class _FormRosterFixture(TestCase):
     """Five students across two houses, two forms, and one unassigned boarder."""
 
     def setUp(self):
+        cache.clear()
         patcher = patch("core.services.group_sms.enqueue_sms_delivery_task")
         self.queue_task = patcher.start()
         self.addCleanup(patcher.stop)
@@ -253,6 +255,22 @@ class FormScopeResolverTests(_FormRosterFixture):
 
 
 class FormScopeCampaignTests(_FormRosterFixture):
+    def test_duplicate_campaign_submission_returns_the_existing_campaign(self):
+        creator = self._headmaster("form-idempotency-creator")
+        kwargs = {
+            "actor": creator,
+            "scope": GroupSMSCampaign.Scope.FORM,
+            "house": None,
+            "message": MESSAGE,
+            "form": "3",
+        }
+
+        first = create_group_sms_campaign(**kwargs)
+        duplicate = create_group_sms_campaign(**kwargs)
+
+        self.assertEqual(duplicate.pk, first.pk)
+        self.assertEqual(GroupSMSCampaign.objects.count(), 1)
+
     def test_approving_a_form_campaign_reaches_the_form_it_was_submitted_for(self):
         creator = self._headmaster("form-approver-creator")
         approver = self._headmaster("form-approver-second")

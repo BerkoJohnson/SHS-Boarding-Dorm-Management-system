@@ -28,6 +28,7 @@ from .models import (
     ScheduledReportEmail,
     SchoolConfiguration,
     StaffRole,
+    UserProfile,
     Student,
     Programme,
     House,
@@ -1591,6 +1592,13 @@ class StaffAccountForm(forms.Form):
     email = forms.EmailField(required=False, label="Email address", widget=forms.EmailInput(attrs={"class": _INPUT_CLASS}))
     phone_number = forms.CharField(max_length=17, required=False, label="Phone number", widget=forms.TextInput(attrs={"class": _INPUT_CLASS}))
     role = forms.ChoiceField(choices=StaffRole.choices, label="School role", widget=forms.Select(attrs={"class": _INPUT_CLASS}))
+    roll_call_dormitories = forms.ModelMultipleChoiceField(
+        queryset=Dormitory.objects.none(),
+        required=False,
+        label="Roll-call access",
+        help_text="Choose the dormitories this staff member may take roll call in.",
+        widget=forms.SelectMultiple(attrs={"class": _INPUT_CLASS, "size": "5"}),
+    )
     password = forms.CharField(
         required=False,
         label="Password",
@@ -1598,6 +1606,19 @@ class StaffAccountForm(forms.Form):
         help_text="Leave blank to keep the existing password when editing.",
     )
     is_active = forms.BooleanField(required=False, initial=True, label="Account is active")
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if (
+            cleaned_data.get("role")
+            in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR)
+            and not cleaned_data.get("roll_call_dormitories")
+        ):
+            self.add_error(
+                "roll_call_dormitories",
+                "Assign at least one dormitory to house staff.",
+            )
+        return cleaned_data
 
 
 class OperationalSettingsForm(forms.ModelForm):
@@ -1733,10 +1754,30 @@ class DisputeCaseForm(forms.ModelForm):
         model = DisputeCase
         fields = ("student", "category", "exeat", "roll_call_entry", "details")
         widgets = {
-            "student": forms.Select(attrs={"class": _INPUT_CLASS}),
-            "category": forms.Select(attrs={"class": _INPUT_CLASS}),
-            "exeat": forms.Select(attrs={"class": _INPUT_CLASS}),
-            "roll_call_entry": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "student": forms.Select(
+                attrs={
+                    "class": _INPUT_CLASS,
+                    "data-dispute-student-select": "",
+                }
+            ),
+            "category": forms.Select(
+                attrs={
+                    "class": _INPUT_CLASS,
+                    "data-dispute-category-select": "",
+                }
+            ),
+            "exeat": forms.Select(
+                attrs={
+                    "class": _INPUT_CLASS,
+                    "data-dispute-exeat-select": "",
+                }
+            ),
+            "roll_call_entry": forms.Select(
+                attrs={
+                    "class": _INPUT_CLASS,
+                    "data-dispute-roll-call-select": "",
+                }
+            ),
             "details": forms.Textarea(
                 attrs={
                     "rows": 5,

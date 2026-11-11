@@ -81,7 +81,7 @@ class SchoolSetupCommandGuardTests(SimpleTestCase):
 
         with self.assertRaisesMessage(
             CommandError,
-            "Tenant schema 'missing_school' was not found.",
+            "Tenant schema 'missing_school' was not found or is inactive.",
         ):
             call_command(
                 "create_house",

@@ -5,6 +5,7 @@
 
 {% block content %}
 <div class="space-y-4">
+  {% include "core/partials/connection_status.html" %}
 
   <!-- ========================================================== -->
   <!-- HEADER: Jurisdiction banner + search + back-to-register   -->
@@ -53,6 +54,7 @@
               hx-get="{% url 'core:exeat_approvals' %}"
               hx-trigger="input changed delay:350ms, submit"
               hx-target="#approvals-card-grid-wrapper"
+              hx-indicator="#approval-search-indicator"
               hx-push-url="true">
           <input type="text" name="q" value="{{ query }}"
                  placeholder="Search student, pass #, admission, index, destination..."
@@ -63,6 +65,9 @@
           {% if selected_house %}
           <input type="hidden" name="house" value="{{ selected_house }}">
           {% endif %}
+          <span id="approval-search-indicator"
+                class="htmx-indicator text-xs text-slate-500"
+                role="status">Searching...</span>
         </form>
         <a href="{% url 'core:exeat_list' %}"
            class="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 rounded-lg text-xs font-medium transition shadow-2xs">
@@ -167,7 +172,7 @@
   <!-- ========================================================== -->
   <!-- CARD GRID — approval-optimized (wrap for HTMX swaps)       -->
   <!-- ========================================================== -->
-  <form id="bulk-approve-form" method="post" action="{% url 'core:exeat_bulk_approve' %}">
+  <form id="bulk-approve-form" method="post" data-lock-submit action="{% url 'core:exeat_bulk_approve' %}" onsubmit="return confirm('Approve all selected passes? This will record gate movements and may notify guardians.');">
     {% csrf_token %}
     <div class="flex items-center gap-2 mb-3">
       <button id="bulk-approve-submit" type="submit" disabled
@@ -318,6 +323,7 @@
 
           <div class="flex flex-wrap items-center gap-2">
             {% if exeat.exeat_type == 'Emergency' %}
+            {% if user_profile.role == 'ADMIN' or user_profile.role == 'SENIOR_HOUSEMASTER' %}
             <a href="{% url 'core:exeat_override' exeat.id %}"
                class="min-h-11 px-3 py-1.5 bg-rose-600 hover:bg-rose-500 text-white rounded-lg text-xs font-bold inline-flex items-center gap-1.5 transition shadow-xs">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -325,8 +331,9 @@
               </svg>
               Authorize emergency
             </a>
+            {% endif %}
             {% else %}
-            <form method="post" action="{% url 'core:exeat_action' exeat.id 'approve' %}">
+            <form method="post" data-lock-submit action="{% url 'core:exeat_action' exeat.id 'approve' %}">
               {% csrf_token %}
               {% if exeat.policy_evaluation.status == 'exception_required' %}
               <label class="block text-[10px] font-bold text-amber-800 mb-1">Authorized exception reason *</label>
@@ -353,7 +360,7 @@
               Reject
             </button>
 
-            <form method="post" action="{% url 'core:exeat_action' exeat.id 'cancel' %}">
+            <form method="post" data-lock-submit action="{% url 'core:exeat_action' exeat.id 'cancel' %}">
               {% csrf_token %}
               <button type="submit"
                       class="px-3 py-1.5 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 rounded-lg text-xs font-medium transition"
@@ -386,7 +393,7 @@
           </div>
 
           <!-- Collapsible inline reject form -->
-          <form method="post" action="{% url 'core:exeat_action' exeat.id 'reject' %}"
+          <form method="post" data-lock-submit action="{% url 'core:exeat_action' exeat.id 'reject' %}"
                 x-show="openReject{{ forloop.counter }}" x-cloak
                 x-transition:enter="transition ease-out duration-150"
                 x-transition:enter-start="opacity-0 -translate-y-1"
@@ -441,10 +448,12 @@
         </div>
       </div>
     {% endif %}
+    {% include "core/partials/pagination_controls.html" with pagination_page=exeats_page pagination_query=pagination_query pagination_parameter="page" %}
   </div><!-- /#approvals-card-grid-wrapper -->
 </div>
 {% endblock %}
 
 {% block extra_scripts %}
   <script src="{% static 'js/exeat_approvals.js' %}" defer></script>
+  <script src="{% static 'js/action_feedback.js' %}" defer></script>
 {% endblock %}

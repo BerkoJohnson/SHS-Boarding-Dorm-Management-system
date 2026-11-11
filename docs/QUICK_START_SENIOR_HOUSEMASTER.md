@@ -34,6 +34,9 @@
 
 ## Rules
 
+- Assign housemasters, housemistresses, and house tutors one or more
+  dormitories under **Manage Roll Call Staff**. Staff may choose among their
+  assigned dormitories, but each roster covers one dormitory only.
 - Never edit a completed roll call or gate timestamp directly.
 - Never delete an incident, correction, or dispute to make a queue disappear.
 - Escalate to the Headmaster when policy requires it; do not invent a new

@@ -365,8 +365,9 @@ Leave this window open. The application is now at <http://127.0.0.1:8000/>.
 
 #### Step 11 — Start background services (separate windows)
 
-SMS dispatch and scheduled tasks need Redis and Celery. Open a **new** PowerShell window, activate
-the venv in it, then:
+SMS dispatch and scheduled tasks need Redis and Celery. Set `BACKGROUND_JOBS_ENABLED=True` in
+`.env` first; the development settings allow loopback Redis. Run only one Beat scheduler at a time.
+Then open a **new** PowerShell window, activate the venv, and:
 
 **Celery worker** (Windows must use the `solo` pool):
 
@@ -827,14 +828,15 @@ live service.
 | `file_path` (positional) | Yes | Path to the roster file. |
 | `--schema` | Only when `TENANCY_ENABLED=True` | Target school schema. Rejected when tenancy is off. |
 | `--dry-run` | No | Validate and preview headers/sample rows without writing student records. |
+| `--yes` | For non-interactive imports | Confirm a live import without an interactive prompt. |
 
 ```powershell
 # Production, single-school
 .\.venv\Scripts\python.exe .\manage.py import_roster roster.xlsx `
-  --settings=schoolsystem.settings.production
+  --yes --settings=schoolsystem.settings.production
 # Production, multi-school
 .\.venv\Scripts\python.exe .\manage.py import_roster roster.xlsx `
-  --schema achimota_shs --settings=schoolsystem.settings.production
+  --schema achimota_shs --yes --settings=schoolsystem.settings.production
 # Validate against production first; no student records are imported
 .\.venv\Scripts\python.exe .\manage.py import_roster roster.xlsx `
   --schema achimota_shs --dry-run --settings=schoolsystem.settings.production
@@ -850,6 +852,8 @@ and a real `EMAIL_BACKEND`. Single-school mode also requires `ALLOWED_HOSTS`; mu
 requires `TENANCY_ENABLED=true` and the matching `--schema`. A dry run still connects to the live
 database and requires the same settings. Do not use `schoolsystem.settings.build` for imports or
 copy production credentials into source control.
+Interactive imports ask for confirmation; non-interactive imports require `--yes`. Operational
+imports reject inactive tenant schemas.
 
 Success prints `Roster import completed successfully: N student record(s) imported.` Validation
 errors abort the **entire** batch and print the reasons (duplicate admission/index numbers, invalid
@@ -1626,7 +1630,7 @@ Redis is the **broker** (`REDIS_URL`). Celery Beat uses the **database scheduler
 server. But **SMS will not be sent** and the scheduled tasks below will not run. To use SMS or any
 scheduled job, you must run both a worker and Beat, plus Redis.
 
-**Explicit deployment switch.** `BACKGROUND_JOBS_ENABLED` (default `true`) records whether the
+**Explicit deployment switch.** `BACKGROUND_JOBS_ENABLED` (default `false`) records whether the
 deployment actually runs those processes. When it is `false`:
 
 - `manage.py check` emits warning **`core.W003`** listing the dormant features.
@@ -1638,6 +1642,8 @@ deployment actually runs those processes. When it is `false`:
 
 The supplied Render **staging** blueprint sets `BACKGROUND_JOBS_ENABLED=False` and runs web-only.
 Set it to `true` only after adding worker and Beat services (section 9.4).
+Local development may use a loopback Redis broker; non-development settings require a
+reachable non-loopback broker.
 
 ### 8.2 The Celery app
 
@@ -1787,7 +1793,7 @@ Workers** for Celery, and optional **Neon object storage** for media. The reposi
 2. **Confirm dependencies are complete.** `requirements.txt` is the file Render installs. If you
    changed `pyproject.toml`, regenerate it:
    ```powershell
-   uv export --format requirements.txt --no-hashes --locked --output-file requirements.txt
+   uv export --format requirements-txt --no-hashes --locked --output-file requirements.txt
    ```
 3. **Verify the production settings** load (this also validates `DATABASE_PROFILE=neon`,
    `PGSSLMODE`, `DJANGO_SECRET_KEY`, and the S3 variables if used):
@@ -1888,6 +1894,7 @@ host-specific; use the exact names.
 DJANGO_SETTINGS_MODULE=schoolsystem.settings.production
 PYTHON_VERSION=3.12
 DATABASE_PROFILE=neon
+DATABASE_CONNECTION_OPTIONS=-c statement_timeout=30000ms
 TENANCY_ENABLED=True
 PGHOST=ep-xxxx.<region>.aws.neon.tech          # DIRECT host, never a -pooler host
 PGDATABASE=your_database_name
@@ -1896,6 +1903,8 @@ PGPASSWORD=your_neon_password
 PGPORT=5432
 PGSSLMODE=require
 DJANGO_SECRET_KEY=at-least-50-random-characters-kept-secret
+DJANGO_ADMINS=Operations Team <ops@example.com>
+SERVER_EMAIL=server-errors@example.com
 CSRF_TRUSTED_ORIGINS=https://your-app.onrender.com,https://school.example.com
 REDIS_URL=redis://<host>:6379
 BACKGROUND_JOBS_ENABLED=False   # True only after worker + Beat services exist
@@ -1908,7 +1917,13 @@ AWS_SECRET_ACCESS_KEY=<secret-key>
 SMS_ENABLED=False                # keep False until you are ready to send real SMS
 SMS_ONLINE_GH_API_KEY=<key>
 SMS_SENDER_ID=<sender id>
-EMAIL_BACKEND=django.core.mail.backends.console.EmailBackend
+EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
+EMAIL_HOST=smtp.example.com
+EMAIL_PORT=587
+EMAIL_HOST_USER=<smtp-user>
+EMAIL_HOST_PASSWORD=<smtp-password>
+EMAIL_USE_TLS=True
+DEFAULT_FROM_EMAIL=server-errors@example.com
 CACHE_BACKEND=django.core.cache.backends.redis.RedisCache
 CACHE_LOCATION=redis://<host>:6379/1
 TRUSTED_PROXY_COUNT=1
@@ -1930,9 +1945,8 @@ Notes:
 - `CACHE_BACKEND` defaults to a per-process `LocMemCache` for development. Production refuses
   to start unless an explicit non-local cache backend and location are configured. Rate-limited
   requests return HTTP 503 if that cache is unavailable, rather than silently bypassing limits.
-- `EMAIL_BACKEND` defaults to the console backend and never sends real mail. To send real mail, set
-  it to `django.core.mail.backends.smtp.EmailBackend` and supply `EMAIL_HOST`, `EMAIL_PORT`,
-  `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD` and exactly one of `EMAIL_USE_TLS` / `EMAIL_USE_SSL`.
+- Production requires an SMTP email backend, `DJANGO_ADMINS`, and `SERVER_EMAIL`; the console
+  backend is only for local development.
 - Do not add the public marketing hostname (for example `ecreativesys.com`) to the `Domain` table;
   it is served by the public-host bypass and registering it as a tenant would show a school
   dashboard at the marketing address.
@@ -1944,11 +1958,14 @@ Notes:
 - Force `DEBUG=False`.
 - Require `DATABASE_PROFILE=neon`, a valid `PGSSLMODE`, and a strong `DJANGO_SECRET_KEY`.
 - Set `SECURE_SSL_REDIRECT=True`, secure session/CSRF cookies, `SECURE_PROXY_SSL_HEADER`, secure
-  referrer policy, `SECURE_CONTENT_TYPE_NOSNIFF`, and `SECURE_BROWSER_XSS_FILTER`.
+  referrer policy, and `SECURE_CONTENT_TYPE_NOSNIFF`.
 - Set HSTS (default one year) and enforce that preload/subdomain options require HSTS first.
 - Add a **report-only** Content-Security-Policy with a per-request nonce.
 - Replace Django's CSRF middleware with `DynamicCsrfMiddleware`, which trusts verified tenant
   domains and rejects protocol-downgrade origins.
+- Send `django.request` errors to the configured admin email addresses and structured console
+  logs. Set `DJANGO_ADMINS` (comma-separated `Name <email>` entries) and `SERVER_EMAIL` to receive
+  production error notifications.
 
 You generally should **not** change these. Do not disable them to make a deployment succeed.
 
@@ -2114,7 +2131,8 @@ Step 5  seed_synthetic_pilot        (optional: rehearsal data on a dedicated sta
 Step 6  runschema createsuperuser --schema <name>
 Step 7  create_academic_year        (make the year current)
 Step 8  create_academic_term        (make at least one term current)
-Step 9  set_school_status --activate
+Step 9  create school reference data and assign staff roles
+Step 10 set_school_status --activate (checks verified domain, migrations, calendar and administrator)
         -> School is live at https://<its-hostname>/
 ```
 
@@ -2136,10 +2154,19 @@ Step 9  set_school_status --activate
   --academic-year "2026/2027 Academic Year" --term 1 --level ALL `
   --start-date 2026-09-01 --end-date 2026-12-20 --current `
   --settings=schoolsystem.settings.production
-# 9) activate after the calendar is configured
+# 9) create required reference data before activation:
+#    create_programme, create_classroom, create_house, create_dormitory,
+#    and create_room (or use the school admin UI); assign an active ADMIN
+#    profile or keep the active Django superuser created above.
+# 10) activate after the calendar and administrator are configured
 .\.venv\Scripts\python.exe .\manage.py set_school_status --schema achimota_shs --activate `
   --settings=schoolsystem.settings.production
 ```
+
+If provisioning creates the inactive tenant but its migrations fail, resolve the reported
+migration problem and rerun the same `provision_school` command with the same school name,
+schema, and verified domain. It resumes migrations only for that matching inactive tenant;
+it refuses to reuse an active schema or a different domain/name.
 
 **Isolation guarantees:** every school's data lives in its own PostgreSQL schema; schema names are
 validated and cannot collide with reserved names; at most one primary domain per school; and any

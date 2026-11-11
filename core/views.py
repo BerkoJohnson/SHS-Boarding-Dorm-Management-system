@@ -1,5 +1,6 @@
 import hashlib
 import json
+import logging
 import mimetypes
 import uuid
 from pathlib import Path
@@ -22,7 +23,7 @@ from django.http import (
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.db import IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import BooleanField, Count, F, Prefetch, Q, Sum, Value
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -33,6 +34,23 @@ from django.contrib.auth import views as auth_views
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.contrib.auth import logout
 from django.contrib import messages
+
+logger = logging.getLogger(__name__)
+
+
+@require_GET
+def healthz_view(request):
+    """Report readiness only after the configured PostgreSQL connection works."""
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL statement_timeout = '2s'")
+                cursor.execute("SELECT 1")
+                cursor.fetchone()
+    except DatabaseError:
+        logger.exception("Readiness check could not reach PostgreSQL")
+        return JsonResponse({"status": "unavailable"}, status=503)
+    return JsonResponse({"status": "ok"})
 from django.views.decorators.cache import never_cache
 from django.utils.http import url_has_allowed_host_and_scheme
 from tenancy.entitlements import feature_enabled, tenant_feature_required
@@ -70,6 +88,7 @@ from .models import (
     RollCallNotification,
     RollCallCorrection,
     SchoolConfiguration,
+    STUDENT_ID_LAYOUT_CHOICES,
     ConfigurationAuditLog,
     StudentIDExport,
     MovementConcernReport,
@@ -136,6 +155,7 @@ from .permissions import (
     GATE_ROLES,
     EXEAT_ROLES,
     EXEAT_APPROVAL_ROLES,
+    EXEAT_OVERRIDE_ROLES,
     EXEAT_CREATE_ROLES,
     CONDUCT_ROLES,
     DISPUTE_ROLES,
@@ -143,9 +163,11 @@ from .permissions import (
     STUDENT_MANAGEMENT_ROLES,
     STUDENT_RECORD_ROLES,
     filter_queryset_by_house,
+    filter_queryset_by_roll_call_dormitory,
     filter_exeats_for_user,
     get_house_scope,
     get_gate_house_scope,
+    get_roll_call_dormitories,
 )
 from .services.student_progression import (
     promote_student_cohort,
@@ -191,6 +213,7 @@ from .services.student_import import (
 from .services.student_id import make_qr_data_uri
 from .services.public_student_pass import public_student_pass_state
 from .services.exeat_workflow import (
+    MAX_BULK_APPROVALS,
     approve_exeat,
     approve_with_override,
     cancel_exeat,
@@ -229,11 +252,7 @@ from .services.occupancy import (
 from .tasks import generate_student_id_export
 from .throttling import RateLimitUnavailable, client_ip, is_rate_limited
 
-STUDENT_ID_LAYOUTS = {
-    "classic": "Classic",
-    "crest": "Crest",
-    "modern": "Modern",
-}
+STUDENT_ID_LAYOUTS = dict(STUDENT_ID_LAYOUT_CHOICES)
 
 
 class StaffLoginView(auth_views.LoginView):
@@ -267,6 +286,16 @@ def paginate_queryset(queryset, request, page_parameter="page", per_page=10):
     query_parameters = request.GET.copy()
     query_parameters.pop(page_parameter, None)
     return page_obj, query_parameters.urlencode()
+
+
+def parse_uuid_parameter(value, label):
+    """Return a parsed UUID, or a 400 response for malformed user input."""
+    if value in (None, ""):
+        return None
+    try:
+        return uuid.UUID(str(value))
+    except (AttributeError, TypeError, ValueError):
+        return HttpResponseBadRequest(f"A valid {label} is required.")
 
 
 REPORT_PAGE_SIZE = 10
@@ -569,7 +598,9 @@ def exeat_list_view(request):
     query = request.GET.get("q", "").strip()
     exeat_type = request.GET.get("type", "").strip()
     status_filter = request.GET.get("status", "").strip()
-    house_id = request.GET.get("house", "").strip()
+    house_id = parse_uuid_parameter(request.GET.get("house"), "house")
+    if isinstance(house_id, HttpResponse):
+        return house_id
     now = timezone.now()
 
     exeats = (
@@ -744,6 +775,12 @@ def exeat_bulk_approve_view(request):
     Only routine (non-Emergency) requests that pass jurisdiction checks are approved.
     """
     exeat_ids = request.POST.getlist("exeat_ids")
+    if len(exeat_ids) > MAX_BULK_APPROVALS:
+        messages.error(
+            request,
+            f"Approve no more than {MAX_BULK_APPROVALS} requests at a time.",
+        )
+        return redirect("core:exeat_approvals")
     if not exeat_ids:
         messages.info(request, "No requests selected for bulk approval.")
         return redirect("core:exeat_approvals")
@@ -833,7 +870,9 @@ def exeat_approvals_hub_view(request):
       - house_id  : scope view to one house (driven by per-house chip bar)
     """
     query = request.GET.get("q", "").strip()
-    house_id = request.GET.get("house", "").strip()
+    house_id = parse_uuid_parameter(request.GET.get("house"), "house")
+    if isinstance(house_id, HttpResponse):
+        return house_id
     profile = get_user_profile(request.user)
     house_scope = (
         None
@@ -856,10 +895,7 @@ def exeat_approvals_hub_view(request):
 
     # Step 2: Optional house chip filter (Senior HM often works one house at a time)
     if house_id:
-        try:
-            exeats = exeats.filter(student__house_id=int(house_id))
-        except (ValueError, TypeError):
-            pass
+        exeats = exeats.filter(student__house_id=house_id)
 
     # Step 3: Optional free-text search (mirrors the register)
     if query and len(query) >= 2:
@@ -875,17 +911,18 @@ def exeat_approvals_hub_view(request):
     # tackle the longest-waiting queue items first.)
     exeats = exeats.order_by("created_at")
 
+    # Header statistics cover the full filtered queue; card rendering is bounded.
+    stats = get_exeat_queue_stats(exeats, request.user)
+    exeats_page, pagination_query = paginate_queryset(
+        exeats, request, per_page=25
+    )
+
     now = timezone.now()
-    for exeat in exeats:
+    for exeat in exeats_page:
         # High risk: departure scheduled in the past or within 2 hours
         exeat.is_high_risk = exeat.expected_departure <= now or (exeat.expected_departure - now).total_seconds() < 7200
         exeat.has_placement_gap = not exeat.student.house_id or not exeat.student.dormitory_id
-        ensure_required_confirmations(exeat)
         exeat.policy_evaluation = evaluate_exeat_policy(exeat)
-
-    # Step 5: Hub header stats (run aggregations against filtered queue so
-    # the KPI cards reflect the current subset the user is looking at)
-    stats = get_exeat_queue_stats(exeats, request.user)
 
     # Also pass current user's HM record so the "Signing off as" banner is accurate
     current_hm = getattr(request.user, "housemaster", None)
@@ -896,8 +933,10 @@ def exeat_approvals_hub_view(request):
     active_filters_count = sum(1 for v in [query, house_id] if v)
 
     context = {
-        "exeats": exeats,
-        "total_count": exeats.count(),
+        "exeats": exeats_page,
+        "exeats_page": exeats_page,
+        "pagination_query": pagination_query,
+        "total_count": exeats_page.paginator.count,
         "query": query,
         "selected_house": house_id,
         "active_filters_count": active_filters_count,
@@ -1692,10 +1731,10 @@ def student_rotate_public_token_view(request, student_pk):
 def _public_token_expiry():
     """Return the expiry timestamp for a freshly issued public QR token.
 
-    Returns ``None`` (never expires) when
-    ``STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS`` is zero or negative.
+    Returns ``None`` only when the setting is explicitly non-positive; production
+    settings reject that configuration.
     """
-    ttl_days = getattr(settings, "STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS", 0)
+    ttl_days = getattr(settings, "STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS", 180)
     if ttl_days and ttl_days > 0:
         return timezone.now() + timezone.timedelta(days=ttl_days)
     return None
@@ -1892,7 +1931,9 @@ def conduct_list_view(request):
     """
     query = request.GET.get("q", "").strip()
     severity = request.GET.get("severity", "").strip()
-    house_id = request.GET.get("house", "").strip()
+    house_id = parse_uuid_parameter(request.GET.get("house"), "house")
+    if isinstance(house_id, HttpResponse):
+        return house_id
     period = request.GET.get("period", "").strip()
     house_scope = get_house_scope(request.user)
 
@@ -2038,6 +2079,11 @@ def incident_create_view(request):
     """
     get_house_scope(request.user)
     selected_student_id = request.GET.get("student_id") or request.POST.get("student")
+    selected_student_id = parse_uuid_parameter(
+        selected_student_id, "student"
+    )
+    if isinstance(selected_student_id, HttpResponse):
+        return selected_student_id
     selected_student = None
 
     if selected_student_id:
@@ -2184,6 +2230,11 @@ def exeat_create_view(request):
     """
     house_scope = get_house_scope(request.user)
     selected_student_id = request.GET.get("student_id") or request.POST.get("student")
+    selected_student_id = parse_uuid_parameter(
+        selected_student_id, "student"
+    )
+    if isinstance(selected_student_id, HttpResponse):
+        return selected_student_id
     selected_student = None
 
     if selected_student_id:
@@ -2213,6 +2264,10 @@ def exeat_create_view(request):
             exeat.policy_evaluation = evaluate_exeat_policy(exeat)
             exeat.save(update_fields=["policy_evaluation"])
             guardian_link = issue_decision_link_for_request(exeat, request)
+            guardian_has_phone = bool(
+                exeat.student.guardian
+                and exeat.student.guardian.phone_number
+            )
             enqueue_exeat_event_sms(
                 exeat,
                 SMSDelivery.EventType.REQUESTED,
@@ -2251,6 +2306,13 @@ def exeat_create_view(request):
                 request,
                 f"Exeat Request {exeat.exeat_number} submitted for {exeat.student.full_name}.{routing_note}",
             )
+            if guardian_has_phone and guardian_link is None:
+                messages.warning(
+                    request,
+                    "No online guardian consent link could be generated. Contact "
+                    "the guardian or school directly about this request; use the "
+                    "verified public HTTPS school domain for future linked requests.",
+                )
             # Redirect to list so submitter sees their freshly-submitted PENDING entry,
             # alongside the rest of the register (not the dashboard).
             return redirect("core:exeat_list")
@@ -2655,6 +2717,10 @@ def exeat_action_view(request, pk, action):
       - 'reject': Reject request (scoped to assigned House or Senior Housemaster)
       - 'cancel': Void/cancel pass (scoped to assigned House or Senior Housemaster)
     """
+    if action not in {"departure", "return", "approve", "reject", "cancel"}:
+        messages.error(request, "Unknown exeat action.")
+        return redirect("core:dashboard")
+
     exeat = get_object_or_404(
         filter_exeats_for_user(
             request.user,
@@ -3199,17 +3265,18 @@ def global_search_view(request):
 @role_required(*ROLL_CALL_ROLES)
 @tenant_feature_required("roll_call")
 def roll_call_sessions_view(request):
-    """Render house-scoped roll-call sessions without gate-security data."""
-    house_scope = get_house_scope(request.user)
-    houses = (
-        House.objects.all()
-        .order_by("display_order", "name")
-        .prefetch_related("dormitories")
+    """Render roll-call sessions limited to the user's assigned dormitories."""
+    available_dormitories = filter_queryset_by_roll_call_dormitory(
+        request.user,
+        Dormitory.objects.select_related("house").order_by("house__name", "name"),
+        "pk",
     )
-    if house_scope is not None:
-        houses = houses.filter(pk=house_scope.pk)
+    houses = House.objects.filter(dormitories__in=available_dormitories).distinct()
+    houses = houses.order_by("display_order", "name").prefetch_related("dormitories")
 
-    selected_house_id = request.GET.get("house", "").strip()
+    selected_house_id = parse_uuid_parameter(request.GET.get("house"), "house")
+    if isinstance(selected_house_id, HttpResponse):
+        return selected_house_id
     selected_status = request.GET.get("session_status", "").strip()
     sessions_qs = (
         RollCallSession.objects.exclude(status=RollCallSession.Status.VOIDED)
@@ -3242,11 +3309,11 @@ def roll_call_sessions_view(request):
         .order_by("-date", "-created_at")
     )
 
-    if house_scope is not None:
-        selected_house_id = str(house_scope.pk)
-        sessions_qs = sessions_qs.filter(house_id=house_scope.pk)
-    elif selected_house_id:
+    if selected_house_id:
         sessions_qs = sessions_qs.filter(house_id=selected_house_id)
+    sessions_qs = filter_queryset_by_roll_call_dormitory(
+        request.user, sessions_qs
+    )
     if selected_status:
         sessions_qs = sessions_qs.filter(status=selected_status)
 
@@ -3262,10 +3329,10 @@ def roll_call_sessions_view(request):
         )
         .order_by("created_at")
     )
-    pending_follow_ups_qs = filter_queryset_by_house(
+    pending_follow_ups_qs = filter_queryset_by_roll_call_dormitory(
         request.user,
         pending_follow_ups_qs,
-        "entry__session__house_id",
+        "entry__session__dormitory_id",
     )
     if selected_house_id:
         pending_follow_ups_qs = pending_follow_ups_qs.filter(
@@ -3369,9 +3436,13 @@ def roll_call_sessions_view(request):
         "pagination_parameter": "entry_page",
         "selected_house": selected_house_id,
         "selected_status": selected_status,
-        "can_view_all_houses": house_scope is None,
-        "user_house_scope": house_scope,
+        "can_view_all_houses": get_roll_call_dormitories(request.user) is None,
         "can_delete_session": can_delete_session,
+        "available_roll_call_dormitories": available_dormitories,
+        "can_manage_roll_call_staff": bool(
+            profile
+            and profile.role == StaffRole.SENIOR_HOUSEMASTER
+        ),
     }
 
     if request.htmx:
@@ -3538,6 +3609,14 @@ def gate_security_view(request):
             student__house_id=house_scope.pk
         )
     awaiting_departure_count = awaiting_departures.count()
+    gate_departure_window_open = in_allowed_exeat_window(now)
+    ready_for_exit = awaiting_departures.filter(
+        expected_departure__lte=now,
+        expected_return__gt=now,
+    )
+    if not gate_departure_window_open:
+        ready_for_exit = ready_for_exit.filter(is_emergency_override=True)
+    ready_for_exit_count = ready_for_exit.count()
     awaiting_departures_page, awaiting_departures_query = paginate_queryset(
         awaiting_departures, request, page_parameter="awaiting_page"
     )
@@ -3557,7 +3636,10 @@ def gate_security_view(request):
         "awaiting_departures": awaiting_departures_page,
         "awaiting_departures_page": awaiting_departures_page,
         "awaiting_departure_count": awaiting_departure_count,
+        "ready_for_exit_count": ready_for_exit_count,
         "awaiting_departures_query": awaiting_departures_query,
+        "gate_departure_window_open": gate_departure_window_open,
+        "gate_departure_window": exeat_window_label(),
         "current_time": now,
         "current_academic_year": current_academic_year,
         "academic_year_departures": academic_year_departures,
@@ -3576,24 +3658,26 @@ def gate_security_view(request):
 @role_required(*ROLL_CALL_ROLES)
 @tenant_feature_required("roll_call")
 def roll_call_create_session_view(request):
-    """Starts a new Roll Call muster session for a House and populates boarders."""
+    """Starts a new roll call for one authorized dormitory."""
     if request.method == "POST":
-        house_id = request.POST.get("house")
-        dormitory_id = request.POST.get("dormitory") or None
+        dormitory_id = parse_uuid_parameter(
+            request.POST.get("dormitory"), "dormitory"
+        )
+        if isinstance(dormitory_id, HttpResponse):
+            return dormitory_id
         session_type = request.POST.get(
             "session_type", RollCallSession.SessionType.EVENING
         )
         notes = request.POST.get("notes", "").strip()
-
-        house = get_object_or_404(
-            filter_queryset_by_house(request.user, House.objects.all(), "pk"),
-            pk=house_id,
+        dormitory = get_object_or_404(
+            filter_queryset_by_roll_call_dormitory(
+                request.user,
+                Dormitory.objects.select_related("house"),
+                "pk",
+            ),
+            pk=dormitory_id,
         )
-        dormitory = (
-            get_object_or_404(Dormitory, pk=dormitory_id, house=house)
-            if dormitory_id
-            else None
-        )
+        house = dormitory.house
 
         # Determine conducting staff
         conducted_by = None
@@ -3622,7 +3706,8 @@ def roll_call_create_session_view(request):
         else:
             messages.success(
                 request,
-                f"Muster started for {session.house.name}: {session.total_students} boarders loaded into roster.",
+                f"Roll call started for {session.dormitory.name} "
+                f"({session.house.name}): {session.total_students} boarders loaded.",
             )
         return redirect(f"{reverse('core:roll_call_sessions')}?session_id={session.id}")
 
@@ -3645,7 +3730,7 @@ def roll_call_delete_session_view(request, session_pk):
             Q(created_by=request.user)
             | Q(created_by__isnull=True, conducted_by__user=request.user)
         )
-    sessions = filter_queryset_by_house(request.user, sessions, "house_id")
+    sessions = filter_queryset_by_roll_call_dormitory(request.user, sessions)
     session = get_object_or_404(sessions, pk=session_pk)
     try:
         voided = void_roll_call_session(session, actor=request.user)
@@ -3684,8 +3769,8 @@ def roll_call_notification_read_view(request, notification_pk):
 def roll_call_complete_session_view(request, session_pk):
     """Marks a roll call session as completed."""
     session = get_object_or_404(
-        filter_queryset_by_house(
-            request.user, RollCallSession.objects.all(), "house_id"
+        filter_queryset_by_roll_call_dormitory(
+            request.user, RollCallSession.objects.all()
         ),
         pk=session_pk,
     )
@@ -3717,8 +3802,8 @@ def roll_call_complete_session_view(request, session_pk):
 def roll_call_mark_all_present_view(request, session_pk):
     """Bulk action marks unmarked and eligible absent students PRESENT."""
     session = get_object_or_404(
-        filter_queryset_by_house(
-            request.user, RollCallSession.objects.all(), "house_id"
+        filter_queryset_by_roll_call_dormitory(
+            request.user, RollCallSession.objects.all()
         ),
         pk=session_pk,
     )
@@ -3756,7 +3841,7 @@ def _roll_call_mark_cache_key(request, entry_pk):
 def roll_call_update_entry_view(request, entry_pk):
     """HTMX inline status update for an individual student attendance entry."""
     entry = get_object_or_404(
-        filter_queryset_by_house(
+        filter_queryset_by_roll_call_dormitory(
             request.user,
             RollCallEntry.objects.select_related(
                 "session", "student", "student__house", "student__dormitory"
@@ -3776,7 +3861,7 @@ def roll_call_update_entry_view(request, entry_pk):
                     to_attr="latest_absence_follow_ups",
                 ),
             ),
-            "session__house_id",
+            "session__dormitory_id",
         ),
         pk=entry_pk,
     )
@@ -3928,14 +4013,14 @@ def roll_call_update_entry_view(request, entry_pk):
 def roll_call_resolve_absence_follow_up_view(request, follow_up_pk):
     """Resolve a pending absence without treating it as misconduct by default."""
     follow_up = get_object_or_404(
-        filter_queryset_by_house(
+        filter_queryset_by_roll_call_dormitory(
             request.user,
             RollCallAbsenceFollowUp.objects.select_related(
                 "entry__session",
                 "entry__student",
                 "entry__session__house",
             ),
-            "entry__session__house_id",
+            "entry__session__dormitory_id",
         ),
         pk=follow_up_pk,
     )
@@ -4193,25 +4278,22 @@ def gate_verify_pass_view(request):
         else:
             now = timezone.now()
             token_candidates = []
-            try:
-                parsed_uuid = None
-                for part in q.replace('/', ' ').replace('?', ' ').replace('=', ' ').split():
-                    try:
-                        parsed_uuid = uuid.UUID(part)
-                        break
-                    except ValueError:
-                        pass
-                if parsed_uuid:
-                    token_student = Student.objects.filter(public_token=parsed_uuid).first()
-                    if token_student:
-                        token_candidates = list(
-                            queryset.filter(
-                                student=token_student,
-                                status=Exeat.Status.APPROVED,
-                            ).exclude(movement__actual_return__isnull=False)
-                        )
-            except Exception:
-                token_candidates = []
+            parsed_uuid = None
+            for part in q.replace('/', ' ').replace('?', ' ').replace('=', ' ').split():
+                try:
+                    parsed_uuid = uuid.UUID(part)
+                    break
+                except ValueError:
+                    pass
+            if parsed_uuid:
+                token_student = Student.objects.filter(public_token=parsed_uuid).first()
+                if token_student:
+                    token_candidates = list(
+                        queryset.filter(
+                            student=token_student,
+                            status=Exeat.Status.APPROVED,
+                        ).exclude(movement__actual_return__isnull=False)
+                    )
 
             candidates = token_candidates or list(
                 queryset.filter(
@@ -4393,9 +4475,14 @@ def scheduled_report_emails_view(request):
     if request.method == "POST":
         action = request.POST.get("action", "subscribe")
         if action == "deactivate":
+            subscription_id = parse_uuid_parameter(
+                request.POST.get("subscription_id"), "subscription"
+            )
+            if isinstance(subscription_id, HttpResponse):
+                return subscription_id
             subscription = get_object_or_404(
                 ScheduledReportEmail,
-                pk=request.POST.get("subscription_id"),
+                pk=subscription_id,
                 user=request.user,
             )
             subscription.is_active = False
@@ -4714,7 +4801,7 @@ def _sms_error_text(error):
 
 @login_required
 @role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
-@tenant_feature_required("advanced_reports")
+@tenant_feature_required("sms_dispatch")
 def group_sms_view(request):
     """Compose guardian group messages and review campaign approvals."""
     action = request.POST.get("action", "preview")
@@ -4749,9 +4836,14 @@ def group_sms_view(request):
         return redirect("core:group_sms")
     if request.method == "POST":
         if action in ("approve", "reject"):
+            campaign_id = parse_uuid_parameter(
+                request.POST.get("campaign_id"), "campaign"
+            )
+            if isinstance(campaign_id, HttpResponse):
+                return campaign_id
             campaign = get_object_or_404(
                 GroupSMSCampaign,
-                pk=request.POST.get("campaign_id"),
+                pk=campaign_id,
             )
             try:
                 decide_group_sms_campaign(
@@ -4774,9 +4866,14 @@ def group_sms_view(request):
             return redirect("core:group_sms")
 
         if action == "review":
+            campaign_id = parse_uuid_parameter(
+                request.POST.get("campaign_id"), "campaign"
+            )
+            if isinstance(campaign_id, HttpResponse):
+                return campaign_id
             campaign = get_object_or_404(
                 GroupSMSCampaign,
-                pk=request.POST.get("campaign_id"),
+                pk=campaign_id,
             )
             try:
                 decide_emergency_sms_review(
@@ -4896,7 +4993,12 @@ def sms_opt_out_view(request):
     if request.method == "POST":
         action = request.POST.get("action", "record")
         if action == "revoke":
-            entry = get_object_or_404(SMSOptOut, pk=request.POST.get("opt_out_id"))
+            opt_out_id = parse_uuid_parameter(
+                request.POST.get("opt_out_id"), "opt-out record"
+            )
+            if isinstance(opt_out_id, HttpResponse):
+                return opt_out_id
+            entry = get_object_or_404(SMSOptOut, pk=opt_out_id)
             try:
                 revoke_opt_out(phone_number=entry.phone_number, actor=request.user)
             except ValidationError as error:
@@ -5037,8 +5139,13 @@ def configuration_hub_view(request):
     staff_accounts = (
         get_user_model()
         .objects.select_related("profile")
+        .prefetch_related("profile__roll_call_dormitories")
         .filter(is_staff=True)
         .order_by("username")
+    )
+    config_staff_form = StaffAccountForm()
+    config_staff_form.fields["roll_call_dormitories"].queryset = (
+        Dormitory.objects.select_related("house").order_by("house__name", "name")
     )
     academic_periods, _ = paginate_queryset(
         AcademicPeriod.objects.select_related("academic_year", "academic_term").order_by("-start_date"),
@@ -5135,7 +5242,7 @@ def configuration_hub_view(request):
         "config_dormitory_form": DormitoryForm(),
         "config_room_form": DormitoryRoomForm(),
         "config_classgroup_form": ClassGroupForm(),
-        "config_staff_form": StaffAccountForm(),
+        "config_staff_form": config_staff_form,
         "config_operational_form": OperationalSettingsForm(instance=get_operational_settings()),
         "config_school_identity_form": SchoolIdentityForm(instance=SchoolConfiguration.get_solo()),
         "config_capacity_exception_form": DormitoryCapacityExceptionForm(),
@@ -5167,6 +5274,137 @@ def configuration_hub_view(request):
             context,
         )
     return render(request, "core/config/hub.html", context)
+
+
+def _save_staff_account(request, data, user=None):
+        user_model = get_user_model()
+        if user is None:
+            user = user_model(
+                username=data["username"],
+                first_name=data["first_name"],
+                last_name=data["last_name"],
+                email=data["email"],
+            )
+        user.username = data["username"]
+        user.first_name = data["first_name"]
+        user.last_name = data["last_name"]
+        user.email = data["email"]
+        user.is_staff = True
+        user.is_active = data["is_active"]
+        if data["password"]:
+            user.set_password(data["password"])
+        elif user._state.adding:
+            user.set_unusable_password()
+        user.save()
+
+        profile, _created = UserProfile.objects.get_or_create(user=user)
+        profile.role = data["role"]
+        profile.phone_number = data["phone_number"]
+        profile.save(
+            update_fields=[
+                "role",
+                "phone_number",
+                "updated_at",
+            ]
+        )
+        profile.roll_call_dormitories.set(data["roll_call_dormitories"])
+        ConfigurationAuditLog.objects.create(
+            actor=request.user,
+            event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
+            description=f"Staff account updated: {user.get_full_name() or user.username}.",
+            details={
+                "user_id": str(user.pk),
+                "role": data["role"],
+                "roll_call_dormitory_ids": [
+                    str(dormitory.pk)
+                    for dormitory in data["roll_call_dormitories"]
+                ],
+                "entity": "staff",
+            },
+        )
+        return user
+
+
+@login_required
+@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@require_http_methods(["GET", "POST"])
+def roll_call_staff_accounts_view(request):
+        """Let senior housemasters manage only house staff roll-call assignments."""
+        profile = get_user_profile(request.user)
+        is_admin = request.user.is_superuser or (
+            profile is not None and profile.role == StaffRole.ADMIN
+        )
+        allowed_roles = (
+            StaffRole.choices
+            if is_admin
+            else (
+                (StaffRole.HOUSEMASTER, StaffRole.HOUSEMASTER.label),
+                (StaffRole.HOUSE_TUTOR, StaffRole.HOUSE_TUTOR.label),
+            )
+        )
+        staff_accounts = (
+            get_user_model()
+            .objects.select_related("profile")
+            .prefetch_related("profile__roll_call_dormitories")
+            .filter(
+                is_staff=True,
+                profile__role__in=(StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR),
+            )
+            .order_by("username")
+        )
+        edit_id = request.GET.get("edit")
+        editing_user = (
+            get_object_or_404(staff_accounts, pk=edit_id) if edit_id else None
+        )
+
+        initial = None
+        if editing_user is not None:
+            initial = {
+                "username": editing_user.username,
+                "first_name": editing_user.first_name,
+                "last_name": editing_user.last_name,
+                "email": editing_user.email,
+                "phone_number": editing_user.profile.phone_number,
+                "role": editing_user.profile.role,
+                "roll_call_dormitories": (
+                    editing_user.profile.roll_call_dormitories.all()
+                ),
+                "is_active": editing_user.is_active,
+            }
+        elif not is_admin:
+            initial = {
+                "role": StaffRole.HOUSEMASTER,
+                "is_active": True,
+            }
+
+        dormitory_queryset = Dormitory.objects.select_related("house").order_by(
+            "house__name", "name"
+        )
+        form = StaffAccountForm(
+            request.POST or None,
+            initial=initial,
+        )
+        form.fields["roll_call_dormitories"].queryset = dormitory_queryset
+        form.fields["role"].choices = allowed_roles
+
+        if request.method == "POST" and form.is_valid():
+            data = form.cleaned_data
+            if editing_user is None and not data["password"]:
+                form.add_error("password", "Add a starting password for the new account.")
+            else:
+                _save_staff_account(request, data, user=editing_user)
+                messages.success(request, "Staff account saved.")
+                return redirect("core:roll_call_staff_accounts")
+
+        return render(
+            request,
+            "core/config/roll_call_staff.html",
+            {
+                "form": form,
+                "staff_accounts": staff_accounts,
+                "editing_user": editing_user,
+            },
+        )
 
 
 @login_required
@@ -5315,6 +5553,7 @@ def save_configuration_entity_view(request, entity, entity_id=None):
 
     if entity == "staff":
         form = StaffAccountForm(request.POST)
+        form.fields["roll_call_dormitories"].queryset = Dormitory.objects.all()
         if not form.is_valid():
             for error in form.non_field_errors():
                 messages.error(request, error)
@@ -5324,41 +5563,14 @@ def save_configuration_entity_view(request, entity, entity_id=None):
             return redirect("core:configuration")
 
         data = form.cleaned_data
-        user_model = get_user_model()
         user = None
         if entity_id:
-            user = get_object_or_404(user_model, pk=entity_id)
+            user = get_object_or_404(get_user_model(), pk=entity_id)
         else:
             if not data["password"]:
                 messages.error(request, "Add a starting password for the new staff account.")
                 return redirect("core:configuration")
-            user = user_model(
-                username=data["username"],
-                first_name=data["first_name"],
-                last_name=data["last_name"],
-                email=data["email"],
-            )
-        user.username = data["username"]
-        user.first_name = data["first_name"]
-        user.last_name = data["last_name"]
-        user.email = data["email"]
-        user.is_staff = True
-        user.is_active = data["is_active"]
-        if data["password"]:
-            user.set_password(data["password"])
-        elif entity_id is None:
-            user.set_unusable_password()
-        user.save()
-        profile, _created = UserProfile.objects.get_or_create(user=user)
-        profile.role = data["role"]
-        profile.phone_number = data["phone_number"]
-        profile.save(update_fields=["role", "phone_number", "updated_at"])
-        ConfigurationAuditLog.objects.create(
-            actor=request.user,
-            event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
-            description=f"Staff account updated: {user.get_full_name() or user.username}.",
-            details={"user_id": str(user.pk), "role": data["role"], "entity": "staff"},
-        )
+        _save_staff_account(request, data, user=user)
         messages.success(request, "Staff account saved.")
         return redirect("core:configuration")
 
@@ -5598,7 +5810,7 @@ def create_student_id_export_view(request):
         school_configuration.student_id_default_format,
     ).strip().upper()
 
-    if layout not in {"classic", "crest", "modern"}:
+    if layout not in STUDENT_ID_LAYOUTS:
         messages.error(request, "Choose a supported student ID card layout.")
         return redirect("core:configuration")
     if image_format not in {
@@ -5721,7 +5933,7 @@ def exeat_reschedule_view(request, pk):
 
 
 @login_required
-@role_required(*EXEAT_APPROVAL_ROLES)
+@role_required(*EXEAT_OVERRIDE_ROLES)
 @require_http_methods(["GET", "POST"])
 @tenant_feature_required("exeat_gate")
 def exeat_override_view(request, pk):
@@ -5977,14 +6189,14 @@ def late_return_incident_resolve_view(request, incident_pk):
 @require_http_methods(["GET", "POST"])
 def roll_call_correction_request_view(request, entry_pk):
     entry = get_object_or_404(
-        filter_queryset_by_house(
+        filter_queryset_by_roll_call_dormitory(
             request.user,
             RollCallEntry.objects.select_related(
                 "session",
                 "student",
                 "student__house",
             ),
-            "session__house_id",
+            "session__dormitory_id",
         ),
         pk=entry_pk,
     )
@@ -6046,10 +6258,10 @@ def roll_call_corrections_view(request):
         "requested_by",
         "reviewed_by",
     )
-    corrections = filter_queryset_by_house(
+    corrections = filter_queryset_by_roll_call_dormitory(
         request.user,
         corrections,
-        "entry__session__house_id",
+        "entry__session__dormitory_id",
     )
     return render(
         request,
@@ -6080,10 +6292,10 @@ def roll_call_correction_review_view(request, correction_pk):
         "requested_by",
         "reviewed_by",
     )
-    corrections = filter_queryset_by_house(
+    corrections = filter_queryset_by_roll_call_dormitory(
         request.user,
         corrections,
-        "entry__session__house_id",
+        "entry__session__dormitory_id",
     )
     correction = get_object_or_404(corrections, pk=correction_pk)
     profile = get_user_profile(request.user)
@@ -6273,15 +6485,62 @@ def notification_read_view(request, notification_pk):
     if notification.read_at is None:
         notification.read_at = timezone.now()
         notification.save(update_fields=["read_at", "updated_at"])
-    if notification.url:
+    if notification.url and url_has_allowed_host_and_scheme(
+        notification.url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
         return redirect(notification.url)
     return redirect("core:notifications")
 
 
-@login_required
-@role_required(*DISPUTE_ROLES)
-def dispute_cases_view(request):
-    """List formal disputes, scoped to the user's house where applicable."""
+def _dispute_case_form(request):
+    form = DisputeCaseForm(request.POST or None)
+    form.fields["student"].queryset = filter_queryset_by_house(
+        request.user,
+        Student.objects.filter(
+            status__in=ACTIVE_ENROLLMENT_STATUSES,
+        ),
+        "house_id",
+    )
+    exeats = filter_exeats_for_user(
+        request.user,
+        Exeat.objects.select_related("student"),
+    )
+    roll_calls = filter_queryset_by_house(
+        request.user,
+        RollCallEntry.objects.select_related("student", "session"),
+        "session__house_id",
+    )
+    selected_student = None
+    if request.method == "POST":
+        try:
+            selected_student = form.fields["student"].to_python(
+                request.POST.get("student")
+            )
+        except ValidationError:
+            pass
+    form.fields["exeat"].queryset = (
+        exeats.filter(student=selected_student)
+        if selected_student
+        else exeats.none()
+    )
+    form.fields["exeat"].widget.attrs["data-exeats-url"] = reverse(
+        "core:dispute_exeats"
+    )
+    form.fields["roll_call_entry"].queryset = (
+        roll_calls.filter(student=selected_student)
+        if selected_student
+        else roll_calls.none()
+    )
+    form.fields["roll_call_entry"].widget.attrs["data-entries-url"] = reverse(
+        "core:dispute_roll_call_entries"
+    )
+    return form
+
+
+def _render_dispute_cases(request, *, form=None, open_modal=False):
+    """Render the register and its create dialog with consistent house scope."""
     disputes = DisputeCase.objects.select_related(
         "student",
         "student__house",
@@ -6312,31 +6571,29 @@ def dispute_cases_view(request):
             "disputes": disputes[:200],
             "status_filter": status_filter,
             "open_count": open_count,
+            "form": form if form is not None else _dispute_case_form(request),
+            "open_dispute_modal": open_modal,
+            "include_supporting_record": (
+                request.POST.get("include_supporting_record") == "1"
+            ),
+            "dispute_modal_action": f"{reverse('core:dispute_create')}?modal=1",
         },
     )
 
 
 @login_required
 @role_required(*DISPUTE_ROLES)
+def dispute_cases_view(request):
+    """List formal disputes, scoped to the user's house where applicable."""
+    return _render_dispute_cases(request)
+
+
+@login_required
+@role_required(*DISPUTE_ROLES)
 @require_http_methods(["GET", "POST"])
 def dispute_create_view(request):
-    form = DisputeCaseForm(request.POST or None)
-    form.fields["student"].queryset = filter_queryset_by_house(
-        request.user,
-        Student.objects.filter(
-            status__in=ACTIVE_ENROLLMENT_STATUSES,
-        ),
-        "house_id",
-    )
-    form.fields["exeat"].queryset = filter_exeats_for_user(
-        request.user,
-        Exeat.objects.select_related("student"),
-    )
-    form.fields["roll_call_entry"].queryset = filter_queryset_by_house(
-        request.user,
-        RollCallEntry.objects.select_related("student", "session"),
-        "session__house_id",
-    )
+    form = _dispute_case_form(request)
+    modal_requested = request.GET.get("modal") == "1"
     if request.method == "POST" and form.is_valid():
         try:
             dispute = open_dispute(
@@ -6355,10 +6612,114 @@ def dispute_create_view(request):
                 f"Dispute {dispute.reference} recorded for independent review.",
             )
             return redirect("core:dispute_detail", pk=dispute.pk)
+    if modal_requested:
+        return _render_dispute_cases(
+            request,
+            form=form,
+            open_modal=True,
+        )
     return render(
         request,
         "core/operations/dispute_create.html",
-        {"form": form},
+        {
+            "form": form,
+            "include_supporting_record": (
+                request.POST.get("include_supporting_record") == "1"
+            ),
+        },
+    )
+
+
+@login_required
+@role_required(*DISPUTE_ROLES)
+@require_GET
+def dispute_roll_call_entries_view(request):
+    raw_student_id = request.GET.get("student")
+    if not raw_student_id:
+        return JsonResponse({"error": "Choose a student first."}, status=400)
+    try:
+        student_pk = Student._meta.pk.to_python(raw_student_id)
+    except (TypeError, ValueError, ValidationError):
+        return JsonResponse({"error": "Choose a valid student."}, status=400)
+    student = (
+        filter_queryset_by_house(
+            request.user,
+            Student.objects.filter(status__in=ACTIVE_ENROLLMENT_STATUSES),
+            "house_id",
+        )
+        .filter(pk=student_pk)
+        .first()
+    )
+    if student is None:
+        return JsonResponse(
+            {"error": "Student is not available for roll-call selection."},
+            status=404,
+        )
+    entries = filter_queryset_by_house(
+        request.user,
+        RollCallEntry.objects.filter(student=student).select_related("session"),
+        "session__house_id",
+    )
+    return JsonResponse(
+        {
+            "results": [
+                {
+                    "id": str(entry.pk),
+                    "text": (
+                        f"{entry.session.get_session_type_display()} · "
+                        f"{entry.session.date:%d %b %Y} · "
+                        f"{entry.get_status_display()}"
+                    ),
+                }
+                for entry in entries
+            ]
+        }
+    )
+
+
+@login_required
+@role_required(*DISPUTE_ROLES)
+@require_GET
+def dispute_exeats_view(request):
+    raw_student_id = request.GET.get("student")
+    if not raw_student_id:
+        return JsonResponse({"error": "Choose a student first."}, status=400)
+    try:
+        student_pk = Student._meta.pk.to_python(raw_student_id)
+    except (TypeError, ValueError, ValidationError):
+        return JsonResponse({"error": "Choose a valid student."}, status=400)
+    student = (
+        filter_queryset_by_house(
+            request.user,
+            Student.objects.filter(status__in=ACTIVE_ENROLLMENT_STATUSES),
+            "house_id",
+        )
+        .filter(pk=student_pk)
+        .first()
+    )
+    if student is None:
+        return JsonResponse(
+            {"error": "Student is not available for exeat selection."},
+            status=404,
+        )
+    exeats = filter_exeats_for_user(
+        request.user,
+        Exeat.objects.filter(student=student),
+    )
+    return JsonResponse(
+        {
+            "results": [
+                {
+                    "id": str(exeat.pk),
+                    "text": (
+                        f"{exeat.exeat_number} · "
+                        f"{exeat.get_exeat_type_display()} · "
+                        f"{exeat.get_status_display()}"
+                    ),
+                }
+                for exeat in exeats
+            ]
+        }
     )
 
 

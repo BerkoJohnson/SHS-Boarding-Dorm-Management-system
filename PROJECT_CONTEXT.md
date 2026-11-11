@@ -6,7 +6,7 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-10
+**Last updated:** 2026-11-11
 
 ## Repository
 
@@ -50,10 +50,38 @@ Do not use this as a second task plan or copy unrelated task details into it.
   configuration form is used for a simple name/contact update, those defaults stay
   optional and preserve the existing singleton values instead of forcing a full
   resubmission of the card layout and file-format choices.
+- `STUDENT_ID_LAYOUT_CHOICES` in `core/models.py` owns available layouts used by the
+  school default and API; `templates/core/students/id_card.html` renders the preview,
+  while `core/services/student_id_images.py` renders matching bulk-export images.
+  Add new styles to both renderers and preserve CR80 dimensions and QR behavior.
+- **Verified 2026-11-11:** the focused student-card, export API, and card metadata
+  tests passed (25 tests) against an isolated PostgreSQL test database. Django's
+  system check and `makemigrations --check --dry-run core` completed; the check
+  reports the existing disabled-background-jobs warning.
 - Notification timing uses the existing singleton `OperationalSettings`; dormitory
   exceptions reuse `DormitoryCapacityException`; conduct categories use
   `DisciplinaryCode`; staff role text remains a visible plain-language role guide
   until permission descriptions are formalized.
+- Roll-call corrections navigation belongs beside “New Roll Call” on the
+  `templates/core/operations/roll_call.html` page, not in the sidebar. Its
+  `can_manage_roll_call_corrections` context flag is limited to Admin,
+  Senior Housemaster, and superuser roles; retain separate existing endpoint
+  authorization and disputes visibility.
+- `templates/base.html` groups Dispute Cases and Late Returns directly under
+  “Exeats & Movement”; each link retains its separate `can_view_disputes` or
+  `can_view_late_returns` visibility and route.
+- Dispute creation is available in a native dialog from
+  `templates/core/operations/disputes.html`; the direct
+  `core:dispute_create` route remains available. The shared dispute form partial
+  provides name/admission-number filtering;
+  `core:dispute_roll_call_entries` and `core:dispute_exeats` return only
+  house-authorized records for the selected active student. The selected
+  category controls the visible primary evidence selector, and an explicit
+  supporting-record checkbox reveals the other selector (or both for "Other").
+  Keep the form querysets and cross-student validation aligned with these
+  endpoints. The inline controller uses the repository's CSP nonce pattern to
+  avoid a dev-server static-finder refresh requirement.
+  Focused web coverage is in `core.test_full_p1.DisputeWorkflowTests`.
 
 ## Working-tree and test cautions
 
@@ -72,6 +100,20 @@ Do not use this as a second task plan or copy unrelated task details into it.
   `core.tests.ExeatCreateViewTests` with `schoolsystem.settings.test`; isolate the
   test database before running it where other sessions may be active.
 
+## Background jobs
+
+- `schoolsystem/settings/base.py` defaults `BACKGROUND_JOBS_ENABLED` to false.
+  `schoolsystem/settings/development.py` explicitly permits a loopback Redis broker
+  through `CELERY_ALLOW_LOOPBACK_BROKER`; production settings do not, so production
+  still requires a reachable non-loopback broker.
+- Local scheduled jobs require `BACKGROUND_JOBS_ENABLED=True`, Redis, one Celery
+  worker, and one Beat scheduler. Check for existing processes before launching
+  services; multiple Beat schedulers may dispatch duplicate work. Windows worker
+  commands use the `solo` pool; see README §8.4.
+- **Verified 2026-11-11:** the development system check passed, all 9 tests in
+  `core.test_deployment_checks` passed without database setup, Redis responded to
+  PING, and the refreshed worker/Beat started against the local broker.
+
 ## Neon production migrations
 
 | File | Existing responsibility / preserve |
@@ -87,7 +129,7 @@ Do not use this as a second task plan or copy unrelated task details into it.
 | File | Existing responsibility / preserve |
 |---|---|
 | `templates/core/exeats/create.html` | Create-request form, student search/selection, leave details and approval messaging. UI simplified on 2026-11-05 to one column and one “Submit for approval” action. |
-| `templates/core/exeats/detail.html` | Exeat review and printable pass; retain status-dependent actions, consent/audit details, gate records, and print behavior. The screen presents student, leave-plan, and gate-activity sections in that order. |
+| `templates/core/exeats/detail.html` | Exeat review and compact printable pass; retain status-dependent actions, consent/audit details, gate records, and print behavior. Approval policy checks are shown only while pending; the slip presents student, leave-plan, and gate-activity sections in that order. |
 | `core/views.py` — `exeat_create_view` | Saves a submitted request as pending, sends request notification, and does not create gate movement at submission. |
 | `core/forms.py` — `ExeatRequestForm` | Request fields, boarding-student validation, date-order validation, and server-side coercion to pending. |
 | `core/tests.py` — `ExeatCreateViewTests` | Create-page, student search, valid pending submission, and day-student rejection integration coverage. UI assertions updated with the 2026-11-05 simplification. |
@@ -110,17 +152,39 @@ a legacy-POST compatibility case in `core/forms.py`: bound requests that submit
 `exeat_type` without `category` now resolve the matching active category before
 validation. Django check and migration checks are clean; 26 create/night-window
 tests and 20 exeat API lifecycle tests pass.
+- `core/services/exeat_policy.py` treats term/semester calendar spans as context,
+  not restricted periods; explicit instructional, examination, holiday, and
+  other-restriction periods still participate in exeat policy evaluation.
+  `core.test_exeat_policy` covers a normal term and an overlapping examination
+  period.
+**Verified 2026-11-11:** the approved, pending, and rejected exeat detail-page
+tests passed against an isolated PostgreSQL test database. Issued-pass pages no
+longer show pending academic checks; the printable slip uses the current pass
+state and a compact student, schedule, gate-log, and signature layout.
 
 ## Exeat consent, attribution, and unresolved passes
 
 - Guardian decisions are consent only; they never issue a pass. A rejected guardian
   decision blocks ordinary approval in `Exeat.clean()` and a database check
   constraint, with the documented emergency-override exception.
+- Guardian consent remains optional for ordinary approval; no answer does not block
+  the Housemaster decision, while a recorded rejection still does. Consent links use
+  the verified public HTTPS tenant domain (or a secure public host in single-school
+  mode); local/insecure origins do not get a link, and the staff create flow warns
+  when a guardian number exists but no public link could be issued.
 - `core/services/guardian_decisions.py` locks the Exeat row during answers. The
   token digest remains stored after an answer so the used-link page can report that
   it was answered; `guardian_decision` prevents replay. Decision links go only to
   the primary guardian number; alternate and secondary recipients are directed to
   the primary guardian or school.
+- `core/services/late_returns.py` and `core/tasks.py` send one in-app
+  `EXEAT_REVIEW` notification to the Housemaster when an approved pass is overdue
+  without a recorded departure or reconciliation. This is a movement check only:
+  it does not open a late-return incident or message guardians until departure is
+  confirmed.
+- The exeat create form's “Save on this device” action uses browser storage; its
+  adjacent note clarifies that the draft stays in the current browser and is not
+  submitted until the staff member chooses Submit.
 - Exeat approver and decision-actor name snapshots preserve attribution after
   linked HouseMaster/user deletion. Migration `0052` backfills from historical user
   fields (migration-state user models do not provide model methods) and refuses to
@@ -136,6 +200,10 @@ tests and 20 exeat API lifecycle tests pass.
   `"Approve"` assertion after guardian wording changed; the updated test passed in
   isolation. The approvals-hub no-nested-forms test passed. `manage.py check`,
   `makemigrations --check --dry-run`, and `git diff --check` passed.
+  **Verified 2026-11-11:** 23 focused guardian-link, optional-consent, unresolved
+  departure follow-up, and exeat-form tests passed against the isolated
+  `shs_scratch7_settings` database. Django's system check and `git diff --check`
+  passed; the test run did not send SMS.
 
 ## Exeat night-window enforcement
 
@@ -161,6 +229,21 @@ tests and 20 exeat API lifecycle tests pass.
 - **Verified 2026-11-06:** `manage.py test core.test_exeat_name_snapshot_migration
   --settings=schoolsystem.settings.test --noinput` passed (3 tests; `SimpleTestCase`,
   no test database required).
+
+## Gate terminal workflow and responsive view
+
+- `core.views.gate_security_view` keeps the full approved-awaiting-exit list, while
+  `ready_for_exit_count` counts only passes within their scheduled interval and the
+  configured departure window; emergency overrides remain eligible outside hours.
+- `templates/core/operations/partials/gate_terminal_body.html` provides responsive
+  cards for narrow screens and semantic tables for wider screens. The terminal badge
+  distinguishes movement-logging authorization from browser camera support.
+- `static/js/gate_scanner.js` gates camera startup on `window.isSecureContext` and
+  media-device support; localhost subdomains are handled by the browser's secure-
+  context policy rather than a hostname allowlist.
+- Focused regression coverage is in `core.tests.RollCallAndGateTests` for readiness
+  counts, gate-duty messaging, pass lookup, and departure/return recording. Run
+  database tests only with a unique isolated test database per `task_plan.md` §6.
 
 ## Conduct actor-name snapshots
 
@@ -201,6 +284,37 @@ byte-identical to the same run at detached HEAD `0d3dcc9`, so not caused by this
 `core.test_full_p1 core.test_mobile_hardening core.test_student_records core.test_calendar_parent_progression
 core.test_exeat_decision_lock core.test_exeat_approvals_hub_roles core.test_academic_year_activation
 core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clean.
+
+## Dormitory-scoped roll calls
+
+- `UserProfile.roll_call_dormitories` is the house-staff roll-call allowlist.
+  Staff may be assigned one or more dormitories; Admin and Senior Housemaster
+  retain school-wide access. Dormitory gender remains block data, not an access
+  or session selector.
+- New web and API sessions require one selected dormitory and provision only
+  that block's active boarders. `RollCallSession.gender` remains a nullable
+  snapshot for historical/API compatibility; old house-wide sessions remain
+  visible only to school-wide staff.
+- `core.permissions.filter_queryset_by_roll_call_dormitory()` scopes session
+  lists, entry actions, follow-ups, corrections, and session creation. API
+  session starts require `dormitory_id`; `house_id` is optional and must match
+  that dormitory.
+- The dedicated Roll Call Staff page and Configuration hub both assign
+  dormitories. Migration `0067_roll_call_dormitory_scope` transfers existing
+  gender assignments to matching dormitories in the user's assigned house and
+  preserves explicit HouseMaster dormitory assignments.
+- `core/test_roll_call_dormitory_scope.py`, `core.api.tests.test_roll_call`,
+  configuration/authentication tests cover one-block rosters, multi-dormitory
+  assignments, server-side scope enforcement, and staff account administration.
+- House-staff roll-call fixtures must assign `profile.roll_call_dormitories` and
+  create dormitory-backed sessions; legacy sessions without a dormitory are
+  intentionally visible only to school-wide staff.
+- **Verified 2026-11-11:** 53 focused tests across roll-call APIs, correction
+  APIs, session voiding, staff account deletion, duplicate-session handling,
+  and dormitory scope passed against the isolated PostgreSQL test database.
+- A separate `core.api.tests.test_meta.BootstrapTests.test_reference_includes_workflow_choices_for_house_staff`
+  still fails: the disciplinary-code response contains eight rows while the
+  test expects only its one newly created row; this is outside roll-call scope.
 
 ## Frontend event contract (shipped htmx build)
 
@@ -592,3 +706,47 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
 - `stitch_design_references/STITCH_PROMPT.txt` is the copy-ready Google Stitch
   prompt. It starts with a role/action matrix and distinguishes API-backed
   permissions for each staff role.
+
+## Critical pilot-audit fixes
+
+- `Exeat.clean()` applies student eligibility and initial schedule validation
+  only when creating a pass. Existing passes must remain transitionable after
+  a student becomes completed or changes to day residency. Schedule edits must
+  go through `reschedule_exeat()`, which still checks chronological order and
+  the configured school-hour window.
+- `core/checks.py` rejects a database host containing `pooler` with
+  `core.E005` whenever `TENANCY_ENABLED=True`; single-school mode is unaffected.
+- Focused regressions are in `core.test_exeat_lifecycle` and
+  `core.test_deployment_checks`. Run the lifecycle tests only against a uniquely
+  named isolated PostgreSQL test database as described in `task_plan.md` §6.
+- `core.services.exeat_workflow.MAX_BULK_APPROVALS` is the shared 100-item cap
+  for web and API bulk approvals. The quick-action view reports unknown actions,
+  gate QR lookup no longer hides database errors, and notification redirects are
+  restricted to the current host.
+- Tenant roster/setup commands resolve active tenants through
+  `tenancy.management.commands._school_setup.get_active_tenant`. The legacy
+  `import_roster` command requires `--yes` outside an interactive terminal.
+- Gate, approval, and SMS pages share an offline warning; marked POST forms lock
+  after submission while preserving the clicked button's name/value. HTMX search
+  controls expose request indicators.
+- `/healthz` performs a bounded PostgreSQL readiness query and returns 503 when
+  the database is unavailable; readiness behavior is covered in
+  `core.test_deployment_checks.ReadinessViewTests`.
+- Production requires an SMTP backend, valid `DJANGO_ADMINS`, and an explicit
+  `SERVER_EMAIL`; the Render checklist and `tenancy.test_production_settings`
+  cover the required environment contract.
+- **Verified 2026-11-11:** the 109-test remediation selection had two stale
+  tenant-error-message assertions; after updating them, both passed in isolation
+  (the other 107 passed in the selection). Separate runs passed 65 gate/SMS page
+  tests, 11 readiness/tenant-guard tests, and 4 runtime/production-settings
+  tests. `npm run test:js` passed (18 tests), Tailwind build,
+  `manage.py check`, `makemigrations --check --dry-run`, Python compilation,
+  and `git diff --check` passed. The system check's `core.W003` warning is
+  expected while background jobs remain disabled.
+- **Not verifiable from this checkout:** P-46 requires inspecting a live
+  provisioned tenant schema. Backup/restore drills, production secret rotation
+  and coordinated history cleanup, provider registration, and pilot operations
+  remain operator tasks.
+- The audit's credential-exposure response remains an operational action:
+  rotate any affected database credentials and coordinate remote history
+  cleanup before relying on a history rewrite alone.

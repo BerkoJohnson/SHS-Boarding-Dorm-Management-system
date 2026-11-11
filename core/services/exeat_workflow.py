@@ -22,7 +22,11 @@ from core.models import (
 )
 from core.services.guardian_decisions import guardian_rejected
 from core.services.exeat_policy import evaluate_exeat_policy
+from core.services.exeat_times import in_allowed_exeat_window, night_window_message
 from core.services.sms import enqueue_exeat_event_sms
+
+
+MAX_BULK_APPROVALS = 100
 
 
 def _display_name(user):
@@ -165,6 +169,10 @@ def reschedule_exeat(exeat, *, new_departure, new_return, reason, actor):
         raise ValueError("A reconciled pass cannot be rescheduled.")
     if new_return <= new_departure:
         raise ValueError("The new return time must be after the new departure time.")
+    if not locked.is_emergency_override and any(
+        not in_allowed_exeat_window(value) for value in (new_departure, new_return)
+    ):
+        raise ValueError(night_window_message())
 
     previous = {
         "expected_departure": locked.expected_departure,

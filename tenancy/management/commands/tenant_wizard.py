@@ -959,7 +959,10 @@ class Command(BaseCommand):
                 stdout=self.stdout,
                 style=self.style,
             )
-            value = ask("New limit (use 0 for unlimited SMS)", style=self.style)
+            value = ask(
+                "New limit (0 blocks usage; leave unset for unlimited SMS)",
+                style=self.style,
+            )
             args.append(f"--set-limit={key}={value}")
             if not confirm(f"Set {key} to {value} for '{schema}'?", style=self.style):
                 raise CommandError("Limit change cancelled.")

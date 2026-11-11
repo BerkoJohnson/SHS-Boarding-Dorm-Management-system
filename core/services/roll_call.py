@@ -12,6 +12,7 @@ from core.models import (
     Student,
     House,
     Dormitory,
+    DORMITORY_GENDER_BY_STUDENT_GENDER,
     HouseMaster,
     AcademicTerm,
     AuditEvent,
@@ -44,12 +45,14 @@ def create_roll_call_session(
     conducted_by: Optional[HouseMaster] = None,
     created_by=None,
     dormitory: Optional[Dormitory] = None,
+    gender: Optional[str] = None,
     academic_term: Optional[AcademicTerm] = None,
     notes: Optional[str] = None,
 ) -> RollCallSession:
     """
-    Creates a new RollCallSession and automatically provisions RollCallEntry records
-    for all boarding students enrolled in the target House or Dormitory block.
+    Creates a new RollCallSession and provisions entries for active boarders in
+    the selected dormitory. The optional gender-only path remains for legacy
+    internal callers; web and API creation always require one dormitory.
 
     Students start UNMARKED unless an active, unreturned gate exeat automatically
     reconciles them as ON_EXEAT.
@@ -60,6 +63,8 @@ def create_roll_call_session(
         inspection_date: Date of inspection (defaults to current date).
         conducted_by: HouseMaster conducting the muster.
         dormitory: Optional specific Dormitory block filter.
+        gender: Dormitory gender included in the roster. A gender is inferred only
+            when the selected dormitory or all current boarders make it unambiguous.
         academic_term: Current academic term (falls back to active term).
         notes: Optional session notes.
 
@@ -69,6 +74,43 @@ def create_roll_call_session(
     _require_roll_call_entitlement()
     if inspection_date is None:
         inspection_date = timezone.localdate()
+
+    if gender is None and dormitory is not None:
+        gender = dormitory.gender
+    if gender is None:
+        active_boarder_genders = set(
+            Student.objects.exclude(
+                status=Student.EnrollmentStatus.COMPLETED
+            )
+            .filter(
+                house=house,
+                residency=Student.ResidencyStatus.BOARDING,
+            )
+            .values_list("gender", flat=True)
+        )
+        gender_map = {
+            student_gender: dormitory_gender
+            for student_gender, dormitory_gender
+            in DORMITORY_GENDER_BY_STUDENT_GENDER.items()
+        }
+        matching_genders = {
+            gender_map[student_gender]
+            for student_gender in active_boarder_genders
+            if student_gender in gender_map
+        }
+        if len(matching_genders) != 1:
+            raise ValidationError(
+                {"gender": "Select Boys or Girls before starting roll call."}
+            )
+        gender = matching_genders.pop()
+    if gender not in Dormitory.GenderBlock.values:
+        raise ValidationError(
+            {"gender": "Select Boys or Girls before starting roll call."}
+        )
+    if dormitory is not None and dormitory.gender != gender:
+        raise ValidationError(
+            {"gender": "The selected dormitory belongs to a different gender."}
+        )
 
     if academic_term is None:
         from core.services.calendar_guard import get_active_academic_term
@@ -86,6 +128,7 @@ def create_roll_call_session(
             .filter(
                 house=house,
                 dormitory=dormitory,
+                gender=gender,
                 session_type=session_type,
                 date=inspection_date,
                 status=RollCallSession.Status.IN_PROGRESS,
@@ -123,6 +166,7 @@ def create_roll_call_session(
         session = RollCallSession.objects.create(
             house=house,
             dormitory=dormitory,
+            gender=gender,
             academic_term=academic_term,
             session_type=session_type,
             date=inspection_date,
@@ -139,6 +183,12 @@ def create_roll_call_session(
             house=house,
             residency=Student.ResidencyStatus.BOARDING,
         )
+        student_gender = {
+            dormitory_gender: student_gender
+            for student_gender, dormitory_gender
+            in DORMITORY_GENDER_BY_STUDENT_GENDER.items()
+        }[gender]
+        students_qs = students_qs.filter(gender=student_gender)
         if dormitory:
             students_qs = students_qs.filter(dormitory=dormitory)
 

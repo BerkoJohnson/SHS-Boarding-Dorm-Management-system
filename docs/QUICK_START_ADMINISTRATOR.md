@@ -18,6 +18,9 @@ workflows.
 
 - Operational timings and escalation thresholds are in **Escalation Settings**.
   Changes are configuration-audited.
+- Assign each roll-call staff account one or more specific dormitories when
+  creating or editing the account. Staff can choose among assigned dormitories,
+  but each roll call covers only one selected dormitory.
 - Do not add or edit exeats, movements, completed roll calls, corrections,
   reviews, or disputes in Django admin. Those screens are read-only; use the
   workflow pages.

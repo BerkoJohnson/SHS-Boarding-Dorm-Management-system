@@ -257,6 +257,24 @@
         font-size: 16px;
       }
     }
+    @media print {
+      #main-navigation,
+      #main-navigation + button,
+      .skip-link,
+      .app-sidebar,
+      header {
+        display: none !important;
+      }
+      body {
+        display: block !important;
+        overflow: visible !important;
+        background: #fff !important;
+      }
+      body > div,
+      main {
+        overflow: visible !important;
+      }
+    }
   </style>
   {% block extra_head %}{% endblock %}
 </head>
@@ -285,7 +303,7 @@
   {% include "components/toasts.html" %}
 
   <!-- COLLAPSIBLE UTILITY SIDEBAR -->
-  <aside id="main-navigation" class="app-sidebar bg-[#0b1120] text-slate-300 flex flex-col transition-all duration-300 ease-in-out z-40 shrink-0 border-r border-slate-800/80 select-none shadow-xl w-60"
+  <aside id="main-navigation" class="app-sidebar bg-[#0b1120] text-slate-300 flex flex-col transition-all duration-300 ease-in-out z-40 shrink-0 border-r border-slate-800/80 select-none shadow-xl w-60 print:hidden"
          :class="{'w-16': sidebarCollapsed, 'w-60': !sidebarCollapsed, 'mobile-open': mobileNavOpen}">
     
     <!-- Top Branding & Collapse Toggle Header -->
@@ -395,6 +413,41 @@
       </a>
       {% endif %}
 
+      {% if can_view_disputes or can_view_late_returns %}
+      <div role="group" aria-label="Exeat follow-ups" class="ml-3 border-l border-slate-800/80 pl-1">
+        {% if can_view_disputes %}
+        <a href="{% url 'core:dispute_cases' %}"
+           aria-label="Dispute Cases"
+           title="Dispute Cases"
+           {% if current_url_name in 'dispute_cases dispute_create dispute_detail' %}aria-current="page"{% endif %}
+           class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name in 'dispute_cases dispute_create dispute_detail' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
+          {% if current_url_name in 'dispute_cases dispute_create dispute_detail' %}
+            <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+          {% endif %}
+          <svg class="h-4 w-4 shrink-0 {% if current_url_name in 'dispute_cases dispute_create dispute_detail' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>
+          </svg>
+          <span x-show="!sidebarCollapsed" class="truncate">Dispute Cases</span>
+        </a>
+        {% endif %}
+        {% if can_view_late_returns %}
+        <a href="{% url 'core:late_return_incidents' %}"
+           aria-label="Late Returns"
+           title="Late Returns"
+           {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}aria-current="page"{% endif %}
+           class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
+          {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}
+            <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+          {% endif %}
+          <svg class="h-4 w-4 shrink-0 {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+          </svg>
+          <span x-show="!sidebarCollapsed" class="truncate">Late Returns</span>
+        </a>
+        {% endif %}
+      </div>
+      {% endif %}
+
       <!-- Conduct & Discipline -->
       {% if can_view_conduct %}
       <a href="{% url 'core:conduct_list' %}" 
@@ -495,22 +548,6 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Reports & Stats</span>
-      </a>
-      {% endif %}
-
-      <!-- Operational Follow-ups -->
-      {% if can_view_late_returns %}
-      <div class="pt-2 pb-1">
-        <div class="h-px bg-slate-800/60 mx-1"></div>
-      </div>
-      <a href="{% url 'core:late_return_incidents' %}"
-         {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}aria-current="page"{% endif %}
-         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all relative {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
-        {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}
-          <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
-        {% endif %}
-        <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-        <span x-show="!sidebarCollapsed" class="truncate">Late Returns</span>
       </a>
       {% endif %}
 
@@ -663,14 +700,14 @@
           x-cloak
           x-transition.opacity
           @click="mobileNavOpen = false"
-          class="fixed inset-0 z-40 bg-slate-950/50 md:hidden"
+          class="fixed inset-0 z-40 bg-slate-950/50 md:hidden print:hidden"
           aria-label="Close navigation menu"></button>
 
   <!-- MAIN VIEWPORT CONTAINER -->
   <div class="flex-1 flex flex-col min-w-0 overflow-hidden bg-slate-100/90">
     
     <!-- TOP COMMAND BAR (Matches Mockup Header) -->
-    <header class="min-h-14 bg-white border-b border-slate-200/90 px-2.5 sm:px-5 py-1.5 sm:py-0 flex flex-wrap items-center gap-1.5 sm:gap-3 shrink-0 shadow-xs z-30">
+    <header class="min-h-14 bg-white border-b border-slate-200/90 px-2.5 sm:px-5 py-1.5 sm:py-0 flex flex-wrap items-center gap-1.5 sm:gap-3 shrink-0 shadow-xs z-30 print:hidden">
       <button type="button"
               @click="sidebarCollapsed = false; mobileNavOpen = true"
               class="md:hidden w-11 h-11 shrink-0 flex items-center justify-center text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg"

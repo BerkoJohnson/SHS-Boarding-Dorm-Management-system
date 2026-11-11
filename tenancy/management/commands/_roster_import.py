@@ -12,7 +12,11 @@ from core.services.student_import import (
 )
 
 from ._guided import launch_guided
-from ._school_setup import tenant_context, validate_tenant_mode
+from ._school_setup import (
+    get_active_tenant,
+    tenant_context,
+    validate_tenant_mode,
+)
 
 
 class TenantRosterImportCommand(BaseCommand):
@@ -120,14 +124,7 @@ class TenantRosterImportCommand(BaseCommand):
         file_path = Path(options["file_path"])
 
         if schema:
-            school_label = f"school '{schema}'"
-            # Resolve the tenant before opening the file so a typo cannot lead
-            # to validation against the wrong school.
-            from tenancy.models import Tenant
-
-            tenant = Tenant.objects.filter(schema_name=schema).first()
-            if tenant is None:
-                raise CommandError(f"Tenant schema '{schema}' was not found.")
+            tenant = get_active_tenant(schema)
             school_label = f"school '{tenant.name}' ({tenant.schema_name})"
         else:
             school_label = "the single-school database"

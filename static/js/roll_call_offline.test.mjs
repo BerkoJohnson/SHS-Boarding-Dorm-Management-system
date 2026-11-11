@@ -23,7 +23,7 @@ function makeClassList() {
 function loadScript({ includeRandomUUID = true, failStorageWrites = false } = {}) {
   const listeners = new Map();
   const storage = new Map();
-  const windowEvents = [];
+  const toastEvents = [];
   const fetchCalls = [];
   const target = { id: `entry-row-${ENTRY_ID}`, classList: makeClassList() };
   let fetchHandler = () => {
@@ -32,6 +32,9 @@ function loadScript({ includeRandomUUID = true, failStorageWrites = false } = {}
 
   const sandbox = {
     document: {
+      body: {
+        dispatchEvent: (event) => toastEvents.push(event),
+      },
       addEventListener: (type, handler) => {
         if (!listeners.has(type)) listeners.set(type, []);
         listeners.get(type).push(handler);
@@ -69,7 +72,6 @@ function loadScript({ includeRandomUUID = true, failStorageWrites = false } = {}
   }
   sandbox.window = {
     addEventListener: sandbox.document.addEventListener,
-    dispatchEvent: (event) => windowEvents.push(event),
   };
   sandbox.globalThis = sandbox;
 
@@ -92,7 +94,7 @@ function loadScript({ includeRandomUUID = true, failStorageWrites = false } = {}
     storage,
     target,
     listeners,
-    windowEvents,
+    toastEvents,
     fetchCalls,
     isOnline: () => vm.runInContext("navigator.onLine", sandbox),
     setOnline: (online) => {
@@ -104,7 +106,7 @@ function loadScript({ includeRandomUUID = true, failStorageWrites = false } = {}
   };
 }
 
-function networkErrorDetail(action = ENTRY_URL, status = "Present") {
+function networkErrorDetail(action = ENTRY_URL, status = "Present", entryId = ENTRY_ID) {
   return {
     ctx: {
       sourceElement: { id: "entry-form" },
@@ -114,7 +116,7 @@ function networkErrorDetail(action = ENTRY_URL, status = "Present") {
         headers: {},
         body: new URLSearchParams(status ? { status } : {}),
       },
-      target: { id: `entry-row-${ENTRY_ID}`, classList: makeClassList() },
+      target: { id: `entry-row-${entryId}`, classList: makeClassList() },
       status: "error: TypeError: Failed to fetch",
     },
     error: new TypeError("Failed to fetch"),
@@ -160,6 +162,21 @@ describe("roll call offline queue", () => {
     assert.equal(saved[0].status, "Absent");
   });
 
+  it("replaces a queued mark in place without changing its queue priority", () => {
+    const secondId = "second-entry";
+    const { dispatch, queue } = env;
+
+    dispatch("htmx:error", networkErrorDetail(ENTRY_URL, "Present", ENTRY_ID));
+    dispatch(
+      "htmx:error",
+      networkErrorDetail(`/operations/roll-call/entry/${secondId}/`, "Present", secondId),
+    );
+    dispatch("htmx:error", networkErrorDetail(ENTRY_URL, "Absent", ENTRY_ID));
+
+    assert.deepEqual(queue().map((item) => item.entryId), [ENTRY_ID, secondId]);
+    assert.equal(queue()[0].status, "Absent");
+  });
+
   it("creates an idempotency key when crypto.randomUUID is unavailable", () => {
     env = loadScript({ includeRandomUUID: false });
 
@@ -169,8 +186,8 @@ describe("roll call offline queue", () => {
     assert.match(env.queue()[0].idempotencyKey, /^offline-/);
   });
 
-  it("keeps a mark queued when a replay receives a non-success response", async () => {
-    const { dispatch, queue, setOnline, setFetchHandler, dispatchOnline, fetchCalls } = env;
+  it("drops a mark rejected by the server and surfaces the failure", async () => {
+    const { dispatch, queue, setOnline, setFetchHandler, fetchCalls } = env;
     dispatch("htmx:error", networkErrorDetail());
     setFetchHandler(async () => ({ ok: false, status: 409 }));
     setOnline(true);
@@ -179,11 +196,12 @@ describe("roll call offline queue", () => {
     await new Promise((resolve) => setImmediate(resolve));
 
     assert.equal(fetchCalls.length, 1);
-    assert.equal(queue().length, 1);
+    assert.equal(queue().length, 0);
+    assert.ok(env.toastEvents.some((event) => event.detail.message.includes("could not be synced")));
   });
 
   it("clears a mark only after a successful replay", async () => {
-    const { dispatch, queue, setOnline, setFetchHandler, dispatchOnline, fetchCalls } = env;
+    const { dispatch, queue, setOnline, setFetchHandler, fetchCalls } = env;
     dispatch("htmx:error", networkErrorDetail());
     setFetchHandler(async () => ({ ok: true, status: 200 }));
     setOnline(true);
@@ -198,16 +216,45 @@ describe("roll call offline queue", () => {
   it("announces local queue storage failures to the user", () => {
     env = loadScript({ failStorageWrites: true });
 
-    env.dispatch("htmx:error", networkErrorDetail());
+    const detail = networkErrorDetail();
+    env.dispatch("htmx:error", detail);
 
     assert.ok(
-      env.windowEvents.some(
+      env.toastEvents.some(
         (event) =>
           event.type === "showToast" &&
           event.detail.level === "error" &&
           event.detail.message.includes("could not be saved"),
       ),
     );
+    assert.equal(detail.ctx.target.classList.added.length, 0);
+  });
+
+  it("drops a server-rejected mark after three attempts and alerts the officer", async () => {
+    env.dispatch("htmx:error", networkErrorDetail());
+    env.setOnline(true);
+    env.setFetchHandler(async () => ({ ok: false, status: 500 }));
+
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await env.dispatchOnline();
+    }
+
+    assert.equal(env.queue().length, 0);
+    assert.ok(env.toastEvents.some((event) => event.detail.message.includes("repeated attempts")));
+  });
+
+  it("does not replay marks older than the roll-call session window", async () => {
+    env.dispatch("htmx:error", networkErrorDetail());
+    const queued = env.queue();
+    queued[0].timestamp = Date.now() - 60 * 60 * 1000 - 1;
+    env.storage.set("eden_roll_call_offline_queue", JSON.stringify(queued));
+    env.setOnline(true);
+
+    await env.dispatchOnline();
+
+    assert.equal(env.fetchCalls.length, 0);
+    assert.equal(env.queue().length, 0);
+    assert.ok(env.toastEvents.some((event) => event.detail.message.includes("stale")));
   });
 
   it("ignores network errors from requests that are not attendance marks", () => {

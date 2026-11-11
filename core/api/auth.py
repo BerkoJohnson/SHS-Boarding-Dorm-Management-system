@@ -113,7 +113,21 @@ def capabilities(user):
         "roll_call": is_admin or role in ROLL_CALL_ROLES,
         "conduct": is_admin or role in CONDUCT_ROLES,
         "reports": is_admin or role in REPORT_ROLES,
-        "configuration": is_admin or role in ADMIN_ROLES,
+        "configuration": is_admin,
+        "roll_call_dormitory_ids": (
+            None
+            if user.is_superuser or role in ADMIN_ROLES
+            else (
+                [
+                    str(dormitory_id)
+                    for dormitory_id in profile.roll_call_dormitories.values_list(
+                        "pk", flat=True
+                    )
+                ]
+                if profile
+                else []
+            )
+        ),
         "public_directory": True,
     }
 

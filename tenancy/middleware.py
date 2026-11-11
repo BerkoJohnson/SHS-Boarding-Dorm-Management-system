@@ -24,8 +24,10 @@ from .models import Domain, normalize_domain
 
 logger = logging.getLogger(__name__)
 
-# Paths that bypass tenant resolution for health checks and platform probes.
-HEALTH_CHECK_PATHS = frozenset({"/healthz", "/healthz/", "/live", "/live/"})
+# Liveness is answered without touching the database. Readiness is delegated to
+# the URL view in the public schema so it can verify PostgreSQL before routing.
+LIVENESS_PATHS = frozenset({"/live", "/live/"})
+READINESS_PATHS = frozenset({"/healthz", "/healthz/"})
 
 # The mobile API requires machine-readable tenant-resolution failures. Web
 # routes keep their existing HTML 404 behaviour.
@@ -60,8 +62,8 @@ class VerifiedDomainRoutingMiddleware:
       when downstream views raise unhandled exceptions, preventing
       connection-pool contamination with persistent connections
       (``CONN_MAX_AGE``).
-    * Bypasses tenant resolution for health-check paths (``/healthz``,
-      ``/live``) so that cloud probes (Render, ALB) can reach the service
+    * Bypasses tenant resolution for liveness and readiness probes so cloud
+      probes can reach the service before any school domain is configured
       without a ``Domain`` record.
     * Correctly parses IPv6 bracket notation (e.g. ``[::1]:8000``)
       instead of splitting on ``:`` and producing garbage.
@@ -82,8 +84,10 @@ class VerifiedDomainRoutingMiddleware:
         is_api = request.path.startswith(API_PATH_PREFIX)
 
         # Bypass tenant resolution for health-check probes.
-        if request.path in HEALTH_CHECK_PATHS:
+        if request.path in LIVENESS_PATHS:
             return JsonResponse({"status": "ok"})
+        if request.path in READINESS_PATHS:
+            return self.get_response(request)
 
         try:
             host = self._extract_hostname(request)
@@ -99,10 +103,8 @@ class VerifiedDomainRoutingMiddleware:
                 "No active school is configured for this hostname."
             ) from error
 
-        # Platform admin domain: return a lightweight JSON status response
-        # without forwarding through the full Django pipeline.  The public
-        # schema may not have auth/sessions/core tables on clean multi-tenant
-        # deployments, so we avoid calling get_response(request) here.
+        # A platform hostname is not an authorization boundary. Until a
+        # platform-admin authentication surface exists, treat it as unknown.
         platform_admin_domain = getattr(
             settings, "PLATFORM_ADMIN_DOMAIN", None
         )
@@ -110,21 +112,11 @@ class VerifiedDomainRoutingMiddleware:
             if is_api:
                 return _api_error(
                     request,
-                    code="platform_api_unavailable",
-                    message="The mobile API is served from each school's own hostname.",
+                    code="tenant_not_found",
+                    message="No active school is configured for this hostname.",
                     status=404,
                 )
-            tenant_count = Domain.objects.values("tenant").distinct().count()
-            return JsonResponse({
-                "status": "ok",
-                "platform": "eden-multi-tenant",
-                "tenant_count": tenant_count,
-                "message": (
-                    "Platform admin endpoint. Use management commands "
-                    "(provision_school, set_school_status, add_school_domain) "
-                    "for tenant operations."
-                ),
-            })
+            raise Http404("No active school is configured for this hostname.")
 
         # Public marketing website host: serve the public URLconf from the
         # public schema. Marketing pages therefore cannot reach any school's

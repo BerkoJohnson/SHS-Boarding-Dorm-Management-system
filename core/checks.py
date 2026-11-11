@@ -4,6 +4,8 @@ The Render staging blueprint intentionally does not deploy a Celery worker or
 Beat. That is safe only when the deployment knows which features are dormant.
 These checks make the trade-off visible during ``manage.py check`` and deploys.
 """
+from ipaddress import ip_address
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.checks import Error, Warning, register
@@ -11,8 +13,33 @@ from django.core.checks import Error, Warning, register
 
 @register()
 def background_jobs_check(app_configs, **kwargs):
-    """Warn when scheduled work is disabled and reject an SMS misconfiguration."""
+    """Warn when jobs are disabled and reject unsafe broker or SMS settings."""
     if getattr(settings, "BACKGROUND_JOBS_ENABLED", True):
+        broker_url = str(getattr(settings, "CELERY_BROKER_URL", "") or "")
+        try:
+            hostname = urlsplit(broker_url).hostname
+        except ValueError:
+            hostname = None
+        is_loopback = hostname == "localhost"
+        if hostname:
+            try:
+                is_loopback = is_loopback or ip_address(hostname).is_loopback
+            except ValueError:
+                pass
+        if not hostname or (
+            is_loopback
+            and not getattr(settings, "CELERY_ALLOW_LOOPBACK_BROKER", False)
+        ):
+            return [
+                Error(
+                    "Background jobs are enabled but the Celery broker URL is missing, invalid, or points to loopback.",
+                    hint=(
+                        "Set REDIS_URL to the reachable shared broker URL on the "
+                        "web, worker, and Beat services."
+                    ),
+                    id="core.E006",
+                )
+            ]
         return []
 
     messages = [
@@ -41,3 +68,27 @@ def background_jobs_check(app_configs, **kwargs):
             )
         )
     return messages
+
+
+@register()
+def tenant_database_host_check(app_configs, **kwargs):
+    """Reject transaction-pooled hosts when schema-based tenancy is enabled."""
+    if not getattr(settings, "TENANCY_ENABLED", False):
+        return []
+
+    database_host = str(
+        settings.DATABASES.get("default", {}).get("HOST", "")
+    ).lower()
+    if "pooler" not in database_host:
+        return []
+
+    return [
+        Error(
+            "Schema-based tenancy cannot use a transaction-pooled database host.",
+            hint=(
+                "Set the default database HOST to the provider's direct/session "
+                "endpoint before enabling TENANCY_ENABLED."
+            ),
+            id="core.E005",
+        )
+    ]

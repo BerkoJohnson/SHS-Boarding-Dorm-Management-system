@@ -7,6 +7,8 @@ from django.utils import timezone
 from core.models import (
     AuditEvent,
     Exeat,
+    ExeatMovement,
+    ExeatReconciliation,
     HouseMaster,
     LateReturnIncident,
     StaffNotification,
@@ -118,6 +120,48 @@ def notify_missed_return(exeat, *, detected_at=None):
             f"{exeat.student.full_name} ({exeat.exeat_number}) was expected back "
             f"at {timezone.localtime(exeat.expected_return):%d %b %Y, %H:%M}. "
             "Contact the guardian and confirm the student's location."
+        ),
+        url=url,
+    )
+    return True
+
+
+@transaction.atomic
+def notify_unconfirmed_departure(exeat, *, detected_at=None):
+    """Ask the Housemaster to resolve an overdue pass without gate departure."""
+    detected_at = detected_at or timezone.now()
+    if not exeat.expected_return or detected_at < exeat.expected_return:
+        return False
+    if exeat.status != Exeat.Status.APPROVED:
+        return False
+    if ExeatMovement.objects.filter(
+        exeat_id=exeat.pk,
+        actual_departure__isnull=False,
+    ).exists() or ExeatReconciliation.objects.filter(exeat_id=exeat.pk).exists():
+        return False
+
+    owner = _house_owner(exeat)
+    if owner is None or owner.user_id is None:
+        return False
+    url = reverse("core:exeat_detail", args=[exeat.pk])
+    title = "Approved pass has no recorded departure"
+    if StaffNotification.objects.filter(
+        user=owner.user,
+        kind=StaffNotification.Kind.EXEAT_REVIEW,
+        url=url,
+        title=title,
+    ).exists():
+        return False
+    StaffNotification.objects.create(
+        user=owner.user,
+        kind=StaffNotification.Kind.EXEAT_REVIEW,
+        title=title,
+        message=(
+            f"{exeat.student.full_name} ({exeat.exeat_number}) was expected "
+            f"back at {timezone.localtime(exeat.expected_return):%d %b %Y, %H:%M}, "
+            "but no gate departure is recorded. Confirm whether the pass was "
+            "used and reconcile the movement if needed. No guardian late-return "
+            "message was sent because departure is unconfirmed."
         ),
         url=url,
     )

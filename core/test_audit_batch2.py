@@ -374,6 +374,7 @@ class RollCallUniqueConstraintBatch2Tests(TestCase):
         return {
             "house": self.f.house,
             "dormitory": session.dormitory,
+            "gender": session.gender,
             "session_type": session.session_type,
             "date": session.date,
             "status": RollCallSession.Status.IN_PROGRESS,

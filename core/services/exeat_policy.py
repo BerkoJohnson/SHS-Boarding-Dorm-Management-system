@@ -99,6 +99,11 @@ def evaluate_exeat_policy(exeat):
     conflicts = []
     has_restricted_conflict = False
     for period in periods.order_by("start_date", "name"):
+        if period.period_type in {
+            AcademicPeriod.PeriodType.TERM,
+            AcademicPeriod.PeriodType.SEMESTER,
+        }:
+            continue
         conflicts.append(
             {
                 "id": str(period.pk),

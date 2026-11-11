@@ -5,13 +5,23 @@
 
 (function() {
     const QUEUE_KEY = "eden_roll_call_offline_queue";
+    const MAX_SERVER_ATTEMPTS = 3;
+    const STALE_AFTER_MS = 60 * 60 * 1000;
 
     function getQueue() {
         try {
-            return JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
+            const queue = JSON.parse(localStorage.getItem(QUEUE_KEY) || "[]");
+            return Array.isArray(queue) ? queue : [];
         } catch (e) {
             return [];
         }
+    }
+
+    function showQueueError(message) {
+        document.body.dispatchEvent(new CustomEvent("showToast", {
+            detail: { level: "error", message },
+            bubbles: true,
+        }));
     }
 
     function saveQueue(queue) {
@@ -21,32 +31,33 @@
             return true;
         } catch (e) {
             console.error("Failed to save to localStorage:", e);
-            window.dispatchEvent(new CustomEvent("showToast", {
-                detail: {
-                    level: "error",
-                    message: "Attendance marks could not be saved offline. Keep this page open and retry.",
-                },
-            }));
+            showQueueError(
+                "Attendance marks could not be saved offline. Keep this page open and retry."
+            );
             return false;
         }
     }
 
     function enqueueMark(url, status, entryId) {
         const queue = getQueue();
-        // Remove existing queued mark for this same entry if present (latest wins)
-        const filtered = queue.filter(item => item.entryId !== entryId);
-        filtered.push({
+        const index = queue.findIndex(item => item.entryId === entryId);
+        const previous = index >= 0 ? queue[index] : null;
+        const mark = {
             url: url,
             status: status,
             entryId: entryId,
-            // Stable across retries so the server can collapse replays of this
-            // exact mark into a single application.
             idempotencyKey: typeof crypto !== "undefined" && crypto.randomUUID
                 ? crypto.randomUUID()
                 : `offline-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-            timestamp: Date.now()
-        });
-        saveQueue(filtered);
+            timestamp: Date.now(),
+            attempts: previous ? previous.attempts || 0 : 0,
+        };
+        if (index >= 0) {
+            queue[index] = mark;
+        } else {
+            queue.push(mark);
+        }
+        return saveQueue(queue);
     }
 
     function updateSyncIndicator() {
@@ -89,14 +100,14 @@
             `;
             const retryBtn = document.getElementById("force-roll-call-sync-btn");
             if (retryBtn) {
-                retryBtn.onclick = flushQueue;
+                retryBtn.onclick = () => flushQueue({ force: true });
             }
         }
     }
 
-    async function flushQueue() {
+    async function flushQueue({ force = false } = {}) {
         const queue = getQueue();
-        if (queue.length === 0 || !navigator.onLine) return;
+        if (queue.length === 0 || (!force && !navigator.onLine)) return;
 
         let csrfToken = "";
         const csrfTokenEl = document.querySelector("[name=csrfmiddlewaretoken]") || 
@@ -110,7 +121,13 @@
         }
 
         const remaining = [];
+        let expiredCount = 0;
+        let failedCount = 0;
         for (const item of queue) {
+            if (Date.now() - item.timestamp > STALE_AFTER_MS) {
+                expiredCount += 1;
+                continue;
+            }
             try {
                 const formData = new FormData();
                 formData.append("status", item.status);
@@ -127,14 +144,33 @@
                 });
 
                 if (!response.ok) {
-                    remaining.push(item);
+                    if (response.status >= 400 && response.status < 500) {
+                        failedCount += 1;
+                        continue;
+                    }
+                    const attempts = (item.attempts || 0) + 1;
+                    if (attempts < MAX_SERVER_ATTEMPTS) {
+                        remaining.push({ ...item, attempts });
+                    } else {
+                        failedCount += 1;
+                    }
                 }
             } catch (err) {
                 remaining.push(item);
             }
         }
 
-        saveQueue(remaining);
+        if (!saveQueue(remaining)) return;
+        if (expiredCount > 0) {
+            showQueueError(
+                `${expiredCount} stale attendance mark(s) were not synced. Verify the roll-call register.`
+            );
+        }
+        if (failedCount > 0) {
+            showQueueError(
+                `${failedCount} attendance mark(s) could not be synced after repeated attempts. Verify the roll-call register.`
+            );
+        }
         if (remaining.length === 0) {
             updateSyncIndicator();
         }
@@ -157,7 +193,7 @@
         const target = ctx.target;
 
         if (status && entryId) {
-            enqueueMark(path, status, entryId);
+            if (!enqueueMark(path, status, entryId)) return;
             // Optimistic UI updates
             if (target && target.classList) {
                 target.classList.remove("bg-rose-50/30", "bg-emerald-50/30", "bg-amber-50/30", "bg-sky-50/30");

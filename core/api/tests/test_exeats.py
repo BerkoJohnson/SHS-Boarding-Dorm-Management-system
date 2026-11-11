@@ -17,6 +17,7 @@ from core.api.tests.factories import (
 )
 from core.models import (
     Exeat,
+    ExeatCategory,
     ExeatMovement,
     ExeatReconciliation,
     ExeatReview,
@@ -41,6 +42,7 @@ class ExeatLifecycleTests(TestCase):
             house=create_house("Other House"),
         )
         self.tutor = create_staff("tutor", role=StaffRole.HOUSE_TUTOR, house=self.house)
+        self.teacher = create_staff("teacher", role=StaffRole.TEACHER)
         self.gate = create_staff("gate", role=StaffRole.GATE_OFFICER)
 
     def _token(self, username):
@@ -96,6 +98,66 @@ class ExeatLifecycleTests(TestCase):
         self.assertEqual(data["status"], Exeat.Status.PENDING)
         self.assertTrue(data["exeat_number"].startswith("EXT-"))
         self.assertEqual(data["student"]["id"], str(self.student.pk))
+
+    def test_teacher_can_find_only_requests_requiring_teacher_confirmation(self):
+        category = ExeatCategory.objects.create(
+            code="teacher-signoff",
+            name="Teacher sign-off",
+            required_confirmation_roles=["teacher"],
+            guardian_consent_required=True,
+        )
+        data = self._create_exeat(category_id=str(category.pk))
+        unrelated = self._create_exeat()
+
+        pending = self.client.get(
+            "/api/v1/exeats/?bucket=pending_confirmations",
+            **auth(self._token("teacher")),
+        )
+        self.assertEqual(pending.status_code, 200, pending.content)
+        self.assertEqual([row["id"] for row in pending.json()["data"]], [data["id"]])
+
+        detail = self.client.get(
+            f"/api/v1/exeats/{data['id']}/",
+            **auth(self._token("teacher")),
+        )
+        self.assertEqual(detail.status_code, 200, detail.content)
+        data = detail.json()["data"]
+        self.assertTrue(data["guardian_consent"]["required"])
+        self.assertIsNone(data["guardian_consent"]["decision"])
+        self.assertEqual(data["confirmations"][0]["confirmation_type"], "teacher")
+        self.assertEqual(data["confirmations"][0]["status"], "pending")
+
+        confirmed = self._post(
+            "teacher",
+            f"/api/v1/exeats/{data['id']}/confirm/",
+            {
+                "confirmation_type": "teacher",
+                "status": "confirmed",
+                "notes": "Verified with the class teacher.",
+            },
+        )
+        self.assertEqual(confirmed.status_code, 200, confirmed.content)
+        history = confirmed.json()["data"]["confirmations"]
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["status"], "confirmed")
+        self.assertEqual(history[0]["confirmed_by"]["id"], str(self.teacher.pk))
+        self.assertEqual(
+            history[0]["notes"], "Verified with the class teacher."
+        )
+
+        pending_after = self.client.get(
+            "/api/v1/exeats/?bucket=pending_confirmations",
+            **auth(self._token("teacher")),
+        )
+        self.assertEqual(pending_after.status_code, 200)
+        self.assertEqual(pending_after.json()["data"], [])
+        self.assertEqual(
+            self.client.get(
+                f"/api/v1/exeats/{unrelated['id']}/",
+                **auth(self._token("teacher")),
+            ).status_code,
+            404,
+        )
 
     def test_gate_officer_cannot_create_request(self):
         response = self._post("gate", "/api/v1/exeats/", self._create_payload())
@@ -308,6 +370,12 @@ class ExeatLifecycleTests(TestCase):
         blocked = self._post("hm", f"/api/v1/exeats/{exeat['id']}/approve/")
         self.assertEqual(blocked.status_code, 409)
         self.assertEqual(blocked.json()["error"]["code"], "override_required")
+        housemaster_override = self._post(
+            "hm",
+            f"/api/v1/exeats/{exeat['id']}/override/",
+            {"reason": "Urgent family emergency."},
+        )
+        self.assertEqual(housemaster_override.status_code, 403)
 
         response = self._post(
             "admin",

@@ -48,22 +48,49 @@ class Command(BaseCommand):
         except ValidationError as error:
             raise CommandError(str(error)) from error
 
-        if Tenant.objects.filter(schema_name=schema_name).exists():
-            raise CommandError(f"Tenant schema '{schema_name}' already exists.")
-        if Domain.objects.filter(domain=domain_name, folder="").exists():
-            raise CommandError(f"Domain '{domain_name}' is already registered.")
-
-        with transaction.atomic():
-            tenant = Tenant.objects.create(
-                name=school_name,
-                schema_name=schema_name,
-                is_active=False,
-            )
-            Domain.objects.create(
+        tenant = Tenant.objects.filter(schema_name=schema_name).first()
+        if tenant is not None:
+            if tenant.is_active:
+                raise CommandError(
+                    f"Tenant schema '{schema_name}' is already active."
+                )
+            if tenant.name != school_name:
+                raise CommandError(
+                    f"Tenant schema '{schema_name}' already belongs to "
+                    f"'{tenant.name}'. Use that exact school name when retrying."
+                )
+            if Domain.objects.filter(domain=domain_name, folder="").exclude(
+                tenant=tenant
+            ).exists():
+                raise CommandError(f"Domain '{domain_name}' is already registered.")
+            domain = Domain.objects.filter(
                 tenant=tenant,
                 domain=domain_name,
-                is_verified=True,
-            )
+                folder="",
+            ).first()
+            if domain is None:
+                raise CommandError(
+                    f"Tenant schema '{schema_name}' already exists but is not "
+                    f"attached to '{domain_name}'. Resolve the existing domain "
+                    "before retrying provisioning."
+                )
+            if not domain.is_verified:
+                domain.is_verified = True
+                domain.save(update_fields=["is_verified"])
+        else:
+            if Domain.objects.filter(domain=domain_name, folder="").exists():
+                raise CommandError(f"Domain '{domain_name}' is already registered.")
+            with transaction.atomic():
+                tenant = Tenant.objects.create(
+                    name=school_name,
+                    schema_name=schema_name,
+                    is_active=False,
+                )
+                Domain.objects.create(
+                    tenant=tenant,
+                    domain=domain_name,
+                    is_verified=True,
+                )
 
         # Run migrations for the new tenant schema.  This must happen
         # outside the atomic block because DDL commands (CREATE TABLE)

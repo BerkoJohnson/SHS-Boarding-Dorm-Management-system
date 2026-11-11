@@ -52,7 +52,7 @@
                 name="status"
                 value="Present"
                 title="Mark Present"
-                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[36px] flex items-center justify-center gap-1 cursor-pointer
+                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[44px] flex items-center justify-center gap-1 cursor-pointer
                   {% if entry.status == 'Present' %}bg-emerald-600 text-white border-emerald-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800{% endif %}">
           <span>✓</span>
           <span>Present</span>
@@ -63,7 +63,7 @@
                 name="status"
                 value="Absent"
                 title="Mark Absent"
-                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[36px] flex items-center justify-center gap-1 cursor-pointer
+                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[44px] flex items-center justify-center gap-1 cursor-pointer
                   {% if entry.status == 'Absent' %}bg-rose-600 text-white border-rose-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-800{% endif %}">
           <span>✕</span>
           <span>Absent</span>
@@ -74,7 +74,7 @@
                 name="status"
                 value="Infirmary"
                 title="Mark Sickbay"
-                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[36px] flex items-center justify-center gap-1 cursor-pointer
+                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[44px] flex items-center justify-center gap-1 cursor-pointer
                   {% if entry.status == 'Infirmary' %}bg-sky-600 text-white border-sky-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-sky-50 hover:border-sky-300 hover:text-sky-800{% endif %}">
           <span>+</span>
           <span>Sick</span>
@@ -84,7 +84,7 @@
         <div class="relative shrink-0" x-data="{ open: false }">
           <button type="button"
                   @click="open = !open"
-                  class="py-1.5 px-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 min-h-[36px] flex items-center justify-center cursor-pointer"
+                  class="py-1.5 px-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 min-h-[44px] flex items-center justify-center cursor-pointer"
                   title="More attendance options">
             ···
           </button>

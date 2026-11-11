@@ -22,6 +22,8 @@ class ProductionSettingsTests(SimpleTestCase):
                 "CACHE_BACKEND": "django.core.cache.backends.redis.RedisCache",
                 "CACHE_LOCATION": "redis://redis.example.test:6379/1",
                 "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
+                "DJANGO_ADMINS": "Operations <ops@example.test>",
+                "SERVER_EMAIL": "server@example.test",
                 "TENANCY_ENABLED": "true",
                 "MEDIA_STORAGE_BACKEND": "filesystem",
             }
@@ -34,7 +36,10 @@ class ProductionSettingsTests(SimpleTestCase):
             "assert settings.DATABASES['default']['NAME'] == "
             "'production_database'; "
             "assert settings.DATABASES['default']['OPTIONS']['sslmode'] "
-            "== 'require'"
+            "== 'require'; "
+            "assert settings.ADMINS == "
+            "(('Operations', 'ops@example.test'),); "
+            "assert settings.SERVER_EMAIL == 'server@example.test'"
         )
 
         result = subprocess.run(
@@ -47,4 +52,8 @@ class ProductionSettingsTests(SimpleTestCase):
             check=False,
         )
 
-        self.assertEqual(result.returncode, 0, "Production settings failed to load.")
+        self.assertEqual(
+            result.returncode,
+            0,
+            f"Production settings failed to load:\n{result.stderr}",
+        )

@@ -51,7 +51,7 @@ class TenantEntitlementTests(SimpleTestCase):
             plan_tier="free",
         ),
     )
-    def test_quotas_block_overage_and_treat_zero_sms_as_unlimited(
+    def test_quotas_block_overage_and_treat_zero_sms_as_zero(
         self, _subscription, _schema
     ):
         self.assertEqual(quota_limit("max_students"), 2)
@@ -61,7 +61,12 @@ class TenantEntitlementTests(SimpleTestCase):
             "The tenant students limit of 2 has been reached.",
         ):
             ensure_quota_available("max_students", current=2)
-        self.assertIsNone(quota_limit("max_sms_monthly"))
+        self.assertEqual(quota_limit("max_sms_monthly"), 0)
+        with self.assertRaisesMessage(
+            ValidationError,
+            "The tenant sms monthly limit of 0 has been reached.",
+        ):
+            ensure_quota_available("max_sms_monthly", current=0)
 
     @override_settings(TENANCY_ENABLED=True)
     @patch("tenancy.entitlements._current_schema_name", return_value="school")

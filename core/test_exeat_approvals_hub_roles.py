@@ -9,6 +9,7 @@ from html.parser import HTMLParser
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.contrib.messages import get_messages
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
@@ -20,6 +21,8 @@ from core.models import (
     AcademicYear,
     Dormitory,
     Exeat,
+    ExeatCategory,
+    ExeatConfirmation,
     ExeatMovement,
     House,
     HouseMaster,
@@ -29,7 +32,11 @@ from core.models import (
     Student,
     get_user_profile,
 )
-from core.services.exeat_workflow import approve_exeat, cancel_exeat
+from core.services.exeat_workflow import (
+    MAX_BULK_APPROVALS,
+    approve_exeat,
+    cancel_exeat,
+)
 
 User = get_user_model()
 
@@ -122,6 +129,35 @@ class ApprovalsHubFixture:
 
 
 class ApprovalsHubApproverRoleTests(ApprovalsHubFixture, TestCase):
+    def test_malformed_house_filter_returns_bad_request(self):
+        self.log_in("hub_bad_house_filter", StaffRole.ADMIN)
+
+        response = self.client.get(
+            "/exeats/pending-approvals/",
+            {"house": "not-a-uuid"},
+        )
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_get_does_not_create_confirmation_rows_and_queue_is_paginated(self):
+        category, _ = ExeatCategory.objects.update_or_create(
+            code="town",
+            defaults={
+                "name": "Town",
+                "legacy_exeat_type": Exeat.ExeatType.TOWN,
+                "required_confirmation_roles": ["medical"],
+            },
+        )
+        self.exeat.category = category
+        self.exeat.save(update_fields=["category"])
+        self.log_in("hub_read_only_admin", StaffRole.ADMIN)
+
+        response = self.client.get("/exeats/pending-approvals/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(ExeatConfirmation.objects.count(), 0)
+        self.assertEqual(response.context["exeats_page"].paginator.per_page, 25)
+
     def test_approval_hub_renders_no_nested_forms(self):
         self.log_in("hub_form_admin", StaffRole.ADMIN)
 
@@ -232,6 +268,51 @@ class ApprovalsHubOverdueScopingTests(ApprovalsHubFixture, TestCase):
 
 
 class ExeatBulkApproveTests(ApprovalsHubFixture, TestCase):
+    def test_bulk_approval_rejects_more_than_the_shared_batch_limit(self):
+        self.log_in(
+            "bulk_limit_approver",
+            StaffRole.HOUSEMASTER,
+            house=self.house,
+        )
+
+        response = self.client.post(
+            reverse("core:exeat_bulk_approve"),
+            {"exeat_ids": [str(self.exeat.pk)] * (MAX_BULK_APPROVALS + 1)},
+        )
+
+        self.assertRedirects(response, reverse("core:exeat_approvals"))
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.PENDING)
+        self.assertFalse(ExeatMovement.objects.filter(exeat=self.exeat).exists())
+        self.assertEqual(
+            [str(message) for message in get_messages(response.wsgi_request)],
+            [
+                f"Approve no more than {MAX_BULK_APPROVALS} requests at a time."
+            ],
+        )
+
+    def test_unknown_quick_action_is_reported_without_changing_the_pass(self):
+        self.log_in(
+            "unknown_action_approver",
+            StaffRole.HOUSEMASTER,
+            house=self.house,
+        )
+
+        response = self.client.post(
+            reverse(
+                "core:exeat_action",
+                args=[self.exeat.pk, "unknown"],
+            )
+        )
+
+        self.assertRedirects(response, reverse("core:dashboard"))
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.status, Exeat.Status.PENDING)
+        self.assertEqual(
+            [str(message) for message in get_messages(response.wsgi_request)],
+            ["Unknown exeat action."],
+        )
+
     @patch("core.services.exeat_workflow.enqueue_exeat_event_sms")
     def test_bulk_approval_records_approver_and_creates_gate_movement(self, enqueue_sms):
         user = self.log_in("bulk_approver", StaffRole.HOUSEMASTER, house=self.house)

@@ -20,6 +20,7 @@ module.exports = {
           700: '#075985',
           800: '#0a527a',
           900: '#0c4a6e',
+          950: '#082f49',
         },
         house: {
           house1: '#ef4444', // Red House

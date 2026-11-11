@@ -125,8 +125,29 @@ jobs:
           TENANCY_ENABLED: "false"
           ALLOWED_HOSTS: example.com
           SECURE_HSTS_SECONDS: "31536000"
+          DJANGO_ADMINS: "CI <ci@example.invalid>"
+          SERVER_EMAIL: "ci@example.invalid"
         run: >-
           python manage.py check
           --deploy
           --settings=schoolsystem.settings.production
           --fail-level ERROR
+
+  frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Build CSS
+        run: |
+          npm run build
+          npm run build:site
+      - name: Verify committed CSS is current
+        run: git diff --exit-code -- static/css/output.css static/css/site.css
+      - name: Run JavaScript tests
+        run: npm run test:js

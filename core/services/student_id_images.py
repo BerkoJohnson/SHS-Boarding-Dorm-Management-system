@@ -24,6 +24,7 @@ _COLORS = {
         "pale": "#eff3fb",
         "muted": "#64748b",
         "text": "#0f172a",
+        "border": "#cbd5e1",
     },
     "crest": {
         "ink": "#14532d",
@@ -31,6 +32,7 @@ _COLORS = {
         "pale": "#f0f8ef",
         "muted": "#668271",
         "text": "#193625",
+        "border": "#d1e3d5",
     },
     "modern": {
         "ink": "#172554",
@@ -38,6 +40,23 @@ _COLORS = {
         "pale": "#eff6ff",
         "muted": "#64748b",
         "text": "#0f172a",
+        "border": "#cbd5e1",
+    },
+    "heritage": {
+        "ink": "#632d3c",
+        "accent": "#d4a84f",
+        "pale": "#fbf3e5",
+        "muted": "#816d65",
+        "text": "#2e2425",
+        "border": "#e6d3a6",
+    },
+    "ocean": {
+        "ink": "#123c65",
+        "accent": "#38a8dd",
+        "pale": "#eaf6ff",
+        "muted": "#587388",
+        "text": "#132b3c",
+        "border": "#b8d9eb",
     },
 }
 _FONT_PATHS = (
@@ -177,7 +196,7 @@ def _draw_front(image, draw, fonts, colors, layout, student, school_configuratio
         (0, 0, CARD_WIDTH - 1, CARD_HEIGHT - 1),
         radius=28,
         fill="white",
-        outline="#d1e3d5" if layout == "crest" else "#cbd5e1",
+        outline=colors["border"],
         width=3,
     )
 
@@ -188,6 +207,24 @@ def _draw_front(image, draw, fonts, colors, layout, student, school_configuratio
         _draw_school_logo(image, draw, fonts, school_configuration, (34, 27, 100, 100))
         _draw_school_heading(draw, fonts, 125, 40, "white", "#dbeafe", school_configuration.name)
         draw.text((CARD_WIDTH - 180, 57), student.get_residency_display().upper(), font=fonts["label"], fill="#dbeafe")
+    elif layout == "heritage":
+        draw.rectangle((0, 0, CARD_WIDTH, 145), fill=colors["ink"])
+        draw.polygon(
+            [(735, 0), (CARD_WIDTH, 0), (CARD_WIDTH, 145), (860, 145)],
+            fill="#824052",
+        )
+        draw.line((735, 0, 860, 145), fill=colors["accent"], width=8)
+        _draw_school_logo(image, draw, fonts, school_configuration, (34, 27, 100, 100))
+        _draw_school_heading(
+            draw, fonts, 125, 40, "white", "#f4e5c4", school_configuration.name
+        )
+        draw.rounded_rectangle((790, 42, 974, 91), radius=20, fill=colors["accent"])
+        draw.text(
+            (810, 54),
+            student.get_residency_display().upper(),
+            font=fonts["label"],
+            fill=colors["ink"],
+        )
     else:
         draw.rectangle((0, 0, CARD_WIDTH, 14), fill=colors["accent"])
         _draw_school_logo(image, draw, fonts, school_configuration, (34, 30, 91, 91))
@@ -210,6 +247,29 @@ def _draw_front(image, draw, fonts, colors, layout, student, school_configuratio
         _draw_student_fields(draw, fonts, student, info_x, 300, 2, colors, 330)
         if layout == "classic":
             draw.rectangle((0, CARD_HEIGHT - 15, CARD_WIDTH, CARD_HEIGHT), fill=colors["accent"])
+        elif layout == "heritage":
+            draw.polygon(
+                [
+                    (0, CARD_HEIGHT - 28),
+                    (CARD_WIDTH - 200, CARD_HEIGHT - 28),
+                    (CARD_WIDTH - 125, CARD_HEIGHT - 14),
+                    (CARD_WIDTH, CARD_HEIGHT - 14),
+                    (CARD_WIDTH, CARD_HEIGHT),
+                    (0, CARD_HEIGHT),
+                ],
+                fill=colors["accent"],
+            )
+            draw.rectangle((0, CARD_HEIGHT - 8, CARD_WIDTH, CARD_HEIGHT), fill=colors["ink"])
+        elif layout == "ocean":
+            draw.ellipse(
+                (-110, CARD_HEIGHT - 80, CARD_WIDTH + 100, CARD_HEIGHT + 120),
+                fill=colors["pale"],
+            )
+            draw.ellipse(
+                (330, CARD_HEIGHT - 52, CARD_WIDTH + 100, CARD_HEIGHT + 100),
+                fill="#d5ecfa",
+            )
+            draw.rectangle((0, CARD_HEIGHT - 10, CARD_WIDTH, CARD_HEIGHT), fill=colors["accent"])
         else:
             draw.polygon(
                 [(0, CARD_HEIGHT - 22), (CARD_WIDTH - 115, CARD_HEIGHT - 22), (CARD_WIDTH, CARD_HEIGHT - 102), (CARD_WIDTH, CARD_HEIGHT), (0, CARD_HEIGHT)],
@@ -254,7 +314,7 @@ def _draw_back(image, draw, fonts, colors, layout, public_url, school_configurat
         (0, 0, CARD_WIDTH - 1, CARD_HEIGHT - 1),
         radius=28,
         fill="white",
-        outline="#d1e3d5" if layout == "crest" else "#cbd5e1",
+        outline=colors["border"],
         width=3,
     )
     if layout == "crest":
@@ -269,11 +329,26 @@ def _draw_back(image, draw, fonts, colors, layout, public_url, school_configurat
             circular=True,
         )
         content_left = 230
+    elif layout == "heritage":
+        panel_width = 205
+        _draw_heritage_panel(draw, panel_width, colors)
+        _draw_school_logo(
+            image,
+            draw,
+            fonts,
+            school_configuration,
+            (57, 250, 148, 341),
+            circular=True,
+        )
+        content_left = 230
     else:
         panel_width = 16
         draw.rectangle((0, 0, panel_width, CARD_HEIGHT), fill=colors["ink"])
-        if layout == "modern":
-            draw.rectangle((panel_width, 0, panel_width + 13, CARD_HEIGHT), fill="#ccfbf1")
+        if layout in {"modern", "ocean"}:
+            draw.rectangle(
+                (panel_width, 0, panel_width + 13, CARD_HEIGHT),
+                fill=colors["pale"],
+            )
         content_left = 46
 
     draw.text((content_left, 105), "EXEAT PASS VERIFICATION", font=fonts["heading"], fill=colors["ink"])
@@ -286,7 +361,7 @@ def _draw_back(image, draw, fonts, colors, layout, public_url, school_configurat
         max_width=475,
         max_lines=3,
     )
-    draw.line((content_left, 286, content_left + 473, 286), fill="#dce8dc", width=3)
+    draw.line((content_left, 286, content_left + 473, 286), fill=colors["pale"], width=3)
     draw.text((content_left, 314), "IF FOUND, RETURN TO", font=fonts["label"], fill=colors["muted"])
     draw.text(
         (content_left, 351),
@@ -329,6 +404,17 @@ def _draw_geometric_panel(draw, width):
     draw.polygon([(0, 390), (width, 225), (width, 440), (0, CARD_HEIGHT)], fill="#63aa62")
     draw.polygon([(0, CARD_HEIGHT), (width, 440), (width, CARD_HEIGHT)], fill="#2d7744")
     draw.polygon([(0, 0), (width, 225), (width, 0)], fill="#b4da87")
+
+
+def _draw_heritage_panel(draw, width, colors):
+    draw.rectangle((0, 0, width, CARD_HEIGHT), fill=colors["ink"])
+    draw.polygon([(0, 0), (width, 0), (0, 250)], fill="#824052")
+    draw.polygon([(width, 0), (width, 225), (0, 390)], fill=colors["accent"])
+    draw.polygon(
+        [(0, 390), (width, 225), (width, 440), (0, CARD_HEIGHT)],
+        fill="#79384b",
+    )
+    draw.polygon([(0, CARD_HEIGHT), (width, 440), (width, CARD_HEIGHT)], fill=colors["ink"])
 
 
 def _draw_geometric_footer(draw):

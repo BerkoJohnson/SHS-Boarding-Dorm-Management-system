@@ -182,16 +182,22 @@ gate endpoints even if the user's role is correct. When tenancy is disabled
 | `SENIOR_HOUSEMASTER` | School-wide student/exeat oversight |
 | `HOUSEMASTER` | Own house's students, exeats, roll call |
 | `HOUSE_TUTOR` | Own house's roll call; can request exeats, cannot approve |
-| `TEACHER` | Required exeat confirmations |
+| `TEACHER` | Requests requiring a Teacher confirmation, plus legacy requests created by that account |
 | `GATE_OFFICER` | Gate verification and movements; no student registry |
 | `MEDICAL` | Medical exeats only; can approve medical requests |
 
 Scoping is enforced server-side by `core.permissions`:
 
 - `filter_queryset_by_house()` scopes students, exeats and roll-call sessions.
+- `filter_queryset_by_roll_call_dormitory()` scopes sessions, entries, absence
+  follow-ups and corrections to the dormitories assigned to the account.
 - `get_approvable_pending_for_user()` scopes the approval queue: admins and
   senior housemasters see all; housemasters see their house; the medical lead
   sees medical passes only.
+- Teacher exeat lists and details are limited to requests requiring a Teacher
+  confirmation and legacy requests created by that account; Teachers do not
+  receive school-wide registry access. Confirmations are role-scoped rather
+  than assigned to an individual Teacher.
 - Gate officers see school-wide gate data but cannot list the student registry
   or create/approve exeats.
 - A user with `UNASSIGNED` role cannot log in (`403 account_not_ready`).
@@ -334,6 +340,11 @@ the assigned house for house-scoped staff. School-wide administrators and
 senior housemasters receive school-wide structure. Other roles without a house
 assignment receive no house structure; academic terms and class/programme
 choices remain school-wide reference data.
+The response also includes active `exeat_categories` for callers with Exeat
+access and active `disciplinary_codes` for callers with conduct access; each
+list is empty when the caller lacks that capability. The `/meta/` capability
+map includes `roll_call_dormitory_ids` (assigned dormitory IDs; school-wide
+administrators and senior housemasters report `null`).
 
 Notification IDs are namespaced: `staff:<uuid>` and `roll_call:<uuid>`. A bare
 UUID is also accepted for convenience. Each item has `source`, `kind`,
@@ -406,8 +417,13 @@ uses the shared activation services and records the acting administrator.
 Staff-account endpoints reuse `StaffAccountForm` and the configuration-hub
 role rules. The list includes only `is_staff` accounts and is paginated.
 Creation requires `username`, `first_name`, `last_name`, `role`, and a starting
-`password`; `email`, `phone_number`, and `is_active` are optional. Updates are
-partial, and an omitted or empty `password` preserves the current password.
+`password`; `email`, `phone_number`, and `is_active` are optional.
+Housemasters and house tutors require `roll_call_dormitory_ids`, an array of
+dormitory IDs they may access. Responses include those IDs and any linked
+`house_id`/`house_name`. Housemaster house assignments are managed on the
+separate HouseMaster assignment record, not through these staff-account
+endpoints. Updates are partial, and an omitted or empty `password` preserves
+the current password.
 Responses never include a password or password hash. Create, update, and
 removal write `ConfigurationAuditLog` entries. Administrators cannot remove
 their own account or a superuser account; referenced accounts protected by the
@@ -495,7 +511,9 @@ house/form/status filter. It returns paginated event summaries and deliberately
 omits raw before/after payloads and metadata.
 
 Administrators and Senior Housemasters can list campaigns and preview recipient
-counts. Standard campaign creation and approval are administrator-only. Preview
+counts. Standard campaign creation and approval are administrator-only. In the
+pilot, `ADMIN` is the Headmaster account; there is no separate Headmaster role.
+Preview
 uses `POST /sms/campaigns/preview/`; it accepts the same scope fields as campaign
 creation and returns counts only, never phone numbers. Supported scopes are
 `all_boarders`, `house` (requires `house_id`), `form` (requires `form`), and
@@ -627,11 +645,12 @@ issue date, and the student model stores neither. Card issuance and reissue
 metadata beyond QR rotation are not implemented.
 
 `POST /students/id-card-exports/` requires the `student_id_cards` feature and
-the admin role. It accepts optional `layout` (`classic`, `crest`, or `modern`)
-and `image_format` (`PNG` or `JPEG`), defaulting to the school's configured
-card layout and format. The response is `202` with the export ID, status and
-progress fields, plus `status_url` and `download_url`. The task generates cards
-for enrolled students in the background; exports expire after seven days.
+the admin role. It accepts optional `layout` (`classic`, `crest`, `modern`,
+`heritage`, or `ocean`) and `image_format` (`PNG` or `JPEG`), defaulting to the
+school's configured card layout and format. The response is `202` with the
+export ID, status and progress fields, plus `status_url` and `download_url`.
+The task generates cards for enrolled students in the background; exports expire
+after seven days.
 Provide an `Idempotency-Key` to make request retries safe.
 
 Poll `GET /students/id-card-exports/<id>/` for `Queued`, `Processing`,
@@ -801,6 +820,9 @@ paginated active-out, recent-movement, and awaiting-departure lists. A Gate
 Officer's academic-year activity totals and recent-movement list include only
 movements recorded by that account (or its recorded display-name snapshot),
 matching the web terminal.
+The response's `current_duty` is the authenticated Gate Officer's active shift
+assignment (or `null` when the officer has no current shift); it does not grant
+access to the school-wide duty roster.
 
 ### 4.6 Exeats
 
@@ -815,7 +837,7 @@ matching the web terminal.
 | `POST` | `/exeats/<id>/confirm/` | Teacher/A/S | Record a required exeat confirmation |
 | `POST` | `/exeats/<id>/approve/` | A/S/H/M | Approve a normal pass |
 | `POST` | `/exeats/<id>/reject/` | A/S/H/M | Reject with a required reason |
-| `POST` | `/exeats/<id>/override/` | A/S/H/M | Emergency approval + 24h review |
+| `POST` | `/exeats/<id>/override/` | A/S/M | Emergency approval + 24h review |
 | `POST` | `/exeats/<id>/cancel/` | A/S/H/M | Cancel an approved/pending pass |
 | `POST` | `/exeats/<id>/reschedule/` | A/S/H/M | Change departure/return times |
 | `POST` | `/exeats/<id>/reconcile/` | A/S/H/M | Reconcile a missed gate scan |
@@ -840,10 +862,18 @@ matching the web terminal.
 `academic_term_id` is optional and defaults to the current term when omitted.
 The server validates term rules, one active pass per student, and house scope.
 A student outside the caller's house returns `404`.
+The request SMS includes a guardian consent link only when the school has a
+verified public domain; links are HTTPS and never use a development `.localhost`
+host. An unverified/publicly unreachable development host cannot issue a usable
+guardian link.
 
 List filters: `status`, `exeat_type`, `student_id`, `house_id`,
 `academic_term_id`, `q`, `active=true|false`, `from`, `to`,
-`bucket=pending_approvals|active|overdue`, plus pagination and ordering.
+`bucket=pending_approvals|pending_confirmations|active|overdue`, plus
+pagination and ordering. Teachers can use `bucket=pending_confirmations` to
+find requests with a pending Teacher confirmation. Their ordinary list/detail
+scope includes requests requiring Teacher confirmation so history stays
+accessible after a decision.
 Approvers can use the API to see only what they may act on via
 `get_approvable_pending_for_user`; the dashboard exposes that queue directly.
 
@@ -862,10 +892,17 @@ is rejected.
 `status=confirmed|declined`, and optional `notes`. It reuses the shared
 confirmation policy, records the authenticated staff member, returns the
 updated exeat and policy state, accepts an `Idempotency-Key`, and returns
-`409 confirmation_conflict` for an invalid transition.
+`409 confirmation_conflict` for an invalid transition. Exeat details include
+`guardian_consent` (`required`, `decision`, `decided_at`) and the full
+chronological `confirmations` history, including confirmer, status, timestamps,
+and notes. Exeat list summaries include `guardian_consent` for consent badges.
 
 Approval of an `Emergency` pass is refused with `409 override_required`; use
-`/override/` with a reason so the 24-hour review is created. `reject` requires
+`/override/` with a reason so the 24-hour review is created. General Emergency
+overrides are available to Admin and Senior Housemaster only; Medical overrides
+are available to Admin, Senior Housemaster, and Medical staff for medical
+passes. Housemasters may initiate emergency requests but cannot authorize a
+general emergency override. `reject` requires
 `approval_remarks` (or `reason`). `reschedule` requires both timestamps and
 records a schedule change. `reconcile` requires `outcome` (`student_out` or
 `returned`), a reason, and the actual return time when applicable; see the
@@ -877,7 +914,9 @@ require staff authentication. `GET` previews only the student name and leave
 details; it does not consume the link. `POST` accepts exactly
 `{"decision":"approved"}` or `{"decision":"rejected"}`. A successful answer
 records guardian consent but leaves the exeat pending for the school's normal
-approval workflow. The endpoint enforces the `exeat_gate` feature and the
+approval workflow. Guardian consent is optional for ordinary approval: no
+answer does not block the Housemaster decision, while a recorded rejection does.
+The endpoint enforces the `exeat_gate` feature and the
 configured per-IP decision rate limit, rejects expired/answered/closed links,
 and returns `410` for a known but unavailable link or `404` for an unknown
 token. Responses are non-cacheable and marked `noindex, nofollow`; they never
@@ -941,11 +980,11 @@ does not add one.
 
 | Method | Path | Roles | Purpose |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/roll-call/sessions/` | A/S/H/T | List sessions, house-scoped |
+| `GET` | `/roll-call/sessions/` | A/S/H/T | List sessions, dormitory-scoped |
 | `POST` | `/roll-call/sessions/` | A/S/H/T | Start (or reuse) a session |
 | `GET` | `/roll-call/sessions/<id>/` | A/S/H/T | Session plus every roster entry |
 | `POST` | `/roll-call/sessions/<id>/entries/<entry_id>/` | A/S/H/T | Set one entry's status |
-| `POST` | `/roll-call/sessions/<id>/mark-all-present/` | A/S/H/T | Correct all `Absent` to `Present` |
+| `POST` | `/roll-call/sessions/<id>/mark-all-present/` | A/S/H/T | Mark eligible `Unmarked` and `Absent` entries `Present` |
 | `POST` | `/roll-call/sessions/<id>/complete/` | A/S/H/T | Finalize the muster |
 | `POST` | `/roll-call/sessions/<id>/void/` | A/S/H/T | Void a session without deleting its attendance records |
 | `POST` | `/roll-call/absence-follow-ups/<id>/resolve/` | A/S/H/T | Review an absence and optionally create a conduct incident |
@@ -954,17 +993,19 @@ Start:
 
 ```json
 {
-  "house_id": "…",
+  "dormitory_id": "…",
   "session_type": "Evening",
   "inspection_date": "2026-10-23",
-  "dormitory_id": null,
   "notes": ""
 }
 ```
 
-`house_id` is required for school-wide roles and rejected if it differs from a
-housemaster's or tutor's assigned house. Starting the same house/type/date while
-an in-progress session exists returns that session with `200` and
+`dormitory_id` is required and must be assigned to the caller. `house_id` is
+optional and, when provided, must match the selected dormitory's house. Each
+session includes only active boarders assigned to that dormitory; the
+dormitory's gender remains a property of that block, not a roll-call access
+selector. Starting the same dormitory/type/date while an in-progress session
+exists returns that session with `200` and
 `meta.reused_existing: true` instead of creating a duplicate.
 
 Entry update:
@@ -978,10 +1019,13 @@ Valid statuses: `Unmarked`, `Present`, `Absent`, `On Exeat`, `Infirmary`,
 conflicts and absence follow-ups keep their existing semantics. A completed or
 expired session returns `409 roll_call_state_error`.
 
-`mark-all-present` only corrects entries currently marked `Absent`; it does not
-guess at unmarked entries. `complete` refuses while any entry is `Unmarked` or
-has an unreviewed gate conflict (`409`). House tutors can run their house's
-muster but cannot approve exeats or use gate controls.
+`mark-all-present` marks eligible `Unmarked` and `Absent` entries `Present`.
+Excused statuses and unresolved gate discrepancies remain unchanged, and the
+response's `updated` count reports how many entries changed. `complete` refuses
+while any entry is `Unmarked` or has an unreviewed gate conflict (`409`).
+House tutors can run a muster only for their assigned dormitories and cannot
+approve exeats or use gate controls. Staff assigned to multiple dormitories may
+choose among them, but each session covers exactly one dormitory.
 
 Entries include the latest `absence_follow_up` summary (or `null`) so clients
 can identify pending reviews. Resolve with `resolution` (`Confirmed`, `Excused`,

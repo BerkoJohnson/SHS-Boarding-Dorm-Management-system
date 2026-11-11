@@ -9,6 +9,7 @@ trail, and its admin-only permission.
 from datetime import date
 
 from django.contrib.auth import get_user_model
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.urls import reverse
 
@@ -53,6 +54,20 @@ class AcademicYearActivationTests(TestCase):
         self.next_year.refresh_from_db()
         self.assertTrue(self.next_year.is_current)
         self.assertFalse(self.previous_year.is_current)
+
+    def test_database_rejects_a_second_current_academic_year(self):
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                AcademicYear.objects.bulk_create(
+                    [
+                        AcademicYear(
+                            start_date=date(2027, 9, 1),
+                            end_date=date(2028, 8, 31),
+                            name="2027/2028 Academic Year",
+                            is_current=True,
+                        )
+                    ]
+                )
 
     def test_activating_a_year_records_actor_and_previous_year(self):
         admin_user = self.make_admin("year-audit-admin")

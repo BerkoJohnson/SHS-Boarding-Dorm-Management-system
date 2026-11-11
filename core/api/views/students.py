@@ -55,6 +55,7 @@ from core.models import (
     House,
     Programme,
     SchoolConfiguration,
+    STUDENT_ID_LAYOUT_CHOICES,
     StaffRole,
     Student,
     StudentIDExport,
@@ -894,7 +895,7 @@ def student_id_card(request, student_id):
                 else None
             ),
             "public_qr_url": public_qr_url(request, student),
-            "layouts": ["classic", "crest", "modern"],
+            "layouts": [value for value, _label in STUDENT_ID_LAYOUT_CHOICES],
         },
     )
 
@@ -953,15 +954,16 @@ def create_student_id_export(request):
     configuration = SchoolConfiguration.get_solo()
     layout = payload.get("layout", configuration.student_id_default_layout)
     image_format = payload.get("image_format", configuration.student_id_default_format)
-    if not isinstance(layout, str) or layout.strip().lower() not in {
-        "classic",
-        "crest",
-        "modern",
-    }:
+    supported_layouts = {value for value, _label in STUDENT_ID_LAYOUT_CHOICES}
+    if not isinstance(layout, str) or layout.strip().lower() not in supported_layouts:
         raise APIError(
             "validation_error",
             "Choose a supported student ID card layout.",
-            fields={"layout": ["Choose classic, crest, or modern."]},
+            fields={
+                "layout": [
+                    "Choose classic, crest, modern, heritage, or ocean."
+                ]
+            },
         )
     if not isinstance(image_format, str) or image_format.strip().upper() not in (
         StudentIDExport.ImageFormat.PNG,
@@ -1080,7 +1082,7 @@ def rotate_public_token(request, student_id):
     student = Student.objects.filter(pk=student_id).first()
     if student is None:
         raise NotFound("That student was not found.")
-    ttl_days = getattr(settings, "STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS", 0)
+    ttl_days = getattr(settings, "STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS", 180)
     student.public_token = uuid.uuid4()
     student.public_token_expires_at = (
         timezone.now() + timezone.timedelta(days=ttl_days) if ttl_days > 0 else None

@@ -15,7 +15,9 @@ from core.models import (
     AcademicTerm,
     AcademicYear,
     ClassGroup,
+    DisciplinaryCode,
     Dormitory,
+    ExeatCategory,
     Programme,
     StaffRole,
 )
@@ -59,6 +61,69 @@ class BootstrapTests(TestCase):
         self.assertTrue(data["api_base_url"].endswith("/api/v1"))
         self.assertIn("exeat_types", data["enums"])
         self.assertIn("minimum_app_version", data)
+        self.assertEqual(
+            data["user"]["capabilities"]["roll_call_dormitory_ids"],
+            None,
+        )
+        self.assertTrue(data["user"]["capabilities"]["configuration"])
+
+    def test_senior_capabilities_do_not_claim_admin_configuration_access(self):
+        senior = create_staff(
+            "meta-senior",
+            role=StaffRole.SENIOR_HOUSEMASTER,
+            senior=True,
+        )
+        response = self.client.get(
+            "/api/v1/meta/",
+            **auth(token_from(login(self.client, senior.username))),
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        capabilities = response.json()["data"]["user"]["capabilities"]
+        self.assertFalse(capabilities["configuration"])
+
+    def test_reference_includes_workflow_choices_for_house_staff(self):
+        category = ExeatCategory.objects.create(
+            code="town-visit",
+            name="Town visit",
+            required_confirmation_roles=["teacher"],
+        )
+        ExeatCategory.objects.create(
+            code="inactive-category",
+            name="Inactive category",
+            is_active=False,
+        )
+        code = DisciplinaryCode.objects.create(
+            code="late-return",
+            name="Late return",
+        )
+        DisciplinaryCode.objects.create(
+            code="inactive-code",
+            name="Inactive code",
+            is_active=False,
+        )
+        housemaster = create_staff(
+            "reference-housemaster",
+            role=StaffRole.HOUSEMASTER,
+            house=self.house,
+        )
+
+        response = self.client.get(
+            "/api/v1/reference/",
+            **auth(token_from(login(self.client, housemaster.username))),
+        )
+
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["data"]
+        self.assertEqual(
+            [row["id"] for row in data["exeat_categories"]],
+            [str(category.pk)],
+        )
+        self.assertEqual(data["exeat_categories"][0]["required_confirmation_roles"], ["teacher"])
+        self.assertEqual(
+            [row["id"] for row in data["disciplinary_codes"]],
+            [str(code.pk)],
+        )
 
     def test_reference_returns_school_structure_and_staff(self):
         response = self.client.get("/api/v1/reference/", **auth(self.token))

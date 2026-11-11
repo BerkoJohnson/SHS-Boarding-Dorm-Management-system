@@ -66,6 +66,8 @@ def create_staff(
             house=house,
             is_senior_housemaster=senior,
         )
+    if house is not None and role in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR):
+        profile.roll_call_dormitories.add(*house.dormitories.all())
     return user
 
 

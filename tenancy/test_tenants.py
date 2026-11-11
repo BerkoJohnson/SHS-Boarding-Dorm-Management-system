@@ -16,6 +16,7 @@ from tenancy.management.commands.migrate_legacy_school import (
     Command as LegacyMigrationCommand,
 )
 from tenancy.management.commands.set_school_status import (
+    _require_active_administrator,
     _require_active_calendar,
     _pending_tenant_migrations,
 )
@@ -235,6 +236,29 @@ class LegacyMigrationOrderingTests(SimpleTestCase):
 
 
 class TenantActivationMigrationCheckTests(SimpleTestCase):
+    def test_activation_requires_an_active_administrator(self):
+        tenant = MagicMock()
+        with (
+            patch(
+                "tenancy.management.commands.set_school_status.UserProfile"
+            ) as profiles,
+            patch(
+                "tenancy.management.commands.set_school_status.get_user_model"
+            ) as get_user_model,
+        ):
+            profiles.objects.filter.return_value.exists.return_value = False
+            get_user_model.return_value.objects.filter.return_value.exists.return_value = (
+                False
+            )
+            with self.assertRaisesMessage(
+                CommandError,
+                "Create an active school administrator before activating this school.",
+            ):
+                _require_active_administrator(tenant)
+
+        tenant.__enter__.assert_called_once_with()
+        tenant.__exit__.assert_called_once()
+
     def test_activation_requires_an_active_academic_year_and_term(self):
         tenant = MagicMock()
         with (
@@ -326,7 +350,7 @@ class VerifiedDomainRoutingTests(SimpleTestCase):
 
     def test_health_check_bypasses_tenant_resolution(self):
         middleware = VerifiedDomainRoutingMiddleware(lambda req: None)
-        for path in ("/healthz", "/live"):
+        for path in ("/live", "/live/"):
             request = RequestFactory().get(path, HTTP_HOST="unmapped-probe.internal")
             response = middleware(request)
             self.assertEqual(response.status_code, 200)
@@ -339,18 +363,15 @@ class VerifiedDomainRoutingTests(SimpleTestCase):
 
     @override_settings(ALLOWED_HOSTS=["*"], PLATFORM_ADMIN_DOMAIN="admin.platform.internal")
     @patch("tenancy.middleware.Domain")
-    def test_platform_admin_domain_returns_json_status(self, domain_model):
-        import json
-
-        domain_model.objects.values.return_value.distinct.return_value.count.return_value = 5
-        middleware = VerifiedDomainRoutingMiddleware(lambda req: self.fail("downstream pipeline called"))
+    def test_platform_admin_domain_does_not_disclose_tenant_count(self, domain_model):
+        domain_model.objects.select_related.return_value.filter.return_value.first.return_value = (
+            None
+        )
+        middleware = VerifiedDomainRoutingMiddleware(lambda req: "unexpected")
         request = RequestFactory().get("/", HTTP_HOST="admin.platform.internal")
-        response = middleware(request)
-        self.assertEqual(response.status_code, 200)
-        data = json.loads(response.content)
-        self.assertEqual(data["status"], "ok")
-        self.assertEqual(data["platform"], "eden-multi-tenant")
-        self.assertEqual(data["tenant_count"], 5)
+        with self.assertRaises(Http404):
+            middleware(request)
+        domain_model.objects.values.assert_not_called()
 
 
 class DynamicCsrfMiddlewareTests(SimpleTestCase):

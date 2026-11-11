@@ -1,9 +1,11 @@
 {% extends "base.html" %}
+{% load static %}
 
 {% block title %}Guardian Group SMS - {{ school_configuration.name }}{% endblock %}
 
 {% block content %}
 <div class="mx-auto max-w-6xl space-y-6">
+  {% include "core/partials/connection_status.html" %}
   <header class="rounded-2xl border border-sky-100 bg-gradient-to-r from-sky-50 via-white to-slate-100 p-5 text-slate-900 shadow-sm shadow-slate-200/60 sm:p-6">
     <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div>
@@ -53,7 +55,7 @@
                   {% if campaign.created_by_id == user.id %}
                     <span class="text-xs text-rose-700">You sent this — a different senior account has to review it.</span>
                   {% else %}
-                    <form method="post" class="flex min-w-52 flex-col gap-2">
+                    <form method="post" data-lock-submit class="flex min-w-52 flex-col gap-2">
                       {% csrf_token %}
                       <input type="hidden" name="campaign_id" value="{{ campaign.pk }}">
                       <select name="review_outcome" required aria-label="Review outcome" class="rounded-lg border border-rose-300 bg-white px-2.5 py-2 text-xs shadow-sm focus:border-rose-400 focus:outline-none focus:ring-4 focus:ring-rose-100">
@@ -97,20 +99,28 @@
 
   {% if sms_enabled %}
   <div class="space-y-5" x-data="{ smsLane: '{{ active_lane }}' }">
-    <div role="tablist" aria-label="Guardian message lanes" class="flex flex-wrap gap-1 rounded-2xl border border-slate-200 bg-slate-100 p-1 shadow-inner shadow-slate-100">
+    <div role="tablist" aria-label="Guardian message lanes" aria-orientation="horizontal" class="flex flex-wrap gap-1 rounded-2xl border border-slate-200 bg-slate-100 p-1 shadow-inner shadow-slate-100">
       <button id="lane-tab-campaign" type="button" role="tab" aria-controls="lane-panel-campaign"
-        :aria-selected="smsLane === 'campaign'" @click="smsLane = 'campaign'"
+        :aria-selected="smsLane === 'campaign'" :tabindex="smsLane === 'campaign' ? 0 : -1"
+        @click="smsLane = 'campaign'"
+        @keydown.right.prevent="$refs.emergencyTab.focus(); smsLane = 'emergency'"
+        @keydown.home.prevent="$refs.campaignTab.focus(); smsLane = 'campaign'"
+        @keydown.end.prevent="$refs.emergencyTab.focus(); smsLane = 'emergency'"
         :class="smsLane === 'campaign' ? 'border-brand-600 bg-white text-brand-700 shadow-sm' : 'border-transparent text-slate-500 hover:text-slate-700'"
-        class="-mb-px rounded-xl border px-4 py-2.5 text-sm font-semibold transition">New campaign</button>
+        x-ref="campaignTab" class="-mb-px rounded-xl border px-4 py-2.5 text-sm font-semibold transition">New campaign</button>
       <button id="lane-tab-emergency" type="button" role="tab" aria-controls="lane-panel-emergency"
-        :aria-selected="smsLane === 'emergency'" @click="smsLane = 'emergency'"
+        :aria-selected="smsLane === 'emergency'" :tabindex="smsLane === 'emergency' ? 0 : -1"
+        @click="smsLane = 'emergency'"
+        @keydown.left.prevent="$refs.campaignTab.focus(); smsLane = 'campaign'"
+        @keydown.home.prevent="$refs.campaignTab.focus(); smsLane = 'campaign'"
+        @keydown.end.prevent="$refs.emergencyTab.focus(); smsLane = 'emergency'"
         :class="smsLane === 'emergency' ? 'border-rose-600 bg-white text-rose-700 shadow-sm' : 'border-transparent text-slate-500 hover:text-slate-700'"
-        class="-mb-px rounded-xl border px-4 py-2.5 text-sm font-semibold transition">Emergency broadcast</button>
+        x-ref="emergencyTab" class="-mb-px rounded-xl border px-4 py-2.5 text-sm font-semibold transition">Emergency broadcast</button>
     </div>
 
     <section id="lane-panel-campaign" role="tabpanel" aria-labelledby="lane-tab-campaign" x-show="smsLane === 'campaign'" class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm shadow-slate-100 sm:p-5">
       <p class="text-sm text-slate-600">Preview who receives it, then submit for approval by a different Headmaster account.</p>
-      <form method="post" class="mt-4 max-w-2xl space-y-4" data-dirty-form x-data="{ scope: '{{ form.initial_scope }}' }">
+      <form method="post" data-lock-submit class="mt-4 max-w-2xl space-y-4" data-dirty-form x-data="{ scope: '{{ form.initial_scope }}' }">
         {% csrf_token %}
         {% if form.non_field_errors %}<div class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">{{ form.non_field_errors }}</div>{% endif %}
         <div class="grid gap-4 sm:grid-cols-3">
@@ -164,7 +174,7 @@
         within 24 hours. Numbers on the opt-out register are still left out and the monthly quota
         still applies.
       </p>
-      <form method="post" class="mt-4 max-w-2xl space-y-4" data-dirty-form x-data="{ scope: '{{ emergency_form.initial_scope }}' }" @submit="if (!window.confirm('This emergency broadcast will be sent immediately and cannot be undone. Send it now?')) $event.preventDefault()">
+      <form method="post" data-lock-submit class="mt-4 max-w-2xl space-y-4" data-dirty-form x-data="{ scope: '{{ emergency_form.initial_scope }}' }" onsubmit="return confirm('This emergency broadcast will be sent immediately and cannot be undone. Send it now?');">
         {% csrf_token %}
         <input type="hidden" name="action" value="emergency_send">
         {% if emergency_form.non_field_errors %}<div class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700" role="alert">{{ emergency_form.non_field_errors }}</div>{% endif %}
@@ -237,7 +247,7 @@
               <td class="py-3 pr-4">{{ campaign.get_status_display }}{% if campaign.decision_note %}<span class="block text-xs text-slate-500">{{ campaign.decision_note }}</span>{% endif %}</td>
               <td class="py-3">
                 {% if campaign.status == "pending" and campaign.created_by_id != user.id %}
-                  <form method="post" class="flex min-w-48 flex-col gap-2" data-dirty-form data-dirty-message="You have unsaved approval details. Leave without submitting your decision?">
+                  <form method="post" data-lock-submit class="flex min-w-48 flex-col gap-2" data-dirty-form data-dirty-message="You have unsaved approval details. Leave without submitting your decision?">
                     {% csrf_token %}
                     <input type="hidden" name="campaign_id" value="{{ campaign.pk }}">
                     <input type="text" name="decision_note" maxlength="240" aria-label="Decision note" placeholder="Decision note" class="rounded-lg border border-slate-300 px-2.5 py-2 text-xs shadow-sm focus:border-brand-400 focus:outline-none focus:ring-4 focus:ring-brand-100">
@@ -264,4 +274,8 @@
 
   <a href="{% url 'core:sms_usage' %}" class="inline-flex items-center text-sm font-semibold text-brand-700 transition hover:text-brand-900">Back to SMS delivery report</a>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+  <script src="{% static 'js/action_feedback.js' %}" defer></script>
 {% endblock %}

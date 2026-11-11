@@ -114,6 +114,7 @@ def _create_school_fixtures():
         phone_number="0240000001",
         house=house,
     )
+    get_user_profile(hm_user).roll_call_dormitories.add(dormitory)
 
     gate_user = User.objects.create_user(
         username="batch1_gate",
@@ -314,6 +315,7 @@ class RollCallDuplicateBatch1Tests(TestCase):
     def _create(self, **overrides):
         values = {
             "house": self.f.house,
+            "dormitory": self.f.dormitory,
             "conducted_by": self.f.housemaster,
             "created_by": self.f.hm_user,
         }
@@ -332,6 +334,7 @@ class RollCallDuplicateBatch1Tests(TestCase):
         url = reverse("core:roll_call_create")
         payload = {
             "house": str(self.f.house.pk),
+            "dormitory": str(self.f.dormitory.pk),
             "session_type": RollCallSession.SessionType.EVENING,
         }
 
@@ -354,7 +357,7 @@ class RollCallDuplicateBatch1Tests(TestCase):
         self.assertEqual(RollCallSession.objects.count(), 2)
 
     def test_house_and_dormitory_sessions_are_distinct(self):
-        house_session = self._create()
+        house_session = self._create(dormitory=None)
         dormitory_session = self._create(dormitory=self.f.dormitory)
 
         self.assertNotEqual(house_session.pk, dormitory_session.pk)

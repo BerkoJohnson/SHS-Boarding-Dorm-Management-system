@@ -45,11 +45,13 @@ from core.permissions import (
     EXEAT_APPROVAL_ROLES,
     EXEAT_CREATE_ROLES,
     EXEAT_ROLES,
+    EXEAT_OVERRIDE_ROLES,
     can_approve_exeat_check,
     filter_exeats_for_user,
     filter_queryset_by_house,
 )
 from core.services.exeat_workflow import (
+    MAX_BULK_APPROVALS,
     approve_exeat as approve_exeat_service,
     approve_with_override,
     cancel_exeat,
@@ -181,6 +183,17 @@ def _apply_filters(request, queryset):
         queryset = get_approvable_pending_for_user(request.api_user).filter(
             pk__in=queryset.values("pk")
         )
+    elif bucket == "pending_confirmations":
+        profile = get_user_profile(request.api_user)
+        if profile is None or profile.role != StaffRole.TEACHER:
+            raise APIError(
+                "invalid_filter",
+                "pending_confirmations is available to Teachers only.",
+            )
+        queryset = queryset.filter(
+            confirmations__confirmation_type=profile.role.lower(),
+            confirmations__status=ExeatConfirmation.Status.PENDING,
+        )
     elif bucket == "active":
         queryset = queryset.filter(is_active=True)
     elif bucket == "overdue":
@@ -190,6 +203,8 @@ def _apply_filters(request, queryset):
             expected_return__lt=now,
             is_active=True,
         )
+    elif bucket:
+        raise APIError("invalid_filter", "Unknown exeat bucket.")
     return queryset
 
 
@@ -276,11 +291,15 @@ def bulk_approve_exeats(request):
             "exeat_ids must be an array of pass identifiers.",
             fields={"exeat_ids": ["Submit an array of exeat UUIDs."]},
         )
-    if len(exeat_ids) > 100:
+    if len(exeat_ids) > MAX_BULK_APPROVALS:
         raise APIError(
             "validation_error",
-            "Approve no more than 100 requests at a time.",
-            fields={"exeat_ids": ["The maximum batch size is 100."]},
+            f"Approve no more than {MAX_BULK_APPROVALS} requests at a time.",
+            fields={
+                "exeat_ids": [
+                    f"The maximum batch size is {MAX_BULK_APPROVALS}."
+                ]
+            },
         )
     normalized_ids = []
     for index, value in enumerate(exeat_ids):
@@ -692,7 +711,7 @@ def reject_exeat(request, exeat_id):
     return success(request, _detail_payload(exeat))
 
 
-@api_endpoint(["POST"], roles=EXEAT_APPROVAL_ROLES, features=("exeat_gate",))
+@api_endpoint(["POST"], roles=EXEAT_OVERRIDE_ROLES, features=("exeat_gate",))
 @idempotent
 def override_exeat(request, exeat_id):
     exeat = _get_exeat(request.api_user, exeat_id)

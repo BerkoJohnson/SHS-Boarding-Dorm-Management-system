@@ -221,6 +221,12 @@ urlpatterns = [
     ),
     path("disputes/", views.dispute_cases_view, name="dispute_cases"),
     path("disputes/new/", views.dispute_create_view, name="dispute_create"),
+    path(
+        "disputes/roll-call-entries/",
+        views.dispute_roll_call_entries_view,
+        name="dispute_roll_call_entries",
+    ),
+    path("disputes/exeats/", views.dispute_exeats_view, name="dispute_exeats"),
     path("disputes/<uuid:pk>/", views.dispute_detail_view, name="dispute_detail"),
     path("search/", views.global_search_view, name="global_search"),
     path("reports/", views.reports_dashboard_view, name="reports"),
@@ -247,6 +253,11 @@ urlpatterns = [
     path("reports/sms-opt-out/", views.sms_opt_out_view, name="sms_opt_out"),
     path("reports/config-audit/", views.config_audit_view, name="config_audit"),
     path("configuration/", views.configuration_hub_view, name="configuration"),
+    path(
+        "configuration/roll-call-staff/",
+        views.roll_call_staff_accounts_view,
+        name="roll_call_staff_accounts",
+    ),
     path(
         "configuration/save/<str:entity>/",
         views.save_configuration_entity_view,

@@ -7,6 +7,7 @@ a Housemaster approves it, and a guardian rejection blocks that approval.
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from django.core.cache import cache
@@ -154,7 +155,7 @@ class GuardianDecisionLinkTests(TestCase):
         self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.REJECTED)
         self.assertIsNotNone(exeat.guardian_decided_at)
         self.assertEqual(exeat.guardian_decision_phone, "+233200000222")
-        self.assertNotEqual(exeat.guardian_decision_token_hash, "")
+        self.assertEqual(exeat.guardian_decision_token_hash, "")
         self.assertIsNone(resolve_decision_link(link.token))
 
     def test_a_second_decision_on_the_same_exeat_is_rejected(self):
@@ -258,14 +259,14 @@ class GuardianDecisionPageTests(TestCase):
         self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.REJECTED)
         self.assertEqual(exeat.guardian_decision_phone, "+233200000222")
 
-    def test_using_the_link_twice_reports_it_was_already_answered(self):
+    def test_using_the_link_twice_does_not_reveal_its_answered_state(self):
         exeat, link = self._link()
         self.client.post(self._page(link), {"decision": "approved"})
 
         response = self.client.post(
             self._page(link), {"decision": "rejected"}
         )
-        self.assertEqual(response.status_code, 410)
+        self.assertEqual(response.status_code, 404)
         exeat.refresh_from_db()
         self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.APPROVED)
 
@@ -312,18 +313,18 @@ class GuardianDecisionPageTests(TestCase):
         exeat.refresh_from_db()
         self.assertEqual(exeat.guardian_decision, "")
 
-    def test_a_decision_blocked_by_the_operational_lock_explains_itself(self):
-        """A closed calendar must not answer a guardian with a 500."""
+    def test_guardian_decision_remains_available_after_the_calendar_closes(self):
+        """A pending exeat can be answered after the calendar is closed."""
         exeat, link = self._link()
         self.term.is_current = False
         self.term.save()
 
         response = self.client.post(self._page(link), {"decision": "approved"})
 
-        self.assertEqual(response.status_code, 409)
-        self.assertContains(response, "school calendar", status_code=409)
+        self.assertEqual(response.status_code, 200)
         exeat.refresh_from_db()
-        self.assertEqual(exeat.guardian_decision, "")
+        self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.APPROVED)
+        self.assertEqual(exeat.guardian_decision_token_hash, "")
 
 
 # Production tenancy runs with ALLOWED_HOSTS = ["*"] and validates the host
@@ -334,6 +335,12 @@ class GuardianDecisionMessageTests(TestCase):
     """The link rides in the REQUESTED SMS the school already sends."""
 
     def setUp(self):
+        feature_patcher = patch(
+            "tenancy.entitlements.feature_enabled",
+            return_value=True,
+        )
+        feature_patcher.start()
+        self.addCleanup(feature_patcher.stop)
         create_school()
         SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
         self.year, self.term = ensure_active_calendar()
@@ -361,7 +368,7 @@ class GuardianDecisionMessageTests(TestCase):
         )
 
     def _request(self, host="unity.example.gh"):
-        return RequestFactory().get("/", SERVER_NAME=host)
+        return RequestFactory().get("/", SERVER_NAME=host, secure=True)
 
     def test_the_requested_guardian_message_carries_a_live_decision_link(self):
         exeat = self._exeat()
@@ -446,7 +453,65 @@ class GuardianDecisionMessageTests(TestCase):
         exeat = self._exeat()
         link = issue_decision_link_for_request(exeat, self._request("ebono.example.gh"))
 
-        self.assertTrue(link.url.startswith("http://ebono.example.gh/gd/"), link.url)
+        self.assertTrue(link.url.startswith("https://ebono.example.gh/gd/"), link.url)
+
+    def test_a_localhost_request_does_not_issue_an_unusable_guardian_link(self):
+        exeat = self._exeat()
+
+        link = issue_decision_link_for_request(
+            exeat,
+            self._request("atebubu-shs.localhost:8000"),
+        )
+
+        self.assertIsNone(link)
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.guardian_decision_token_hash, "")
+
+    def test_an_insecure_request_does_not_issue_a_guardian_link(self):
+        exeat = self._exeat()
+        request = RequestFactory().get(
+            "/",
+            SERVER_NAME="unity.example.gh",
+            secure=False,
+        )
+
+        link = issue_decision_link_for_request(exeat, request)
+
+        self.assertIsNone(link)
+
+    @override_settings(TENANCY_ENABLED=True)
+    @patch("tenancy.models.Domain.objects")
+    def test_tenant_link_uses_a_verified_school_domain_instead_of_localhost(
+        self,
+        domain_objects,
+    ):
+        exeat = self._exeat()
+        domain_objects.filter.return_value.order_by.return_value.values_list.return_value = [
+            "unity.example.org"
+        ]
+        request = self._request("atebubu-shs.localhost:8000")
+        request.tenant = SimpleNamespace(pk=42)
+
+        link = issue_decision_link_for_request(exeat, request)
+
+        self.assertTrue(link.url.startswith("https://unity.example.org/gd/"), link.url)
+        domain_objects.filter.assert_called_once_with(
+            tenant_id=42,
+            tenant__is_active=True,
+            is_verified=True,
+            folder="",
+        )
+
+    @override_settings(TENANCY_ENABLED=True)
+    def test_tenant_request_without_tenant_does_not_trust_incoming_host(self):
+        exeat = self._exeat()
+
+        link = issue_decision_link_for_request(
+            exeat,
+            self._request("unity.example.org"),
+        )
+
+        self.assertIsNone(link)
 
     def test_a_request_without_a_guardian_number_still_queues_the_staff_copy(self):
         day_student = create_student(
@@ -495,6 +560,7 @@ class GuardianDecisionCreateTests(TestCase):
             "/api/v1/exeats/",
             data=json.dumps(payload),
             content_type="application/json",
+            secure=True,
             **auth(token),
             HTTP_HOST="unity.example.gh",
         )
@@ -504,7 +570,7 @@ class GuardianDecisionCreateTests(TestCase):
         guardian_message = SMSDelivery.objects.get(
             phone_number="+233200000222"
         ).message
-        self.assertIn("http://unity.example.gh/gd/", guardian_message)
+        self.assertIn("https://unity.example.gh/gd/", guardian_message)
         token_in_link = guardian_message.rsplit("/gd/", 1)[1].split("/")[0]
         self.assertEqual(resolve_decision_link(token_in_link).pk, exeat.pk)
 
@@ -579,6 +645,16 @@ class GuardianRejectionApprovalBlockTests(_AnsweredRequest, TestCase):
         self.client.post(reverse("core:exeat_action", args=[exeat.pk, "approve"]))
 
         exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.APPROVED)
+
+    def test_no_guardian_answer_does_not_block_ordinary_approval(self):
+        exeat = self._answered("")
+        self.client.force_login(self.hm)
+
+        self.client.post(reverse("core:exeat_action", args=[exeat.pk, "approve"]))
+
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.guardian_decision, "")
         self.assertEqual(exeat.status, Exeat.Status.APPROVED)
 
     def test_emergency_override_audit_records_guardian_rejection_context(self):
@@ -850,6 +926,19 @@ class GuardianDecisionBellTests(_AnsweredRequest, TestCase):
         self.assertEqual(
             alert["url"], reverse("core:exeat_detail", args=[exeat.pk])
         )
+
+    def test_notification_read_rejects_an_external_redirect_target(self):
+        self._answered(Exeat.GuardianDecision.REJECTED)
+        notification = StaffNotification.objects.get(user=self.hm)
+        notification.url = "https://attacker.example/"
+        notification.save(update_fields=["url"])
+        self.client.force_login(self.hm)
+
+        response = self.client.post(
+            reverse("core:notification_read", args=[notification.pk])
+        )
+
+        self.assertRedirects(response, reverse("core:notifications"))
 
     def test_a_read_alert_leaves_the_staff_bell(self):
         exeat = self._answered(Exeat.GuardianDecision.REJECTED)

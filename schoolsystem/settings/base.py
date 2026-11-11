@@ -1,4 +1,5 @@
 import os
+from email.utils import parseaddr
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -202,7 +203,9 @@ DATABASES = {
         "CONN_MAX_AGE": 600,
         "CONN_HEALTH_CHECKS": True,
         "OPTIONS": {
-            "options": "-c statement_timeout=30000ms",
+            "options": os.getenv(
+                "DATABASE_CONNECTION_OPTIONS", "-c statement_timeout=30000ms"
+            ).strip(),
             **({"sslmode": DB_SSLMODE} if DB_SSLMODE else {}),
         },
     }
@@ -253,6 +256,7 @@ CACHES = {
         "BACKEND": os.getenv("CACHE_BACKEND", "").strip()
         or "django.core.cache.backends.locmem.LocMemCache",
         "LOCATION": os.getenv("CACHE_LOCATION", "").strip() or "schoolsystem-cache",
+        "OPTIONS": {"db": env_int("CACHE_REDIS_DB", 1)},
     }
 }
 
@@ -269,8 +273,10 @@ PUBLIC_REPORT_RATE_WINDOW = env_int("PUBLIC_REPORT_RATE_WINDOW", 3600)
 # (Render terminates TLS and adds one hop, so the default of 1 is correct).
 TRUSTED_PROXY_COUNT = max(1, env_int("TRUSTED_PROXY_COUNT", 1))
 
-# Lifetime of a public student-ID QR token, in days. 0 disables expiry.
-STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS = env_int("STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS", 0)
+# Lifetime of a public student-ID QR token, in days.
+STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS = env_int(
+    "STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS", 180
+)
 
 
 # -----------------------------------------------------------------------------
@@ -487,7 +493,7 @@ GUARDIAN_DECISION_RATE_WINDOW = env_int("GUARDIAN_DECISION_RATE_WINDOW", 600)
 # A deployment that wants background work must run both processes and set this
 # to True.
 BACKGROUND_JOBS_ENABLED = os.getenv(
-    "BACKGROUND_JOBS_ENABLED", "true"
+    "BACKGROUND_JOBS_ENABLED", "false"
 ).strip().lower() in {"1", "true", "yes", "on"}
 
 CELERY_BROKER_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0")
@@ -507,6 +513,10 @@ CELERY_BEAT_SCHEDULE = {
     "dispatch-queued-sms-deliveries": {
         "task": "core.tasks.dispatch_queued_sms_deliveries",
         "schedule": 60.0,
+    },
+    "check-sms-quota-low": {
+        "task": "core.tasks.check_sms_quota_low",
+        "schedule": 60 * 60.0,
     },
     "check-overdue-exeats-for-sms": {
         "task": "core.tasks.enqueue_overdue_exeat_reminders",
@@ -534,6 +544,55 @@ if not BACKGROUND_JOBS_ENABLED:
     # django_celery_beat. The explicit switch means "do not schedule anything".
     CELERY_BEAT_SCHEDULE = {}
 
+ADMINS = tuple(
+    (name or email, email)
+    for name, email in (
+        parseaddr(entry.strip())
+        for entry in os.getenv("DJANGO_ADMINS", "").split(",")
+    )
+    if email
+)
+SERVER_EMAIL = os.getenv("SERVER_EMAIL", "server-error@localhost").strip()
+LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {
+        "standard": {
+            "format": "%(asctime)s %(levelname)s %(name)s %(message)s",
+        },
+    },
+    "filters": {
+        "require_debug_false": {
+            "()": "django.utils.log.RequireDebugFalse",
+        },
+    },
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+            "level": LOG_LEVEL,
+        },
+        "mail_admins": {
+            "class": "django.utils.log.AdminEmailHandler",
+            "filters": ["require_debug_false"],
+            "include_html": False,
+            "level": "ERROR",
+        },
+    },
+    "loggers": {
+        "django": {
+            "handlers": ["console"],
+            "level": LOG_LEVEL,
+            "propagate": True,
+        },
+        "django.request": {
+            "handlers": ["console", "mail_admins"],
+            "level": "ERROR",
+            "propagate": False,
+        },
+    },
+}
 
 # -----------------------------------------------------------------------------
 # PUBLIC MARKETING WEBSITE (Eden Creative Systems / Edensys)

@@ -17,7 +17,11 @@ from core.api.base import (
     parse_json,
     success,
 )
-from core.api.serializers import exeat_summary, student_summary
+from core.api.serializers import (
+    exeat_summary,
+    gate_duty_payload,
+    student_summary,
+)
 from core.forms import (
     DormitoryCapacityExceptionForm,
     GateDutyAssignmentForm,
@@ -69,48 +73,6 @@ def _capacity_exception_payload(exception):
             else None
         ),
         "created_at": exception.created_at.isoformat(),
-    }
-
-
-def _gate_duty_payload(assignment):
-    user = assignment.user
-    approver = assignment.approved_by
-    cancelled_by = assignment.cancelled_by
-    return {
-        "id": str(assignment.pk),
-        "user": {
-            "id": str(user.pk),
-            "username": user.get_username(),
-            "full_name": user.get_full_name() or user.get_username(),
-        },
-        "gate_name": assignment.gate_name,
-        "starts_at": assignment.starts_at.isoformat(),
-        "ends_at": assignment.ends_at.isoformat(),
-        "is_temporary": assignment.is_temporary,
-        "reason": assignment.reason,
-        "is_active": assignment.is_active_at(),
-        "approved_by": (
-            {
-                "id": str(approver.pk),
-                "full_name": approver.get_full_name() or approver.get_username(),
-            }
-            if approver
-            else None
-        ),
-        "cancelled_at": (
-            assignment.cancelled_at.isoformat() if assignment.cancelled_at else None
-        ),
-        "cancelled_by": (
-            {
-                "id": str(cancelled_by.pk),
-                "full_name": (
-                    cancelled_by.get_full_name() or cancelled_by.get_username()
-                ),
-            }
-            if cancelled_by
-            else None
-        ),
-        "created_at": assignment.created_at.isoformat(),
     }
 
 
@@ -237,7 +199,7 @@ def gate_duty_assignments(request):
         GATE_DUTY_ORDERING,
         default="-starts_at",
     )
-    items, pagination = paginate(request, queryset, _gate_duty_payload)
+    items, pagination = paginate(request, queryset, gate_duty_payload)
     return success(request, items, pagination=pagination)
 
 

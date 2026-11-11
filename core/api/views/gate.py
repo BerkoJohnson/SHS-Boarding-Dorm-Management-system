@@ -18,6 +18,7 @@ from core.api.base import (
 from core.api.serializers import (
     exeat_detail,
     exeat_summary,
+    gate_duty_payload,
     movement_payload,
     student_summary,
 )
@@ -35,6 +36,7 @@ from core.models import (
 from core.permissions import GATE_ROLES, can_log_gate_check, get_gate_house_scope
 from core.services.gate_movements import record_gate_departure, record_gate_return
 from core.services.late_returns import open_late_return_incident
+from core.services.operational import active_gate_assignment
 from core.services.sms import enqueue_exeat_event_sms
 
 
@@ -186,6 +188,12 @@ def overview(request):
     user = request.api_user
     house_scope = get_gate_house_scope(user)
     now = timezone.now()
+    profile = getattr(user, "profile", None)
+    current_duty = None
+    if profile and profile.role == StaffRole.GATE_OFFICER:
+        assignment = active_gate_assignment(user, at=now)
+        if assignment is not None:
+            current_duty = gate_duty_payload(assignment)
 
     active_movements = ExeatMovement.objects.filter(
         actual_departure__isnull=False,
@@ -356,6 +364,7 @@ def overview(request):
     return success(
         request,
         {
+            "current_duty": current_duty,
             "summary": {
                 "total_boarders": total_boarders,
                 "currently_out": currently_out_count,

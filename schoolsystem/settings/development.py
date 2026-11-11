@@ -4,6 +4,7 @@ from .base import *
 
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'default-insecure-key-for-dev')
 DEBUG = os.getenv('DEBUG', 'True') == 'True'
+CELERY_ALLOW_LOOPBACK_BROKER = True
 
 ALLOWED_HOSTS = (
     ["*"] if TENANCY_ENABLED else ["127.0.0.1", "localhost"]

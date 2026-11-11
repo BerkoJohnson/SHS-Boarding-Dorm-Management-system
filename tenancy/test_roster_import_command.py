@@ -117,7 +117,7 @@ class TenantRosterImportGuardTests(SimpleTestCase):
 
         with self.assertRaisesMessage(
             CommandError,
-            "Tenant schema 'missing_school' was not found.",
+            "Tenant schema 'missing_school' was not found or is inactive.",
         ):
             call_command(
                 "tenant_roster_import",
@@ -162,7 +162,10 @@ class TenantRosterImportGuardTests(SimpleTestCase):
                 stdout=output,
             )
 
-        tenant_objects.filter.assert_called_with(schema_name="school_one")
+        tenant_objects.filter.assert_called_with(
+            schema_name="school_one",
+            is_active=True,
+        )
         tenant.__enter__.assert_called_once_with()
         tenant.__exit__.assert_called_once()
         validate_roster.assert_called_once()

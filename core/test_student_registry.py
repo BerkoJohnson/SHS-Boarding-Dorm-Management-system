@@ -95,6 +95,24 @@ class ImportRosterCommandTenantTests(SimpleTestCase):
         ):
             call_command("import_roster", "roster.csv")
 
+    @override_settings(TENANCY_ENABLED=False)
+    @patch("core.management.commands.import_roster.import_student_roster")
+    def test_non_interactive_import_requires_explicit_confirmation(
+        self,
+        import_roster,
+    ):
+        with self.assertRaisesMessage(
+            CommandError,
+            "Roster import needs explicit confirmation.",
+        ):
+            call_command(
+                "import_roster",
+                "roster.csv",
+                stdout=io.StringIO(),
+            )
+
+        import_roster.assert_not_called()
+
     @override_settings(TENANCY_ENABLED=True)
     @patch("core.management.commands.import_roster.import_student_roster")
     @patch("tenancy.models.Tenant.objects")
@@ -116,10 +134,14 @@ class ImportRosterCommandTenantTests(SimpleTestCase):
                 "import_roster",
                 str(roster_path),
                 schema="school_one",
+                yes=True,
                 stdout=output,
             )
 
-        tenant_objects.filter.assert_called_once_with(schema_name="school_one")
+        tenant_objects.filter.assert_called_once_with(
+            schema_name="school_one",
+            is_active=True,
+        )
         tenant_context.__enter__.assert_called_once_with()
         tenant_context.__exit__.assert_called_once()
         import_roster.assert_called_once()
@@ -132,7 +154,7 @@ class ImportRosterCommandTenantTests(SimpleTestCase):
 
         with self.assertRaisesMessage(
             CommandError,
-            "Tenant schema 'missing_school' was not found.",
+            "Tenant schema 'missing_school' was not found or is inactive.",
         ):
             call_command(
                 "import_roster",
@@ -1786,7 +1808,7 @@ class StudentRegistryTests(TestCase):
             roster_path.write_bytes(uploaded_file.read())
             output = io.StringIO()
 
-            call_command("import_roster", str(roster_path), stdout=output)
+            call_command("import_roster", str(roster_path), yes=True, stdout=output)
 
         self.assertIn("1 student record(s) imported", output.getvalue())
         self.assertTrue(
@@ -1821,7 +1843,7 @@ class StudentRegistryTests(TestCase):
             roster_path.write_bytes(uploaded_file.read())
 
             with self.assertRaisesMessage(CommandError, "CSV, row 3"):
-                call_command("import_roster", str(roster_path))
+                call_command("import_roster", str(roster_path), yes=True)
 
         self.assertFalse(Student.objects.exists())
 

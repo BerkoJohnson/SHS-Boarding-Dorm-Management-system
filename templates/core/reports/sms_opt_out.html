@@ -91,7 +91,7 @@
               <td class="py-3 pr-4 whitespace-nowrap">{{ entry.created_at|date:"Y-m-d H:i" }}</td>
               <td class="py-3">
                 {% if entry.active %}
-                  <form method="post">
+                  <form method="post" onsubmit="return confirm('Restore SMS consent for this phone number?');">
                     {% csrf_token %}
                     <input type="hidden" name="opt_out_id" value="{{ entry.pk }}">
                     <button type="submit" name="action" value="revoke" class="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50">Restore consent</button>

@@ -12,10 +12,12 @@ Pending until a Housemaster decides through the normal approval route.
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import logging
 import secrets
 from collections import namedtuple
 from datetime import timedelta
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.db import transaction
@@ -69,6 +71,47 @@ def _guardian_phone(exeat):
     return normalize_phone_number(getattr(guardian, "phone_number", ""))
 
 
+def _is_public_hostname(hostname):
+    normalized = (hostname or "").strip().rstrip(".").lower()
+    if (
+        not normalized
+        or "." not in normalized
+        or normalized in {"localhost", "testserver"}
+        or normalized.endswith((".localhost", ".local", ".test", ".invalid"))
+    ):
+        return False
+    try:
+        ipaddress.ip_address(normalized)
+    except ValueError:
+        return True
+    return False
+
+
+def _guardian_decision_origin(request):
+    if getattr(settings, "TENANCY_ENABLED", False):
+        tenant_id = getattr(getattr(request, "tenant", None), "pk", None)
+        if tenant_id is None:
+            return ""
+
+        from tenancy.models import Domain
+
+        domains = Domain.objects.filter(
+            tenant_id=tenant_id,
+            tenant__is_active=True,
+            is_verified=True,
+            folder="",
+        ).order_by("-is_primary", "domain")
+        for hostname in domains.values_list("domain", flat=True):
+            if _is_public_hostname(hostname):
+                return f"https://{hostname}"
+        return ""
+
+    if not request.is_secure():
+        return ""
+    hostname = urlsplit(f"//{request.get_host()}").hostname
+    return f"https://{hostname}" if _is_public_hostname(hostname) else ""
+
+
 def issue_decision_link(exeat, *, origin, ttl_hours=None):
     """Store a fresh single-use token for ``exeat`` and return its public link.
 
@@ -102,15 +145,24 @@ def issue_decision_link(exeat, *, origin, ttl_hours=None):
 
 
 def issue_decision_link_for_request(exeat, request):
-    """Issue the link on the host the staff member actually used.
+    """Issue the link on the verified public school host.
 
-    A guardian has to land on the school's own hostname, never the marketing
-    domain, and a student with no guardian number has nobody to answer.
+    A guardian cannot follow a localhost or private development URL. In tenant
+    mode, use a verified school domain rather than trusting the incoming host;
+    outside tenant mode, only use a non-local DNS hostname. Never fall back to
+    the marketing domain.
     """
 
     if not _guardian_phone(exeat):
         return None
-    origin = request.build_absolute_uri("/").rstrip("/")
+    origin = _guardian_decision_origin(request)
+    if not origin:
+        logger.warning(
+            "Guardian consent link was not issued for exeat %s because no "
+            "verified public school domain is available",
+            exeat.pk,
+        )
+        return None
     return issue_decision_link(exeat, origin=origin)
 
 
@@ -172,6 +224,7 @@ def record_guardian_decision(exeat, decision, *, phone_number=None):
 
     exeat.guardian_decision = decision
     exeat.guardian_decided_at = timezone.now()
+    exeat.guardian_decision_token_hash = ""
     if phone_number:
         exeat.guardian_decision_phone = phone_number
     exeat.guardian_decision_expires_at = None
@@ -179,6 +232,7 @@ def record_guardian_decision(exeat, decision, *, phone_number=None):
         update_fields=[
             "guardian_decision",
             "guardian_decided_at",
+            "guardian_decision_token_hash",
             "guardian_decision_phone",
             "guardian_decision_expires_at",
             "updated_at",

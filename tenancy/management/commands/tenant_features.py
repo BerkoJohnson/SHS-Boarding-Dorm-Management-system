@@ -38,7 +38,7 @@ LIMIT_FEATURES = {
     "max_students": "Maximum enrolled students",
     "max_staff": "Maximum staff accounts",
     "max_dormitories": "Maximum configured dormitories",
-    "max_sms_monthly": "Monthly SMS segment limit (0=unlimited)",
+    "max_sms_monthly": "Monthly SMS segment limit (0=none; leave unset for unlimited)",
 }
 
 

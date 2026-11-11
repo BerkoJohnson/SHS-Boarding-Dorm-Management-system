@@ -193,6 +193,24 @@ def dispatch_queued_sms_deliveries(tenant_schema: str | None = None) -> int:
 
 
 @shared_task
+def check_sms_quota_low(tenant_schema: str | None = None) -> int | bool:
+    return _run_for_each_tenant(
+        check_sms_quota_low,
+        tenant_schema,
+        _check_sms_quota_low_for_current_tenant,
+    )
+
+
+def _check_sms_quota_low_for_current_tenant() -> bool:
+    from core.models import SMSConfiguration
+    from core.services.sms_alerts import notify_sms_quota_low
+
+    if not SMSConfiguration.is_enabled():
+        return False
+    return notify_sms_quota_low()
+
+
+@shared_task
 def send_scheduled_report_emails(
     tenant_schema: str | None = None,
 ) -> int | dict[str, int]:
@@ -286,6 +304,7 @@ def _enqueue_overdue_exeat_reminders_for_current_tenant() -> int:
     from core.models import Exeat, ExeatReconciliation, SMSConfiguration, SMSDelivery
     from core.services.late_returns import (
         notify_missed_return,
+        notify_unconfirmed_departure,
         open_late_return_incident,
     )
     from core.services.sms import enqueue_exeat_event_sms
@@ -309,8 +328,20 @@ def _enqueue_overdue_exeat_reminders_for_current_tenant() -> int:
         )
         .select_related("student", "student__guardian", "student__house")
     )
+    unresolved_exeats = (
+        Exeat.objects.filter(
+            status=Exeat.Status.APPROVED,
+            expected_return__lte=now,
+            movement__actual_departure__isnull=True,
+            reconciliation__isnull=True,
+        )
+        .select_related("student", "student__house")
+    )
 
     count = 0
+    for exeat in unresolved_exeats:
+        notify_unconfirmed_departure(exeat, detected_at=now)
+
     for exeat in active_exeats:
         if not exeat.expected_return or now < exeat.expected_return:
             continue

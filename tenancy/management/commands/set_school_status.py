@@ -1,10 +1,12 @@
 from django.apps import AppConfig
+from django.contrib.auth import get_user_model
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 
+from core.models import StaffRole, UserProfile
 from tenancy.models import Domain, Tenant
 from ._guided import launch_guided
 
@@ -39,6 +41,26 @@ def _require_active_calendar(tenant):
             "Set up an active academic year and term before activating "
             f"this school. {error.messages[0]}"
         ) from error
+
+
+def _require_active_administrator(tenant):
+    User = get_user_model()
+    with tenant:
+        has_profile_admin = UserProfile.objects.filter(
+            user__is_active=True,
+            role=StaffRole.ADMIN,
+        ).exists()
+        has_django_admin = User.objects.filter(
+            is_active=True,
+            is_staff=True,
+            is_superuser=True,
+        ).exists()
+    if not (has_profile_admin or has_django_admin):
+        raise CommandError(
+            "Create an active school administrator before activating this "
+            "school. Use 'runschema createsuperuser' or assign an active "
+            "ADMIN staff profile."
+        )
 
 
 class Command(BaseCommand):
@@ -110,6 +132,7 @@ class Command(BaseCommand):
                 )
 
             _require_active_calendar(tenant)
+            _require_active_administrator(tenant)
 
         tenant.is_active = options["activate"]
         tenant.save(update_fields=["is_active"])

@@ -96,7 +96,7 @@ class StudentIdCardTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["selected_layout"], "crest")
-        self.assertEqual(len(response.context["layouts"]), 3)
+        self.assertEqual(len(response.context["layouts"]), 5)
         self.assertContains(response, "layout-crest")
         self.assertContains(response, "crest-front-header")
         self.assertContains(response, "crest-back-panel")
@@ -130,12 +130,14 @@ class StudentIdCardTests(TestCase):
         self.client.force_login(self.admin)
         url = reverse("core:student_id_card", args=[self.student.pk])
 
-        for layout in ("classic", "modern"):
+        for layout in ("classic", "modern", "heritage", "ocean"):
             with self.subTest(layout=layout):
                 response = self.client.get(url, {"layout": layout})
 
                 self.assertEqual(response.status_code, 200)
+                self.assertContains(response, f'<option value="{layout}"')
                 self.assertContains(response, "Atebubu SHS")
+                self.assertContains(response, f"layout-{layout}")
                 self.assertContains(response, "Atebubu, Bono East Region")
                 self.assertContains(response, "+233 20 000 0000")
                 card_markup = response.content.split(b'<main class="card-print-area', 1)[1].split(b"</main>", 1)[0]
@@ -147,7 +149,7 @@ class StudentIdCardTests(TestCase):
                 self.assertNotIn(b"SCHOOL CONTACT", card_markup)
 
     def test_generated_card_images_use_configured_school_identity(self):
-        for layout in ("classic", "crest", "modern"):
+        for layout in ("classic", "crest", "modern", "heritage", "ocean"):
             for side in ("front", "back"):
                 with self.subTest(layout=layout, side=side):
                     image_bytes = render_student_card_side(
@@ -162,6 +164,14 @@ class StudentIdCardTests(TestCase):
                     with Image.open(BytesIO(image_bytes)) as image:
                         self.assertEqual(image.format, "PNG")
                         self.assertEqual(image.size, (CARD_WIDTH, CARD_HEIGHT))
+                        if layout == "heritage" and side == "front":
+                            self.assertEqual(image.getpixel((300, 10)), (99, 45, 60))
+                        elif layout == "heritage" and side == "back":
+                            self.assertEqual(image.getpixel((180, 100)), (212, 168, 79))
+                        elif layout == "ocean" and side == "front":
+                            self.assertEqual(image.getpixel((300, 10)), (56, 168, 221))
+                        elif layout == "ocean" and side == "back":
+                            self.assertEqual(image.getpixel((10, 300)), (18, 60, 101))
 
     def test_generated_card_image_embeds_the_configured_school_logo(self):
         logo_output = BytesIO()

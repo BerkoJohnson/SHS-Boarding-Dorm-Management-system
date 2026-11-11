@@ -73,3 +73,15 @@ def notify_sms_quota_low():
         f"{remaining} of {limit} monthly SMS messages remain. Review usage and top up or adjust the quota.",
     )
     return True
+
+
+def notify_sms_quota_exhausted():
+    """Alert once per month when the SMS quota prevents new notifications."""
+    month_key = timezone.localtime().strftime("%Y-%m")
+    _notify_sms_administrators(
+        f"quota-exhausted-{month_key}",
+        "SMS quota exhausted",
+        "New SMS notifications are being withheld because the monthly SMS "
+        "quota has been reached. No SMS was sent. Increase the tenant quota "
+        "or wait for the next monthly period.",
+    )

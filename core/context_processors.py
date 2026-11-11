@@ -6,6 +6,7 @@ from django.db import DatabaseError
 from django.urls import reverse
 from django.utils import timezone
 from django.db.models import Q
+from tenancy.entitlements import feature_enabled
 from core.models import (
     Exeat, ExeatReconciliation, DisciplinaryRecord, SchoolConfiguration,
     SMSConfiguration, StaffNotification, StaffRole,
@@ -78,6 +79,14 @@ def sms_dispatch_enabled_safe() -> bool:
     """
     try:
         return SMSConfiguration.is_enabled()
+    except DatabaseError:
+        return False
+
+
+def sms_dispatch_entitled_safe() -> bool:
+    """Whether this tenant's plan permits guardian SMS."""
+    try:
+        return feature_enabled("sms_dispatch")
     except DatabaseError:
         return False
 
@@ -375,7 +384,9 @@ def header_context(request) -> Dict[str, Any]:
     can_view_reports = is_super or (has_house_scope and role in REPORT_ROLES)
     # Mirrors role_required on the guardian SMS page, so the sidebar never offers
     # a link that bounces the account back to its dashboard.
-    can_send_guardian_sms = is_super or role in ADMIN_ROLES
+    can_send_guardian_sms = (
+        (is_super or role in ADMIN_ROLES) and sms_dispatch_entitled_safe()
+    )
     sms_enabled = sms_dispatch_enabled_safe()
     can_view_config = is_super or role == StaffRole.ADMIN
     can_view_config_audit = is_super or role in ADMIN_ROLES
@@ -402,6 +413,10 @@ def header_context(request) -> Dict[str, Any]:
         StaffRole.ADMIN,
         StaffRole.SENIOR_HOUSEMASTER,
     ) or (has_house_scope and role == StaffRole.HOUSEMASTER)
+    can_manage_roll_call_corrections = is_super or role in (
+        StaffRole.ADMIN,
+        StaffRole.SENIOR_HOUSEMASTER,
+    )
     can_view_disputes = can_view_roll_call_corrections
     can_manage_gate_duty = can_view_exeat_reviews
     can_manage_capacity_exceptions = can_view_exeat_reviews
@@ -443,6 +458,7 @@ def header_context(request) -> Dict[str, Any]:
         "can_view_exeat_reviews": can_view_exeat_reviews,
         "can_view_late_returns": can_view_late_returns,
         "can_view_roll_call_corrections": can_view_roll_call_corrections,
+        "can_manage_roll_call_corrections": can_manage_roll_call_corrections,
         "can_view_disputes": can_view_disputes,
         "can_manage_gate_duty": can_manage_gate_duty,
         "can_manage_capacity_exceptions": can_manage_capacity_exceptions,
