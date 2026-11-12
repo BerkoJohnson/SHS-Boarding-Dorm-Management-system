@@ -95,8 +95,8 @@ def notify_missed_return(exeat, *, detected_at=None):
 
     This is the first D3 stage and deliberately precedes the incident threshold:
     a short delay still needs a written alert and guardian contact without
-    opening a formal late-return incident. The notification URL carries the
-    exeat ID so repeated scheduler runs remain idempotent.
+    opening a formal late-return incident. The notification links to the pass
+    details and remains idempotent across the former late-return-list URL.
     """
     detected_at = detected_at or timezone.now()
     if not exeat.expected_return or detected_at < exeat.expected_return:
@@ -104,11 +104,12 @@ def notify_missed_return(exeat, *, detected_at=None):
     owner = _house_owner(exeat)
     if owner is None or owner.user_id is None:
         return False
-    url = f"{reverse('core:late_return_incidents')}?exeat={exeat.pk}"
+    url = reverse("core:exeat_detail", args=[exeat.pk])
+    legacy_url = f"{reverse('core:late_return_incidents')}?exeat={exeat.pk}"
     if StaffNotification.objects.filter(
         user=owner.user,
         kind=StaffNotification.Kind.LATE_RETURN,
-        url=url,
+        url__in=(url, legacy_url),
         title="Student missed expected return",
     ).exists():
         return False
@@ -241,7 +242,7 @@ def open_late_return_incident(
         previous_level is not None and level > previous_level
     )
     if escalated:
-        url = reverse("core:late_return_incidents")
+        url = reverse("core:late_return_incident_resolve", args=[incident.pk])
         for user in _notification_users_for_level(exeat, level):
             StaffNotification.objects.create(
                 user=user,

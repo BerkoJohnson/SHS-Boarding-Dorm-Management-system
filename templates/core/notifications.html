@@ -39,7 +39,7 @@
           <p class="mt-1 text-xs text-slate-500">{{ notification.get_kind_display }} · {{ notification.created_at|date:"d M Y, H:i" }}</p>
         </div>
         <div class="flex shrink-0 gap-2">
-          {% if notification.url %}
+          {% if notification.can_open %}
           <form method="post" action="{% url 'core:notification_read' notification.pk %}">
             {% csrf_token %}
             <button type="submit" class="min-h-9 rounded-lg border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50">Open</button>

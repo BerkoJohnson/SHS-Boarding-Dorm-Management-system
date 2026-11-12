@@ -249,6 +249,11 @@ urlpatterns = [
         name="boarding_demographics",
     ),
     path("reports/sms-usage/", views.sms_usage_view, name="sms_usage"),
+    path(
+        "reports/sms-delivery/<uuid:delivery_pk>/",
+        views.sms_delivery_detail_view,
+        name="sms_delivery_detail",
+    ),
     path("reports/sms-group/", views.group_sms_view, name="group_sms"),
     path("reports/sms-opt-out/", views.sms_opt_out_view, name="sms_opt_out"),
     path("reports/config-audit/", views.config_audit_view, name="config_audit"),

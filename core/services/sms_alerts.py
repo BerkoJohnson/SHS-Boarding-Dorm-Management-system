@@ -3,21 +3,24 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db.models import Q
+from django.urls import reverse
 from django.utils import timezone
 
 from core.models import StaffNotification, StaffRole
 
 
-def _notify_sms_administrators(key, title, message):
+def _notify_sms_administrators(key, title, message, *, url=None):
     user_model = get_user_model()
     recipients = user_model.objects.filter(is_active=True).filter(
         Q(is_superuser=True)
         | Q(profile__role__in=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER))
     )
+    legacy_url = f"/reports/sms-usage/?alert={key}"
+    notification_url = url or legacy_url
     existing = set(
         StaffNotification.objects.filter(
             kind=StaffNotification.Kind.SMS_ALERT,
-            url=f"/reports/sms-usage/?alert={key}",
+            url__in=(legacy_url, notification_url),
             user_id__in=recipients.values("pk"),
         ).values_list("user_id", flat=True)
     )
@@ -28,7 +31,7 @@ def _notify_sms_administrators(key, title, message):
                 kind=StaffNotification.Kind.SMS_ALERT,
                 title=title,
                 message=message,
-                url=f"/reports/sms-usage/?alert={key}",
+                url=notification_url,
             )
             for user_id in recipients.values_list("pk", flat=True)
             if user_id not in existing
@@ -46,6 +49,7 @@ def notify_sms_delivery_failed(delivery, *, failure_reason=None):
         f"delivery-{delivery.pk}",
         "SMS delivery failed",
         message,
+        url=reverse("core:sms_delivery_detail", args=(delivery.pk,)),
     )
 
 

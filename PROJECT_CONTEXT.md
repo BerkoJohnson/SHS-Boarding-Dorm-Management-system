@@ -124,6 +124,8 @@ Do not use this as a second task plan or copy unrelated task details into it.
 
 **Verified 2026-11-05:** `.\.venv\Scripts\python.exe .\manage.py test core.test_migrate_neon --settings=schoolsystem.settings.test --noinput` passed (6 tests). `manage.py migrate_neon --help` loads the production defaults without connecting to Neon.
 
+**Verified 2026-11-12:** the seven tests in `core.test_migrate_neon` pass, including the production default, explicit settings override, and unchanged settings selection for other commands. Production settings still require the complete production environment (including `DJANGO_ADMINS`); no live Neon migration was run.
+
 ## Exeat request workflow
 
 | File | Existing responsibility / preserve |
@@ -340,11 +342,31 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   action in `core/views.py`.
 - `templates/components/header_notifications.html` omits the summary row when all summary
   counts are zero and lets alert titles/details wrap instead of hiding them in a single line.
+- Failed-SMS notifications open a protected, house-scoped delivery detail page showing the
+  recipient, destination, message, attempt metadata, provider reference, and stored failure
+  reason. Older `/reports/sms-usage/?alert=delivery-<uuid>` links redirect to that detail page.
+- Missed-return notifications link to the related exeat; the former `?exeat=<uuid>` URL redirects
+  there. Escalated late-return, new emergency-review, and new roll-call-correction notifications
+  link to their specific review records. Older escalated late-return notices resolve by exeat
+  reference to the incident, or to the exeat details if the incident no longer exists.
+  The notifications inbox hides `Open` for these legacy incident notices when the referenced
+  incident is resolved, closed, or missing; the notice and its read state remain intact, and
+  unread notices still offer `Mark read`.
+  Previously stored emergency-review and roll-call-correction notices may still point to a queue
+  because their URLs lack record IDs.
+- Other workflow-generated staff notices include the related student/pass or decision, a reason
+  or requested action, and a destination link; keep their workflow content and ownership rules
+  unchanged when adjusting shared notification presentation.
 - Focused coverage: `core.tests.HeaderComponentsTests` and
   `core.test_auth_configuration.LogoutMethodTests`. Run with the isolated
   `shs_scratch7_settings` module using `PYTHONPATH=C:\RebuildEden\django\shs-scratch`.
 - **Verified 2026-11-07:** both selectors passed (8 tests) against its private scratch test
   database.
+- **Verified 2026-11-12:** 15 isolated SMS, missed-return, incident, emergency-review, and
+  roll-call-correction destination regression tests passed. A broader `ExeatSMSTests` run had
+  one unrelated failure in `test_group_sms_denies_senior_housemaster_without_headmaster_role`.
+- **Verified 2026-11-12:** focused late-return notification inbox tests passed for open,
+  investigating, resolved, closed, and missing incidents; Django system checks passed.
 
 ## Dark-mode palette
 
@@ -586,9 +608,24 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   `configuration_entities.py` exposes paginated CRUD only for the explicit
   allowlist of academic, school-structure, exeat-category, and disciplinary
   code records; form validation is reused and deletion is blocked for active
-  or referenced records. Staff accounts and arbitrary model CRUD are not
-  exposed. Multipart school-logo clearing accepts normal string boolean
-  values as well as JSON boolean values.
+  or referenced records. Staff accounts use dedicated form-backed endpoints;
+  arbitrary model CRUD is not exposed. Multipart school-logo clearing accepts
+  normal string boolean values as well as JSON boolean values.
+- Staff account API updates accept `roll_call_dormitory_ids` and persist them
+  on `UserProfile.roll_call_dormitories`; HouseMaster house assignment remains
+  on the separate `HouseMaster` record. `/meta/` reports assigned dormitory IDs
+  (`null` for school-wide access), and `/reference/` supplies active Exeat
+  categories and conduct codes only to callers with the corresponding workflow
+  capability.
+- Teachers can list their role-required confirmations with
+  `/exeats/?bucket=pending_confirmations`; their Exeat detail includes the
+  guardian-consent state and chronological confirmation history. These
+  confirmation requirements are role-scoped, not assigned to a named Teacher.
+- General emergency authorization is restricted to Admin/Senior Housemaster;
+  Medical overrides retain their separate medical-pass rule. Keep web/API
+  override links and role tables aligned with `EXEAT_OVERRIDE_ROLES`.
+- Gate overview includes only the signed-in Gate Officer's active shift in
+  `current_duty`; it does not grant access to the school-wide duty roster.
 - `core/api/views/reports.py` exposes the existing boarding KPI,
   point-in-time demographics, and SMS usage report services at
   `/reports/boarding-kpi/`, `/reports/demographics/`, and
@@ -596,6 +633,9 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   preserve housemaster scope, and paginate rows across sections. SMS usage
   keeps monthly quota tenant-wide and does not serialize recipient contact
   details or message bodies.
+- Housing-report “Awaiting room placement” counts only active boarding students
+  already assigned to a dormitory but not to a room; it must stay aligned with
+  the boarding KPI definition and separate from “Awaiting dorm placement.”
 - `core/api/views/guardian.py` adds unauthenticated GET/POST consent handling
   for the one-time token delivered by guardian SMS. GET is non-consuming;
   POST applies the existing per-IP throttle and calls

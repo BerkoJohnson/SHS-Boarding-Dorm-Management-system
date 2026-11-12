@@ -344,6 +344,7 @@ def get_detailed_report(
                         Student.EnrollmentStatus.APPROVED,
                         Student.EnrollmentStatus.IN_PROGRESS,
                     ),
+                    students__dormitory__isnull=False,
                     students__room__isnull=True,
                 ),
             ),

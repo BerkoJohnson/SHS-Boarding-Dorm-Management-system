@@ -50,6 +50,22 @@ class MigrateNeonCommandTests(SimpleTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_manage_py_keeps_selected_settings_for_other_commands(self):
+        environment = os.environ.copy()
+        environment["DJANGO_SETTINGS_MODULE"] = "schoolsystem.settings.development"
+        environment["PGSSLMODE"] = "invalid"
+        manage_py = Path(__file__).resolve().parents[1] / "manage.py"
+        result = subprocess.run(
+            [sys.executable, str(manage_py), "check", "--help"],
+            cwd=manage_py.parent,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_refuses_non_production_settings(self):
         with (
             patch.dict(

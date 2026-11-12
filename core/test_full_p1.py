@@ -53,7 +53,10 @@ from core.services.exeat_workflow import (
     decide_exeat_review,
     reschedule_exeat,
 )
-from core.services.late_returns import open_late_return_incident
+from core.services.late_returns import (
+    open_late_return_incident,
+    resolve_late_return_incident,
+)
 from core.services.roll_call_corrections import (
     request_roll_call_correction,
     review_roll_call_correction,
@@ -201,6 +204,7 @@ class EmergencyOverrideTests(TestCase):
             StaffNotification.objects.filter(
                 user=self.f.admin_user,
                 kind=StaffNotification.Kind.EXEAT_REVIEW,
+                url=reverse("core:exeat_review_decision", args=[review.pk]),
             ).exists()
         )
 
@@ -366,10 +370,11 @@ class LateReturnTests(TestCase):
     def setUp(self):
         self.f = _make_fixtures()
 
-    def _overdue_exeat(self, *, hours_late=3):
+    def _overdue_exeat(self, *, hours_late=3, student=None):
         now = timezone.now()
         exeat = _make_exeat(
             self.f,
+            student=student,
             status=Exeat.Status.APPROVED,
             approved_by=self.f.hm,
             expected_departure=now - timedelta(hours=5),
@@ -419,6 +424,148 @@ class LateReturnTests(TestCase):
             title="Student missed expected return",
         )
         self.assertEqual(notifications.count(), 1)
+        self.assertEqual(
+            notifications.get().url,
+            reverse("core:exeat_detail", args=[exeat.pk]),
+        )
+
+    def test_missed_return_does_not_duplicate_a_legacy_notification(self):
+        exeat = self._overdue_exeat(hours_late=0.5)
+        StaffNotification.objects.create(
+            user=self.f.hm_user,
+            kind=StaffNotification.Kind.LATE_RETURN,
+            title="Student missed expected return",
+            message="Existing notification.",
+            url=(
+                f"{reverse('core:late_return_incidents')}?exeat={exeat.pk}"
+            ),
+        )
+
+        enqueue_overdue_exeat_reminders()
+
+        self.assertEqual(
+            StaffNotification.objects.filter(
+                user=self.f.hm_user,
+                kind=StaffNotification.Kind.LATE_RETURN,
+                title="Student missed expected return",
+            ).count(),
+            1,
+        )
+
+    def test_open_late_return_notification_action_requires_active_incident(self):
+        open_exeat = self._overdue_exeat(hours_late=3)
+        open_late_return_incident(open_exeat)
+
+        def create_student(suffix):
+            return Student.objects.create(
+                admission_no=f"P1-{suffix}",
+                index_number=f"P1-IDX-{suffix}",
+                full_name=f"P1 Student {suffix}",
+                gender=self.f.student.gender,
+                programme=self.f.programme,
+                house=self.f.house,
+                dormitory=self.f.dormitory,
+                residency=Student.ResidencyStatus.BOARDING,
+            )
+
+        investigating_exeat = self._overdue_exeat(
+            hours_late=3.25, student=create_student("002")
+        )
+        investigating_incident = open_late_return_incident(investigating_exeat)
+        investigating_incident.status = LateReturnIncident.Status.INVESTIGATING
+        investigating_incident.save(update_fields=["status"])
+        resolved_exeat = self._overdue_exeat(
+            hours_late=3.5, student=create_student("003")
+        )
+        resolved_incident = open_late_return_incident(resolved_exeat)
+        resolve_late_return_incident(
+            resolved_incident,
+            actor=self.f.hm_user,
+            resolution="Guardian confirmed the student returned.",
+            status=LateReturnIncident.Status.RESOLVED,
+        )
+        closed_exeat = self._overdue_exeat(
+            hours_late=4, student=create_student("004")
+        )
+        closed_incident = open_late_return_incident(closed_exeat)
+        resolve_late_return_incident(
+            closed_incident,
+            actor=self.f.hm_user,
+            resolution="The incident was investigated and closed.",
+            status=LateReturnIncident.Status.CLOSED,
+        )
+        missing_exeat = self._overdue_exeat(
+            hours_late=4.5, student=create_student("005")
+        )
+
+        def create_notification(exeat):
+            return StaffNotification.objects.create(
+                user=self.f.hm_user,
+                kind=StaffNotification.Kind.LATE_RETURN,
+                title="Late-return incident opened",
+                message=(
+                    f"{exeat.student.full_name} ({exeat.exeat_number}) is still out "
+                    "and requires investigation."
+                ),
+                url=reverse("core:late_return_incidents"),
+            )
+
+        active_notification = create_notification(open_exeat)
+        investigating_notification = create_notification(investigating_exeat)
+        resolved_notification = create_notification(resolved_exeat)
+        closed_notification = create_notification(closed_exeat)
+        missing_notification = create_notification(missing_exeat)
+        self.client.force_login(self.f.hm_user)
+
+        response = self.client.get(reverse("core:notifications"))
+
+        self.assertEqual(response.status_code, 200)
+        can_open_by_id = {
+            notification.pk: notification.can_open
+            for notification in response.context["notifications"]
+        }
+        self.assertTrue(can_open_by_id[active_notification.pk])
+        self.assertTrue(can_open_by_id[investigating_notification.pk])
+        self.assertFalse(can_open_by_id[resolved_notification.pk])
+        self.assertFalse(can_open_by_id[closed_notification.pk])
+        self.assertFalse(can_open_by_id[missing_notification.pk])
+        rendered_html = response.content.decode()
+
+        def action_markup(notification):
+            route = reverse("core:notification_read", args=[notification.pk])
+            opening_form = (
+                f'<form method="post" action="{route}">'
+            )
+            start = rendered_html.index(opening_form)
+            end = rendered_html.index("</form>", start) + len("</form>")
+            return rendered_html[start:end]
+
+        self.assertIn(">Open</button>", action_markup(active_notification))
+        self.assertIn(">Open</button>", action_markup(investigating_notification))
+        for notification in (
+            resolved_notification,
+            closed_notification,
+            missing_notification,
+        ):
+            markup = action_markup(notification)
+            self.assertNotIn(">Open</button>", markup)
+            self.assertIn(">Mark read</button>", markup)
+            notification.refresh_from_db()
+            self.assertIsNone(notification.read_at)
+
+    def test_legacy_missed_return_link_redirects_to_its_exeat(self):
+        exeat = self._overdue_exeat(hours_late=0.5)
+        self.client.force_login(self.f.hm_user)
+
+        response = self.client.get(
+            reverse("core:late_return_incidents"),
+            {"exeat": str(exeat.pk)},
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("core:exeat_detail", args=[exeat.pk]),
+        )
 
     def test_overdue_pass_without_departure_notifies_staff_only_and_is_idempotent(self):
         now = timezone.now()
@@ -472,7 +619,57 @@ class LateReturnTests(TestCase):
             StaffNotification.objects.filter(
                 user=self.f.admin_user,
                 kind=StaffNotification.Kind.LATE_RETURN,
+                url=reverse("core:late_return_incident_resolve", args=[incident.pk]),
             ).exists()
+        )
+
+    def test_legacy_incident_notification_opens_its_matching_incident(self):
+        exeat = self._overdue_exeat(hours_late=3)
+        incident = open_late_return_incident(exeat, detected_at=timezone.now())
+        notification = StaffNotification.objects.create(
+            user=self.f.hm_user,
+            kind=StaffNotification.Kind.LATE_RETURN,
+            title="Late-return incident opened",
+            message=(
+                f"{exeat.student.full_name} ({exeat.exeat_number}) is still out "
+                "and requires investigation."
+            ),
+            url=reverse("core:late_return_incidents"),
+        )
+        self.client.force_login(self.f.hm_user)
+
+        response = self.client.post(
+            reverse("core:notification_read", args=[notification.pk])
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("core:late_return_incident_resolve", args=[incident.pk]),
+        )
+        notification.refresh_from_db()
+        self.assertIsNotNone(notification.read_at)
+
+    def test_legacy_incident_notification_without_incident_opens_its_exeat(self):
+        exeat = self._overdue_exeat(hours_late=0.5)
+        notification = StaffNotification.objects.create(
+            user=self.f.hm_user,
+            kind=StaffNotification.Kind.LATE_RETURN,
+            title="Late-return incident opened",
+            message=(
+                f"{exeat.student.full_name} ({exeat.exeat_number}) is still out "
+                "and requires investigation."
+            ),
+            url=reverse("core:late_return_incidents"),
+        )
+        self.client.force_login(self.f.hm_user)
+
+        response = self.client.post(
+            reverse("core:notification_read", args=[notification.pk])
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("core:exeat_detail", args=[exeat.pk]),
         )
 
     def test_actual_late_return_creates_a_single_incident(self):

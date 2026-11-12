@@ -2,6 +2,7 @@ import hashlib
 import json
 import logging
 import mimetypes
+import re
 import uuid
 from pathlib import Path
 
@@ -4726,6 +4727,15 @@ def sms_usage_view(request):
     from core.services.reports import get_sms_usage_summary
     from tenancy.entitlements import quota_limit, sms_monthly_usage
 
+    alert_key = request.GET.get("alert", "")
+    if alert_key.startswith("delivery-"):
+        try:
+            delivery_pk = uuid.UUID(alert_key.removeprefix("delivery-"))
+        except ValueError as error:
+            raise Http404("SMS delivery alert not found.") from error
+        delivery = _get_sms_delivery_for_user(request.user, delivery_pk)
+        return redirect("core:sms_delivery_detail", delivery_pk=delivery.pk)
+
     house_scope = get_house_scope(request.user)
     filter_data = request.GET.copy()
     filter_data.pop("print", None)
@@ -4791,6 +4801,49 @@ def sms_usage_view(request):
     if request.htmx and request.GET.get("print") != "1":
         return render(request, "core/reports/partials/sms_usage_results.html", context)
     return render(request, template, context)
+
+
+def _get_sms_delivery_for_user(user, delivery_pk):
+    deliveries = SMSDelivery.objects.select_related(
+        "exeat__student__house",
+        "campaign__house",
+    )
+    house_scope = get_house_scope(user)
+    if house_scope is not None:
+        deliveries = deliveries.filter(
+            Q(exeat__student__house_id=house_scope.pk)
+            | Q(exeat__isnull=True, campaign__house_id=house_scope.pk)
+        )
+    return get_object_or_404(deliveries, pk=delivery_pk)
+
+
+@login_required
+@role_required(*REPORT_ROLES)
+@tenant_feature_required("advanced_reports")
+def sms_delivery_detail_view(request, delivery_pk):
+    """Show the scoped details and failure information for one SMS delivery."""
+    delivery = _get_sms_delivery_for_user(request.user, delivery_pk)
+    delivery_alert = (
+        StaffNotification.objects.filter(
+            user=request.user,
+            kind=StaffNotification.Kind.SMS_ALERT,
+            url__in=(
+                reverse("core:sms_delivery_detail", args=(delivery.pk,)),
+                f"/reports/sms-usage/?alert=delivery-{delivery.pk}",
+            ),
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    return render(
+        request,
+        "core/reports/sms_delivery_detail.html",
+        {
+            "delivery": delivery,
+            "delivery_alert": delivery_alert,
+            "school_configuration": SchoolConfiguration.get_solo(),
+        },
+    )
 
 
 def _sms_error_text(error):
@@ -6110,6 +6163,18 @@ def gate_duty_cancel_view(request, assignment_pk):
 @role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSEMASTER)
 def late_return_incidents_view(request):
     """Review late-return incidents and record investigation outcomes."""
+    exeat_id = request.GET.get("exeat", "").strip()
+    if exeat_id:
+        try:
+            exeat_pk = uuid.UUID(exeat_id)
+        except ValueError as error:
+            raise Http404("Exeat not found.") from error
+        exeat = get_object_or_404(
+            filter_exeats_for_user(request.user, Exeat.objects.all()),
+            pk=exeat_pk,
+        )
+        return redirect("core:exeat_detail", pk=exeat.pk)
+
     incidents = LateReturnIncident.objects.select_related(
         "student",
         "student__house",
@@ -6455,20 +6520,49 @@ def operational_settings_view(request):
 
 @login_required
 def notifications_view(request):
-    notifications = request.user.staff_notifications.select_related("user").order_by(
-        "-created_at"
-    )
-    unread = notifications.filter(read_at__isnull=True)
+    notification_queryset = request.user.staff_notifications.select_related(
+        "user"
+    ).order_by("-created_at")
+    unread = notification_queryset.filter(read_at__isnull=True)
     if request.method == "POST":
         if request.POST.get("action") == "read_all":
             unread.update(read_at=timezone.now())
             messages.success(request, "All notifications marked as read.")
         return redirect("core:notifications")
+    notifications = list(notification_queryset[:200])
+    late_return_exeats = {
+        match.group(1)
+        for notification in notifications
+        if (
+            notification.kind == StaffNotification.Kind.LATE_RETURN
+            and notification.title == "Late-return incident opened"
+            and (match := re.search(r"\((EXT-[^()]+)\)", notification.message))
+        )
+    }
+    active_late_return_exeats = set(
+        LateReturnIncident.objects.filter(
+            exeat__exeat_number__in=late_return_exeats,
+            status__in=(
+                LateReturnIncident.Status.OPEN,
+                LateReturnIncident.Status.INVESTIGATING,
+            ),
+        ).values_list("exeat__exeat_number", flat=True)
+    )
+    for notification in notifications:
+        notification.can_open = bool(notification.url)
+        if (
+            notification.kind == StaffNotification.Kind.LATE_RETURN
+            and notification.title == "Late-return incident opened"
+        ):
+            match = re.search(r"\((EXT-[^()]+)\)", notification.message)
+            notification.can_open = bool(
+                match and match.group(1) in active_late_return_exeats
+            )
     return render(
         request,
         "core/notifications.html",
         {
-            "notifications": notifications[:200],
+            "notifications": notifications,
             "unread_count": unread.count(),
         },
     )
@@ -6485,6 +6579,28 @@ def notification_read_view(request, notification_pk):
     if notification.read_at is None:
         notification.read_at = timezone.now()
         notification.save(update_fields=["read_at", "updated_at"])
+    if (
+        notification.kind == StaffNotification.Kind.LATE_RETURN
+        and notification.title == "Late-return incident opened"
+        and notification.url == reverse("core:late_return_incidents")
+    ):
+        exeat_number = re.search(r"\((EXT-[^()]+)\)", notification.message)
+        if exeat_number:
+            exeat = (
+                filter_exeats_for_user(request.user, Exeat.objects.all())
+                .filter(exeat_number=exeat_number.group(1))
+                .first()
+            )
+            if exeat:
+                incident = LateReturnIncident.objects.filter(
+                    exeat_id=exeat.pk
+                ).first()
+                if incident:
+                    return redirect(
+                        "core:late_return_incident_resolve",
+                        incident_pk=incident.pk,
+                    )
+                return redirect("core:exeat_detail", pk=exeat.pk)
     if notification.url and url_has_allowed_host_and_scheme(
         notification.url,
         allowed_hosts={request.get_host()},

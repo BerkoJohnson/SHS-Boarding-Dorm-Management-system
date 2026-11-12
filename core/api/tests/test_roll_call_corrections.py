@@ -4,6 +4,7 @@ import json
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.urls import reverse
 
 from core.api.tests.factories import (
     auth,
@@ -166,11 +167,13 @@ class RollCallCorrectionApiTests(TestCase):
                 target_id=correction.pk,
             ).exists()
         )
-        self.assertTrue(
-            StaffNotification.objects.filter(
-                user=self.senior,
-                kind=StaffNotification.Kind.ROLL_CALL_CORRECTION,
-            ).exists()
+        senior_notification = StaffNotification.objects.get(
+            user=self.senior,
+            kind=StaffNotification.Kind.ROLL_CALL_CORRECTION,
+        )
+        self.assertEqual(
+            senior_notification.url,
+            reverse("core:roll_call_correction_review", args=(correction.pk,)),
         )
         self.assertTrue(
             StaffNotification.objects.filter(

@@ -115,14 +115,23 @@ class BootstrapTests(TestCase):
 
         self.assertEqual(response.status_code, 200, response.content)
         data = response.json()["data"]
+        categories = {
+            row["id"]: row for row in data["exeat_categories"]
+        }
+        codes = {row["id"] for row in data["disciplinary_codes"]}
+        self.assertIn(str(category.pk), categories)
         self.assertEqual(
-            [row["id"] for row in data["exeat_categories"]],
-            [str(category.pk)],
+            categories[str(category.pk)]["required_confirmation_roles"],
+            ["teacher"],
         )
-        self.assertEqual(data["exeat_categories"][0]["required_confirmation_roles"], ["teacher"])
-        self.assertEqual(
-            [row["id"] for row in data["disciplinary_codes"]],
-            [str(code.pk)],
+        self.assertNotIn(
+            str(ExeatCategory.objects.get(code="inactive-category").pk),
+            [row["id"] for row in data["exeat_categories"]],
+        )
+        self.assertIn(str(code.pk), codes)
+        self.assertNotIn(
+            str(DisciplinaryCode.objects.get(code="inactive-code").pk),
+            codes,
         )
 
     def test_reference_returns_school_structure_and_staff(self):

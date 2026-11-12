@@ -373,7 +373,7 @@ def approve_with_override(exeat, *, actor, reason):
         review.due_at = now + timedelta(hours=24)
         review.save()
 
-    queue_url = reverse("core:exeat_review_queue")
+    review_url = reverse("core:exeat_review_decision", args=[review.pk])
     _notify_roles(
         roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
         kind=StaffNotification.Kind.EXEAT_REVIEW,
@@ -383,7 +383,7 @@ def approve_with_override(exeat, *, actor, reason):
             f"through an emergency path by {_display_name(actor)}. Review is due "
             "within 24 hours."
         ),
-        url=queue_url,
+        url=review_url,
     )
     AuditEvent.record(
         actor=actor,

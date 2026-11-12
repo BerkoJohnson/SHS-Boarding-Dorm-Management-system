@@ -236,9 +236,8 @@ def _dispatch_queued_sms_deliveries_for_current_tenant() -> int:
         tenant_schema = getattr(schema, "schema_name", None) if schema else None
 
     now = timezone.now()
-    stale_cutoff = now - timedelta(
-        hours=max(1, int(getattr(settings, "SMS_STALE_DELIVERY_HOURS", 24)))
-    )
+    stale_hours = max(1, int(getattr(settings, "SMS_STALE_DELIVERY_HOURS", 24)))
+    stale_cutoff = now - timedelta(hours=stale_hours)
     stale_deliveries = list(
         SMSDelivery.objects.filter(
             status__in=(SMSDelivery.Status.QUEUED, SMSDelivery.Status.PROCESSING),
@@ -252,17 +251,21 @@ def _dispatch_queued_sms_deliveries_for_current_tenant() -> int:
             created_at__lt=stale_cutoff,
         ).update(
             status=SMSDelivery.Status.FAILED,
-            last_error="Expired stale SMS reservation",
+            last_error=(
+                f"Expired from outbox after {stale_hours} hours without sending."
+            ),
             updated_at=now,
         )
         if claimed:
             delivery.status = SMSDelivery.Status.FAILED
-            delivery.last_error = "Expired stale SMS reservation"
+            delivery.last_error = (
+                f"Expired from outbox after {stale_hours} hours without sending."
+            )
             notify_sms_delivery_failed(
                 delivery,
                 failure_reason=(
                     f"Delivery {delivery.pk} expired from the outbox after "
-                    f"{getattr(settings, 'SMS_STALE_DELIVERY_HOURS', 24)} hours without sending."
+                    f"{stale_hours} hours without sending."
                 ),
             )
 

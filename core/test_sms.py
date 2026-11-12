@@ -32,7 +32,7 @@ from core.services.sms import (
     normalize_phone_number,
     sms_segment_count,
 )
-from core.services.sms_alerts import notify_sms_quota_low
+from core.services.sms_alerts import notify_sms_delivery_failed, notify_sms_quota_low
 from core.services.group_sms import (
     create_group_sms_campaign,
     decide_group_sms_campaign,
@@ -219,6 +219,7 @@ class ExeatSMSTests(TestCase):
 
         delivery.refresh_from_db()
         self.assertEqual(delivery.status, SMSDelivery.Status.FAILED)
+        self.assertIn("24 hours without sending", delivery.last_error)
         enqueue_delivery.assert_not_called()
 
     def test_disabled_setting_blocks_new_sms_outbox_records(self):
@@ -391,7 +392,81 @@ class ExeatSMSTests(TestCase):
             kind=StaffNotification.Kind.SMS_ALERT,
         )
         self.assertIn("failed after 1 attempts", alert.message)
+        self.assertEqual(
+            alert.url,
+            reverse("core:sms_delivery_detail", args=(delivery.pk,)),
+        )
         send_sms.assert_called_once()
+
+    def test_sms_failure_notification_opens_scoped_delivery_details(self):
+        administrator = User.objects.create_superuser(
+            username="sms_detail_admin",
+            password="password123",
+        )
+        delivery = SMSDelivery.objects.create(
+            exeat=self.exeat,
+            event_type=SMSDelivery.EventType.APPROVED,
+            recipient_name="Guardian One",
+            phone_number="+233240000000",
+            message="Your student's exeat is approved.",
+            status=SMSDelivery.Status.FAILED,
+            attempts=3,
+            last_error="Provider rejected destination",
+            dedupe_key=f"approved:{self.exeat.pk}:detail",
+        )
+        alert = StaffNotification.objects.create(
+            user=administrator,
+            kind=StaffNotification.Kind.SMS_ALERT,
+            title="SMS delivery failed",
+            message=f"Delivery {delivery.pk} failed.",
+            url=f"/reports/sms-usage/?alert=delivery-{delivery.pk}",
+        )
+        self.client.force_login(administrator)
+
+        opened = self.client.post(reverse("core:notification_read", args=(alert.pk,)))
+        detail_url = reverse("core:sms_delivery_detail", args=(delivery.pk,))
+        self.assertEqual(opened.status_code, 302)
+        self.assertEqual(opened["Location"], alert.url)
+        legacy_redirect = self.client.get(opened["Location"])
+        self.assertRedirects(legacy_redirect, detail_url)
+        alert.refresh_from_db()
+        self.assertIsNotNone(alert.read_at)
+
+        details = self.client.get(detail_url)
+        self.assertEqual(details.status_code, 200)
+        self.assertContains(details, "Guardian One")
+        self.assertContains(details, "+233240000000")
+        self.assertContains(details, "Your student&#x27;s exeat is approved.")
+        self.assertContains(details, "Provider rejected destination")
+        self.assertContains(details, f"Delivery {delivery.pk} failed.")
+        self.assertContains(details, "3")
+
+    def test_legacy_sms_failure_alert_url_redirects_to_delivery_details(self):
+        administrator = User.objects.create_superuser(
+            username="sms_legacy_detail_admin",
+            password="password123",
+        )
+        delivery = SMSDelivery.objects.create(
+            exeat=self.exeat,
+            event_type=SMSDelivery.EventType.APPROVED,
+            recipient_name="Guardian One",
+            phone_number="+233240000000",
+            message="Exeat approved.",
+            status=SMSDelivery.Status.FAILED,
+            last_error="Provider rejected destination",
+            dedupe_key=f"approved:{self.exeat.pk}:legacy-detail",
+        )
+        self.client.force_login(administrator)
+
+        response = self.client.get(
+            reverse("core:sms_usage"),
+            {"alert": f"delivery-{delivery.pk}"},
+        )
+
+        self.assertRedirects(
+            response,
+            reverse("core:sms_delivery_detail", args=(delivery.pk,)),
+        )
 
     @override_settings(SMS_ENABLED=True, SMS_MAX_ATTEMPTS=1)
     @patch("core.services.sms.send_sms", return_value=False)

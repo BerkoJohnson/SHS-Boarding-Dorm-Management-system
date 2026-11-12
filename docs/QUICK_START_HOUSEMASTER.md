@@ -5,9 +5,9 @@ workflow.
 
 ## Roll call
 
-1. Open **Roll call**, select your house, and start a Boys or Girls session
-   matching your assignment. A session includes that gender across its blocks;
-   boys and girls must be checked in separate sessions.
+1. Open **Roll call** and choose one of the dormitories assigned to your
+   account. Each session covers only that dormitory's active boarders; create
+   separate sessions for other dormitories.
 2. Mark every student. Use **On Exeat** for an approved pass, **Infirmary** for
    sick bay, and **Activity** for an official school activity.
 3. Check the roster count and complete the session. Completed entries lock.

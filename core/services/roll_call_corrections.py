@@ -63,7 +63,10 @@ def _notify_approvers(correction):
                     f"{correction.previous_status} → {correction.requested_status}. "
                     f"Reason: {correction.reason[:160]}"
                 ),
-                url=reverse("core:roll_call_corrections"),
+                url=reverse(
+                    "core:roll_call_correction_review",
+                    args=[correction.pk],
+                ),
             )
             for profile in users
         ]

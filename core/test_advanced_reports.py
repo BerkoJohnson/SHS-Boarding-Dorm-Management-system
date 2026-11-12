@@ -645,6 +645,61 @@ class AdvancedReportsTests(TestCase):
         self.assertContains(response, self.house.name)
         self.assertNotContains(response, self.other_house.name)
 
+    def test_sms_delivery_detail_is_scoped_to_assigned_house(self):
+        user = get_user_model().objects.create_user(
+            username="advanced-sms-housemaster",
+            password="test-password",
+        )
+        UserProfile.objects.update_or_create(
+            user=user,
+            defaults={"role": StaffRole.HOUSEMASTER},
+        )
+        HouseMaster.objects.create(
+            user=user,
+            full_name="SMS Report Housemaster",
+            staff_id="ADV-SMS-HM",
+            phone_number="+233200000093",
+            house=self.house,
+        )
+        own_delivery = SMSDelivery.objects.create(
+            exeat=self.create_exeat(
+                self.student,
+                expected_return=timezone.now() + timedelta(hours=12),
+            ),
+            event_type=SMSDelivery.EventType.APPROVED,
+            recipient_name="Own House Guardian",
+            phone_number="+233200000095",
+            message="Own house failure",
+            status=SMSDelivery.Status.FAILED,
+            last_error="Own house provider error",
+            dedupe_key="advanced-report-sms-own-detail",
+        )
+        other_delivery = SMSDelivery.objects.create(
+            exeat=self.create_exeat(
+                self.other_student,
+                expected_return=timezone.now() + timedelta(hours=12),
+            ),
+            event_type=SMSDelivery.EventType.APPROVED,
+            recipient_name="Other House Guardian",
+            phone_number="+233200000096",
+            message="Other house failure",
+            status=SMSDelivery.Status.FAILED,
+            last_error="Other house provider error",
+            dedupe_key="advanced-report-sms-other-detail",
+        )
+        self.client.force_login(user)
+
+        own_response = self.client.get(
+            reverse("core:sms_delivery_detail", args=(own_delivery.pk,))
+        )
+        other_response = self.client.get(
+            reverse("core:sms_delivery_detail", args=(other_delivery.pk,))
+        )
+
+        self.assertEqual(own_response.status_code, 200)
+        self.assertContains(own_response, "Own house provider error")
+        self.assertEqual(other_response.status_code, 404)
+
     def test_staff_activity_counts_actions_and_unattributed_records_in_scope(self):
         approver_user = get_user_model().objects.create_user(
             username="advanced-activity-approver",

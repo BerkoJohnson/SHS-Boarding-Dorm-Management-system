@@ -3549,6 +3549,29 @@ class HouseScopedAccessTests(TestCase):
         self.exeat_b.refresh_from_db()
         self.assertEqual(self.exeat_b.status, Exeat.Status.PENDING)
 
+    def test_housing_report_room_placement_excludes_students_without_dormitory(self):
+        awaiting_dormitory = self.create_boarder(
+            'SCOPE-A-NODORM', 'Unassigned Amber Student', self.house_a, self.dorm_a
+        )
+        Student.objects.filter(pk=awaiting_dormitory.pk).update(dormitory=None)
+        self.client.force_login(self.hm_user)
+
+        response = self.client.get('/reports/?report=housing')
+
+        self.assertEqual(response.status_code, 200)
+        summary = dict(response.context['report']['summary'])
+        self.assertEqual(summary['Awaiting dorm placement'], 1)
+        self.assertEqual(summary['Awaiting room placement'], 1)
+        room_attention = [
+            item['detail']
+            for item in response.context['report']['attention']
+            if item['label'] == 'Awaiting a room'
+        ]
+        self.assertEqual(
+            room_attention,
+            ['1 boarder in a dormitory but not assigned to a room'],
+        )
+
     def test_housemaster_cannot_read_or_change_another_house_roll_call(self):
         self.client.force_login(self.hm_user)
 
