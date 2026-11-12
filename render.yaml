@@ -216,19 +216,26 @@ services:
       # Setting this to False makes that choice explicit: `manage.py check`
       # emits core.W003, Celery Beat refuses to load periodic rows, and the
       # following do NOT run automatically:
-      #   * queued SMS dispatch and overdue-exeat reminders
+      #   * periodic SMS dispatch/recovery and overdue-exeat reminders
       #   * unfinished roll-call expiry
       #   * expired student ID export cleanup
       #   * SHS 3 academic-year phase-out
       # Turn this on only after adding paid worker + Beat services (see bottom).
       - key: BACKGROUND_JOBS_ENABLED
         value: "False"
+      # For staging only, execute task submissions inside the web request so
+      # workflows can be exercised without a separate Celery worker.
+      - key: CELERY_TASK_ALWAYS_EAGER
+        value: "True"
 
 # --- Background jobs are deliberately disabled in this staging blueprint ----
-# Render does not deploy a Celery worker or Beat here, so SMS delivery, overdue
-# reminders, roll-call expiry, ID-export cleanup, and SHS 3 phase-out are
-# dormant. This is an explicit deployment choice, not an oversight: the web
-# service sets BACKGROUND_JOBS_ENABLED=False and `manage.py check` warns.
+# Render does not deploy a Celery worker or Beat here, so periodic SMS recovery,
+# overdue reminders, roll-call expiry, ID-export cleanup, and SHS 3 phase-out do
+# not run automatically. This is an explicit deployment choice, not an
+# oversight: the web service sets BACKGROUND_JOBS_ENABLED=False and
+# `manage.py check` warns. Eager mode lets request-triggered tasks run inline for
+# staging tests, but periodic jobs still require a manual `run_periodic_job`
+# command.
 #
 # To enable them, approve the paid Render plan and add:
 #   * a Render Key Value (Redis 6+) instance and set REDIS_URL on all services;
@@ -238,5 +245,6 @@ services:
 #       startCommand: celery -A schoolsystem beat --loglevel=INFO
 # Give both the same env vars as the web service (at minimum DATABASE_PROFILE,
 # PG*, TENANCY_ENABLED, REDIS_URL, MEDIA_STORAGE_BACKEND + S3 keys, SMS_*), and
-# set BACKGROUND_JOBS_ENABLED=True on all three services. Never enable
-# SMS_ENABLED=True without a worker and Beat: core.E004 blocks that combination.
+# set BACKGROUND_JOBS_ENABLED=True and CELERY_TASK_ALWAYS_EAGER=False on all
+# services. Keep staging SMS disabled unless real, chargeable messages are
+# explicitly intended.

@@ -1635,13 +1635,19 @@ deployment actually runs those processes. When it is `false`:
 
 - `manage.py check` emits warning **`core.W003`** listing the dormant features.
 - If `SMS_ENABLED=True` at the same time, it emits error **`core.E004`** because SMS deliveries
-  would queue forever. The Render build command runs `manage.py check`, so this aborts the deploy.
+  would queue forever unless `CELERY_TASK_ALWAYS_EAGER=True`. The Render build command runs
+  `manage.py check`, so this aborts the deploy.
 - Celery Beat uses `schoolsystem.beat.DisabledScheduler`, which loads **no** periodic tasks —
   including rows left in `django_celery_beat`.
-- The web application still works; only background work is paused.
+- The web application still works. Without eager mode, task submissions wait for a worker; with
+  eager mode, request-triggered tasks run synchronously in the web process. Periodic jobs remain
+  paused until run manually or Beat is deployed.
 
-The supplied Render **staging** blueprint sets `BACKGROUND_JOBS_ENABLED=False` and runs web-only.
-Set it to `true` only after adding worker and Beat services (section 9.4).
+The supplied Render **staging** blueprint sets `BACKGROUND_JOBS_ENABLED=False` and
+`CELERY_TASK_ALWAYS_EAGER=True`. Task submissions run inline in the web process for testing,
+which can make requests slow; scheduled jobs still need to be run manually. This mode is for
+staging only. Set eager mode to `false` and enable background jobs only after adding worker and
+Beat services (section 9.4).
 Local development may use a loopback Redis broker; non-development settings require a
 reachable non-loopback broker.
 
@@ -1683,13 +1689,29 @@ celery -A schoolsystem worker --loglevel=INFO --concurrency=4
 celery -A schoolsystem beat   --loglevel=INFO
 ```
 
-**Production (Render):** the supplied staging blueprint is **web-only** and sets
-`BACKGROUND_JOBS_ENABLED=False`. To run background work, add the paid worker and Beat services
-described in section 9.4, set `REDIS_URL` on all services, then set `BACKGROUND_JOBS_ENABLED=True`
-on all three. Do not turn on `SMS_ENABLED` before those services exist; `core.E004` blocks it.
+**Staging (Render, no worker service):** web-triggered Celery tasks run inline because
+`CELERY_TASK_ALWAYS_EAGER=True`. They are not backgrounded, so a slow task can delay its web
+request. Run periodic tasks manually from the Render shell with:
 
-**Manual runs while background jobs are disabled** (for cleanup and the SHS 3 phase-out; do not
-run SMS dispatch by hand on a web-only deployment):
+```shell
+python manage.py run_periodic_job dispatch-queued-sms-deliveries
+python manage.py run_periodic_job check-sms-quota-low
+python manage.py run_periodic_job check-overdue-exeats-for-sms
+python manage.py run_periodic_job expire-unfinished-roll-calls
+python manage.py run_periodic_job cleanup-expired-student-id-exports
+python manage.py run_periodic_job send-scheduled-report-emails
+python manage.py run_periodic_job phase-out-shs3-students-after-academic-year
+```
+
+Run only the job you intend to test; some jobs send messages or change student status.
+Keep `SMS_ENABLED=False` unless real, chargeable SMS are explicitly intended.
+
+**Production (Render):** add the paid worker and Beat services described in section 9.4, set
+`REDIS_URL` on all services, then set `BACKGROUND_JOBS_ENABLED=True` and
+`CELERY_TASK_ALWAYS_EAGER=False`. The production task path remains asynchronous.
+
+**Direct maintenance examples:** for Render staging, prefer `run_periodic_job` above because it
+checks eager mode, reports failures, and fans out to active tenants:
 
 ```powershell
 # Roll-call expiry
@@ -1700,8 +1722,8 @@ run SMS dispatch by hand on a web-only deployment):
 .\.venv\Scripts\python.exe .\manage.py shell -c "from core.tasks import phase_out_shs3_students; print(phase_out_shs3_students())"
 ```
 
-Run these only during an approved maintenance window. Overdue-exeat reminders and SMS dispatch
-remain dormant; do not enable `SMS_ENABLED` until a worker and Beat are running.
+Run manual jobs only when intended; overdue-exeat reminders and SMS dispatch otherwise remain
+dormant. Eager mode can send real SMS synchronously if `SMS_ENABLED=True`.
 
 Worker connection hygiene (already implemented in `celery.py`): child processes close inherited
 database sockets on start, and every task resets the PostgreSQL `search_path` to `public` before

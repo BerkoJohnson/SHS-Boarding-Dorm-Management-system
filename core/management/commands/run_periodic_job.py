@@ -1,0 +1,41 @@
+"""Run one scheduled Celery task immediately in eager mode."""
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
+
+
+PERIODIC_JOBS = {
+    "dispatch-queued-sms-deliveries": "dispatch_queued_sms_deliveries",
+    "check-sms-quota-low": "check_sms_quota_low",
+    "check-overdue-exeats-for-sms": "enqueue_overdue_exeat_reminders",
+    "expire-unfinished-roll-calls": "expire_unfinished_roll_calls",
+    "cleanup-expired-student-id-exports": "cleanup_expired_student_id_exports",
+    "send-scheduled-report-emails": "send_scheduled_report_emails",
+    "phase-out-shs3-students-after-academic-year": "phase_out_shs3_students",
+}
+
+
+class Command(BaseCommand):
+    help = "Run one scheduled task immediately when Celery eager mode is enabled."
+
+    def add_arguments(self, parser):
+        parser.add_argument("job", choices=tuple(PERIODIC_JOBS))
+
+    def handle(self, *args, **options):
+        if not settings.CELERY_TASK_ALWAYS_EAGER:
+            raise CommandError(
+                "Set CELERY_TASK_ALWAYS_EAGER=True before running a scheduled "
+                "job without a Celery worker."
+            )
+
+        from core import tasks
+
+        job_name = options["job"]
+        task = getattr(tasks, PERIODIC_JOBS[job_name])
+        result = task.apply_async()
+        task_result = result.get(propagate=True)
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Scheduled job '{job_name}' completed with result: {task_result}"
+            )
+        )

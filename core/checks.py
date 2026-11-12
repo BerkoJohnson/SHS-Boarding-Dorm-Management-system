@@ -13,7 +13,7 @@ from django.core.checks import Error, Warning, register
 
 @register()
 def background_jobs_check(app_configs, **kwargs):
-    """Warn when jobs are disabled and reject unsafe broker or SMS settings."""
+    """Warn when schedules are disabled and reject unsafe broker or SMS settings."""
     if getattr(settings, "BACKGROUND_JOBS_ENABLED", True):
         broker_url = str(getattr(settings, "CELERY_BROKER_URL", "") or "")
         try:
@@ -46,23 +46,27 @@ def background_jobs_check(app_configs, **kwargs):
         Warning(
             "Background jobs are disabled: SMS dispatch, overdue-exeat "
             "reminders, roll-call expiry, student ID export cleanup, and the "
-            "SHS 3 academic-year phase-out will not run automatically.",
+            "SHS 3 academic-year phase-out will not run automatically. "
+            "Tasks triggered by web requests may run inline when eager mode is enabled.",
             hint=(
                 "Set BACKGROUND_JOBS_ENABLED=True and deploy a Celery worker "
-                "and Beat, or run the equivalent management tasks manually."
+                "and Beat, or enable CELERY_TASK_ALWAYS_EAGER for staging and "
+                "run scheduled tasks manually."
             ),
             id="core.W003",
         )
     ]
-    if getattr(settings, "SMS_ENABLED", False):
+    if getattr(settings, "SMS_ENABLED", False) and not getattr(
+        settings, "CELERY_TASK_ALWAYS_EAGER", False
+    ):
         messages.append(
             Error(
-                "SMS_ENABLED=True but BACKGROUND_JOBS_ENABLED=False. Outbound "
-                "SMS deliveries would remain queued indefinitely because no "
-                "Celery worker is expected to run.",
+                "SMS_ENABLED=True but background jobs and eager task execution "
+                "are disabled. Outbound SMS deliveries would remain queued "
+                "indefinitely because no Celery worker is expected to run.",
                 hint=(
-                    "Disable SMS_ENABLED or enable background jobs and deploy "
-                    "both a worker and Beat before accepting live traffic."
+                    "Disable SMS_ENABLED, enable CELERY_TASK_ALWAYS_EAGER for "
+                    "staging, or enable background jobs and deploy a worker."
                 ),
                 id="core.E004",
             )

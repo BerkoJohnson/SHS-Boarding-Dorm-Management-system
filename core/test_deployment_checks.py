@@ -70,6 +70,34 @@ class BackgroundJobsCheckTests(SimpleTestCase):
 
         self.assertEqual(errors, [])
 
+    def test_allows_sms_without_worker_when_eager_tasks_are_enabled(self):
+        from core.checks import background_jobs_check
+
+        with override_settings(
+            BACKGROUND_JOBS_ENABLED=False,
+            CELERY_TASK_ALWAYS_EAGER=True,
+            SMS_ENABLED=True,
+        ):
+            messages = background_jobs_check(None)
+
+        self.assertEqual([message.id for message in messages], ["core.W003"])
+
+    @override_settings(
+        BACKGROUND_JOBS_ENABLED=False,
+        CELERY_TASK_ALWAYS_EAGER=True,
+        TENANCY_ENABLED=False,
+    )
+    @patch("core.tasks._check_sms_quota_low_for_current_tenant", return_value=True)
+    def test_eager_task_runs_without_sending_to_a_broker(self, check_quota):
+        from core.tasks import check_sms_quota_low
+
+        with patch.object(check_sms_quota_low.app, "send_task") as send_task:
+            result = check_sms_quota_low.delay()
+
+        self.assertTrue(result.get(propagate=True))
+        check_quota.assert_called_once_with()
+        send_task.assert_not_called()
+
     def test_rejects_localhost_broker_when_jobs_are_enabled(self):
         from core.checks import background_jobs_check
 

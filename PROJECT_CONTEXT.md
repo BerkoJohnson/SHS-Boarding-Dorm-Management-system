@@ -6,7 +6,7 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-11
+**Last updated:** 2026-11-12
 
 ## Repository
 
@@ -113,6 +113,16 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - **Verified 2026-11-11:** the development system check passed, all 9 tests in
   `core.test_deployment_checks` passed without database setup, Redis responded to
   PING, and the refreshed worker/Beat started against the local broker.
+- Render staging enables `CELERY_TASK_ALWAYS_EAGER` so request-triggered Celery tasks
+  execute inline without a worker; keep `BACKGROUND_JOBS_ENABLED=False` so Beat does
+  not schedule periodic work. `manage.py run_periodic_job <job>` manually runs one
+  named scheduled task and requires eager mode; task wrappers preserve tenant fan-out.
+  Eager tasks can delay web requests and may send real SMS if SMS is enabled.
+- **Verified 2026-11-12:** 9 no-database tests across
+  `core.test_deployment_checks.BackgroundJobsCheckTests` and
+  `core.test_run_periodic_job` passed. `manage.py check` passed with staging eager mode
+  and SMS enabled (warning `core.W003`, no `core.E004`); no real SMS or periodic job
+  was sent/run during validation.
 
 ## Neon production migrations
 
