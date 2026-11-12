@@ -128,13 +128,13 @@ Do not use this as a second task plan or copy unrelated task details into it.
 
 | File | Existing responsibility / preserve |
 |---|---|
-| `manage.py` | Defaults `migrate_neon` to production settings unless `--settings` is explicitly provided; other command defaults are unchanged. |
+| `manage.py` | Defaults `migrate_neon` to production settings unless `--settings` is explicitly provided and disables background jobs for that command process because migrations do not need Redis; other command defaults are unchanged. |
 | `core/management/commands/migrate_neon.py` | Production-only migration entry point; requires production settings and the Neon profile, rejects pooled Neon hosts, and runs public plus dynamic tenant migrations when tenancy is enabled. |
-| `core/test_migrate_neon.py` | Tests settings selection and command guards/tenancy dispatch; migrations are mocked and subprocess checks use `--help`, so tests do not connect to Neon. |
+| `core/test_migrate_neon.py` | Tests settings selection, broker-check isolation, and command guards/tenancy dispatch; migrations are mocked and subprocess checks stop before database access, so tests do not connect to Neon. |
 
 **Verified 2026-11-05:** `.\.venv\Scripts\python.exe .\manage.py test core.test_migrate_neon --settings=schoolsystem.settings.test --noinput` passed (6 tests). `manage.py migrate_neon --help` loads the production defaults without connecting to Neon.
 
-**Verified 2026-11-12:** the seven tests in `core.test_migrate_neon` pass, including the production default, explicit settings override, and unchanged settings selection for other commands. Production settings still require the complete production environment (including `DJANGO_ADMINS`); no live Neon migration was run.
+**Verified 2026-11-12:** all nine tests in `core.test_migrate_neon` pass, including that `migrate_neon` runs its validation without a Redis broker while ordinary commands still report `core.E006` for an invalid broker. Production settings still require the complete production environment (including `DJANGO_ADMINS`); no live Neon migration was run.
 
 ## Exeat request workflow
 

@@ -811,6 +811,8 @@ the command refuses to run with non-production settings. In multi-school mode it
 `public` schema and then all dynamic tenant schemas; with tenancy disabled it runs the standard
 migration command. This changes the production database. Run it only from an environment securely
 configured with production credentials and the direct Neon endpoint (not a pooled endpoint).
+The command disables background-job checks for its own process because migrations do not need
+Celery or Redis; other management commands still validate the configured broker.
 
 > **`makemigrations` vs `migrate`:** `makemigrations` writes new migration *files* from your model
 > changes; `migrate` applies migration files to the *database*. On a server you normally run only

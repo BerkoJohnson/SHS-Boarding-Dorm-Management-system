@@ -66,6 +66,66 @@ class MigrateNeonCommandTests(SimpleTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_migrate_neon_does_not_require_a_celery_broker(self):
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "DJANGO_SETTINGS_MODULE": "schoolsystem.settings.test",
+                "BACKGROUND_JOBS_ENABLED": "true",
+                "REDIS_URL": "not-a-valid-broker-url",
+                "SMS_ENABLED": "false",
+            }
+        )
+        manage_py = Path(__file__).resolve().parents[1] / "manage.py"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(manage_py),
+                "migrate_neon",
+                "--settings=schoolsystem.settings.test",
+            ],
+            cwd=manage_py.parent,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "Run this command with --settings=schoolsystem.settings.production.",
+            result.stderr,
+        )
+        self.assertNotIn("core.E006", result.stderr)
+
+    def test_other_commands_still_validate_the_celery_broker(self):
+        environment = os.environ.copy()
+        environment.update(
+            {
+                "DJANGO_SETTINGS_MODULE": "schoolsystem.settings.test",
+                "BACKGROUND_JOBS_ENABLED": "true",
+                "REDIS_URL": "not-a-valid-broker-url",
+                "SMS_ENABLED": "false",
+            }
+        )
+        manage_py = Path(__file__).resolve().parents[1] / "manage.py"
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(manage_py),
+                "check",
+                "--settings=schoolsystem.settings.test",
+            ],
+            cwd=manage_py.parent,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("core.E006", result.stderr)
+
     def test_refuses_non_production_settings(self):
         with (
             patch.dict(

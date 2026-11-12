@@ -26,8 +26,13 @@ def main():
         argument == "--settings" or argument.startswith("--settings=")
         for argument in arguments
     )
-    if is_migrate_neon and not has_settings_option:
-        os.environ["DJANGO_SETTINGS_MODULE"] = "schoolsystem.settings.production"
+    if is_migrate_neon:
+        # A database migration does not dispatch background tasks or need a broker.
+        os.environ["BACKGROUND_JOBS_ENABLED"] = "false"
+        if not has_settings_option:
+            os.environ["DJANGO_SETTINGS_MODULE"] = (
+                "schoolsystem.settings.production"
+            )
     else:
         os.environ.setdefault("DJANGO_SETTINGS_MODULE", select_settings())
     try:
