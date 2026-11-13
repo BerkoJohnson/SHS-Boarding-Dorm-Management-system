@@ -189,6 +189,9 @@ state and a compact student, schedule, gate-log, and signature layout.
   it was answered; `guardian_decision` prevents replay. Decision links go only to
   the primary guardian number; alternate and secondary recipients are directed to
   the primary guardian or school.
+- `approve_with_override()` queues the same approved exeat SMS as ordinary approval.
+  The shared SMS service sends guardian and assigned housemaster copies, subject to
+  SMS enablement, tenant quota, opt-outs, and delivery deduplication.
 - `core/services/late_returns.py` and `core/tasks.py` send one in-app
   `EXEAT_REVIEW` notification to the Housemaster when an approved pass is overdue
   without a recorded departure or reconciliation. This is a movement check only:
@@ -216,6 +219,10 @@ state and a compact student, schedule, gate-log, and signature layout.
   departure follow-up, and exeat-form tests passed against the isolated
   `shs_scratch7_settings` database. Django's system check and `git diff --check`
   passed; the test run did not send SMS.
+- **Verified 2026-11-13:** emergency override approval queues approved SMS outbox
+  rows for the guardian and assigned housemaster. Four focused override, recipient,
+  and overdue-reminder tests passed against the isolated `shs_scratch7_settings`
+  database; the SMS task was mocked, so no provider delivery occurred.
 
 ## Exeat night-window enforcement
 

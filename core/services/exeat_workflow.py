@@ -353,6 +353,7 @@ def approve_with_override(exeat, *, actor, reason):
     )
     locked.save()
     ExeatMovement.objects.get_or_create(exeat=locked)
+    enqueue_exeat_event_sms(locked, SMSDelivery.EventType.APPROVED)
 
     now = timezone.now()
     review, _ = ExeatReview.objects.get_or_create(

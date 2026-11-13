@@ -614,6 +614,34 @@ class _AnsweredRequest:
 class GuardianRejectionApprovalBlockTests(_AnsweredRequest, TestCase):
     """A guardian rejection stops the ordinary approval without ending the case."""
 
+    @override_settings(SMS_ENABLED=True)
+    @patch("core.services.sms.enqueue_sms_delivery_task")
+    def test_emergency_override_queues_approved_sms_for_guardian_and_housemaster(
+        self, enqueue_delivery
+    ):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
+        exeat = self._answered(
+            Exeat.GuardianDecision.REJECTED,
+            exeat_type=Exeat.ExeatType.EMERGENCY,
+        )
+
+        with self.captureOnCommitCallbacks(execute=True):
+            approve_with_override(
+                exeat,
+                actor=self.admin,
+                reason="Immediate safety concern.",
+            )
+
+        deliveries = SMSDelivery.objects.filter(
+            exeat=exeat,
+            event_type=SMSDelivery.EventType.APPROVED,
+        )
+        self.assertEqual(
+            set(deliveries.values_list("phone_number", flat=True)),
+            {"+233200000222", "+233200000001"},
+        )
+        self.assertEqual(enqueue_delivery.call_count, 2)
+
     def test_a_guardian_rejection_blocks_the_housemaster_approval(self):
         exeat = self._answered(Exeat.GuardianDecision.REJECTED)
         self.client.force_login(self.hm)
@@ -657,7 +685,10 @@ class GuardianRejectionApprovalBlockTests(_AnsweredRequest, TestCase):
         self.assertEqual(exeat.guardian_decision, "")
         self.assertEqual(exeat.status, Exeat.Status.APPROVED)
 
-    def test_emergency_override_audit_records_guardian_rejection_context(self):
+    @patch("core.services.exeat_workflow.enqueue_exeat_event_sms")
+    def test_emergency_override_audit_records_guardian_rejection_context(
+        self, enqueue_sms
+    ):
         exeat = self._answered(
             Exeat.GuardianDecision.REJECTED,
             exeat_type=Exeat.ExeatType.EMERGENCY,
@@ -667,6 +698,10 @@ class GuardianRejectionApprovalBlockTests(_AnsweredRequest, TestCase):
             exeat,
             actor=self.admin,
             reason="Immediate safety concern.",
+        )
+        enqueue_sms.assert_called_once_with(
+            exeat,
+            SMSDelivery.EventType.APPROVED,
         )
 
         event = AuditEvent.objects.get(
