@@ -6,7 +6,7 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-12
+**Last updated:** 2026-11-13
 
 ## Repository
 
@@ -197,9 +197,11 @@ state and a compact student, schedule, gate-log, and signature layout.
   without a recorded departure or reconciliation. This is a movement check only:
   it does not open a late-return incident or message guardians until departure is
   confirmed.
-- The exeat create form's “Save on this device” action uses browser storage; its
-  adjacent note clarifies that the draft stays in the current browser and is not
-  submitted until the staff member chooses Submit.
+- `static/js/form_drafts.js` stores drafts in same-browser local storage; the exeat
+  form also saves/restores its Alpine-selected student card and hidden student ID
+  together. One draft is kept per form; storage errors show an error toast and keep
+  the form dirty. `npm run test:js` covers the draft round trip and storage failure.
+  Drafts are not submitted until staff choose Submit.
 - Exeat approver and decision-actor name snapshots preserve attribution after
   linked HouseMaster/user deletion. Migration `0052` backfills from historical user
   fields (migration-state user models do not provide model methods) and refuses to

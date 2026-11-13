@@ -23,10 +23,19 @@
         const resultsEl = document.getElementById('student-search-results');
         if (resultsEl) resultsEl.innerHTML = '';
     },
+    restoreDraftStudent(state) {
+        if (!Object.prototype.hasOwnProperty.call(state, 'selectedStudent')) return;
+        const student = state.selectedStudent;
+        if (student !== null && (typeof student !== 'object' || typeof student.id !== 'string')) return;
+        this.selectedStudent = student;
+        this.$refs.studentField.value = student ? student.id : '';
+    },
     clearStudent() {
         this.selectedStudent = null;
     }
-}" class="max-w-3xl mx-auto space-y-4">
+}" @draft-save="event.detail.state.selectedStudent = selectedStudent"
+   @draft-restore="restoreDraftStudent(event.detail.state)"
+   class="max-w-3xl mx-auto space-y-4">
 
     <!-- Top Command Breadcrumb Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-1 border-b border-slate-200/80">
@@ -73,7 +82,7 @@
     <!-- Main Creation Form -->
     <form id="exeat-form" method="post" action="{% url 'core:exeat_create' %}" data-dirty-form>
         {% csrf_token %}
-        <input type="hidden" name="student" id="id_student" :value="selectedStudent ? selectedStudent.id : ''">
+        <input type="hidden" name="student" id="id_student" x-ref="studentField" :value="selectedStudent ? selectedStudent.id : ''">
 
         <div class="grid grid-cols-1 gap-4">
 
