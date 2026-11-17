@@ -1209,6 +1209,80 @@ class HouseBoardingAssignmentForm(forms.ModelForm):
         return cleaned_data
 
 
+class BulkRoomAssignmentForm(forms.Form):
+    """Form for assigning multiple selected boarders in a house to a room."""
+
+    dormitory = forms.ModelChoiceField(
+        queryset=Dormitory.objects.none(),
+        label="Dormitory",
+        empty_label="- Select a dormitory -",
+        widget=forms.Select(attrs={"class": "student-form-control"}),
+    )
+    room = forms.ModelChoiceField(
+        queryset=DormitoryRoom.objects.none(),
+        label="Room",
+        empty_label="- Select a room -",
+        widget=forms.Select(attrs={"class": "student-form-control"}),
+    )
+
+    def __init__(self, *args, house, students=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.house = house
+        self.students = list(students)
+        student_ids = [s.pk for s in self.students]
+        required_count = max(len(student_ids), 1)
+
+        dormitories = Dormitory.objects.filter(house=house).order_by("name")
+        genders = {s.gender for s in self.students if s.gender}
+        if len(genders) == 1:
+            only_gender = next(iter(genders))
+            expected_block = DORMITORY_GENDER_BY_STUDENT_GENDER.get(only_gender)
+            if expected_block:
+                dormitories = dormitories.filter(gender=expected_block)
+        self.fields["dormitory"].queryset = dormitories
+
+        raw_dorm = (
+            self.data.get("dormitory")
+            if self.is_bound
+            else self.initial.get("dormitory")
+        )
+        selected_dormitory_id = _uuid_or_none(raw_dorm)
+        if selected_dormitory_id is None and dormitories.count() == 1 and not self.is_bound:
+            selected_dormitory = dormitories.first()
+            self.initial["dormitory"] = selected_dormitory.pk
+        else:
+            selected_dormitory = dormitories.filter(pk=selected_dormitory_id).first()
+
+        if selected_dormitory is None:
+            rooms = DormitoryRoom.objects.none()
+        else:
+            rooms = (
+                DormitoryRoom.objects.select_related("dormitory")
+                .filter(dormitory=selected_dormitory)
+                .annotate(
+                    other_occupied=Count(
+                        "students",
+                        filter=Q(
+                            students__residency=Student.ResidencyStatus.BOARDING,
+                            students__status__in=(
+                                Student.EnrollmentStatus.ENROLLED,
+                                Student.EnrollmentStatus.APPROVED,
+                                Student.EnrollmentStatus.IN_PROGRESS,
+                            ),
+                        )
+                        & ~Q(students__pk__in=student_ids),
+                    )
+                )
+                .filter(capacity__gte=F("other_occupied") + required_count)
+                .order_by("name")
+            )
+        self.fields["room"].queryset = rooms
+        self.fields["room"].label_from_instance = (
+            lambda obj: f"{obj.name} ({max(obj.capacity - getattr(obj, 'other_occupied', 0), 0)} of {obj.capacity} places free)"
+        )
+
+
+
 class StudentPromotionForm(forms.Form):
     academic_year = forms.ModelChoiceField(
         queryset=AcademicYear.objects.order_by("-start_date"),

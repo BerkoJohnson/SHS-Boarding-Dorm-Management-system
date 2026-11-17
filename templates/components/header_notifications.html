@@ -81,7 +81,7 @@
             {% endif %}
 
             {% if unassigned_placement_count > 0 and can_manage_placement %}
-            <a href="{% url 'core:house_student_roster' %}?placement=unplaced"
+            <a href="{{ placement_target_url|default:'/students/house/?placement=unplaced' }}"
                title="Boarders awaiting room or bed assignment"
                class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 font-semibold hover:bg-amber-100 transition whitespace-nowrap">
                 <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>

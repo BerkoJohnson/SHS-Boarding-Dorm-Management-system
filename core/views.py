@@ -1,3 +1,4 @@
+import csv
 import hashlib
 import json
 import logging
@@ -142,6 +143,7 @@ from .forms import (
     report_uses_period_filters,
     StudentRegistrationForm,
     HouseBoardingAssignmentForm,
+    BulkRoomAssignmentForm,
     StudentPromotionForm,
     StudentRosterUploadForm,
     available_dormitory_rooms,
@@ -260,6 +262,14 @@ from .services.occupancy import (
     active_boarders_for_dormitory,
     active_boarders_for_house,
     active_students,
+    format_bed_label,
+)
+from .services.placement import (
+    _placement_snapshot,
+    allocate_room_beds,
+    assign_students_to_room,
+    build_room_bunk_layout,
+    record_placement_audit,
 )
 from .tasks import generate_student_id_export
 from .throttling import RateLimitUnavailable, client_ip, is_rate_limited
@@ -461,6 +471,7 @@ def dashboard_view(request):
     unassigned_placement_count = (
         unassigned_dorm_count + unassigned_room_count + unassigned_bed_count
     )
+    housed_boarders = max(total_boarders - unassigned_placement_count, 0)
 
     total_capacity = dormitories.aggregate(total=Sum("capacity"))["total"] or 0
     occupancy_rate = (
@@ -585,6 +596,7 @@ def dashboard_view(request):
         "active_terms": active_terms,
         # 10 Metric Workspace Grid
         "total_boarders": total_boarders,
+        "housed_boarders": housed_boarders,
         "day_students_count": day_students_count,
         "total_students": total_students,
         "total_capacity": total_capacity,
@@ -1361,71 +1373,203 @@ def student_registry_view(request):
     return render(request, template, context)
 
 
-@login_required
-@role_required(StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR)
-@login_required
-@require_GET
-def house_student_roster_view(request):
+def _resolve_house_for_roster(request, house_pk=None):
+    """Resolve the House instance for roster/placement views with strict scoping."""
     profile = get_user_profile(request.user)
-    is_admin = request.user.is_superuser or bool(profile and profile.role in ADMIN_ROLES)
+    is_admin = request.user.is_superuser or bool(
+        profile and profile.role in ADMIN_ROLES
+    )
     all_houses = []
     if is_admin:
-        all_houses = list(House.objects.order_by("name"))
-        house_id = request.GET.get("house")
-        if house_id:
-            house = House.objects.filter(pk=house_id).first()
-        else:
+        all_houses = list(House.objects.order_by("display_order", "name"))
+        target_id = house_pk or request.GET.get("house")
+        house = None
+        if target_id:
+            try:
+                parsed_id = uuid.UUID(str(target_id))
+            except (ValueError, TypeError):
+                if house_pk is not None:
+                    raise Http404("House not found.")
+            else:
+                house = House.objects.filter(pk=parsed_id).first()
+                if house is None and house_pk is not None:
+                    raise Http404("House not found.")
+        if house is None:
             house = all_houses[0] if all_houses else None
-    else:
+        return house, all_houses, is_admin
+
+    try:
+        scoped_house = get_house_scope(request.user)
+    except PermissionDenied:
+        return None, [], False
+
+    if scoped_house is None:
+        return None, [], False
+
+    if house_pk is not None and str(scoped_house.pk) != str(house_pk):
+        raise Http404("You do not have access to another house's boarding roster.")
+
+    requested_house = request.GET.get("house", "").strip()
+    if requested_house:
         try:
-            house = get_house_scope(request.user)
-        except PermissionDenied:
-            return redirect("core:student_registry")
+            parsed_req = uuid.UUID(requested_house)
+        except (ValueError, TypeError):
+            pass
+        else:
+            if parsed_req != scoped_house.pk:
+                raise Http404("You do not have access to another house's boarding roster.")
+
+    return scoped_house, [scoped_house], False
+
+
+@login_required
+@role_required(
+    StaffRole.ADMIN,
+    StaffRole.SENIOR_HOUSEMASTER,
+    StaffRole.HOUSEMASTER,
+    StaffRole.HOUSE_TUTOR,
+)
+@require_GET
+def house_student_roster_view(request, house_pk=None):
+    profile = get_user_profile(request.user)
+    house, all_houses, is_admin = _resolve_house_for_roster(request, house_pk=house_pk)
 
     if house is None:
-        return redirect("core:student_registry")
+        return redirect("core:student_registry" if is_admin else "core:dashboard")
 
     base_students = Student.objects.exclude(
         status=Student.EnrollmentStatus.COMPLETED
     ).filter(house_id=house.pk)
 
+    # Advanced filter parameters (scoped to this house)
+    filter_values = {
+        name: request.GET.get(name, "").strip()
+        for name in (
+            "gender",
+            "form_level",
+            "dormitory",
+            "room",
+            "programme",
+            "class_group",
+        )
+    }
+    query = request.GET.get("q", "").strip()
+
+    filtered_base = base_students
+    if filter_values["gender"] in Student.Gender.values:
+        filtered_base = filtered_base.filter(gender=filter_values["gender"])
+    else:
+        filter_values["gender"] = ""
+
+    if filter_values["form_level"] in ("1", "2", "3"):
+        filtered_base = filtered_base.filter(
+            class_group__name__istartswith=filter_values["form_level"]
+        )
+    else:
+        filter_values["form_level"] = ""
+
+    dormitories_qs = Dormitory.objects.filter(house=house).order_by("name")
+    rooms_qs = DormitoryRoom.objects.filter(dormitory__house=house).select_related(
+        "dormitory"
+    ).order_by("dormitory__name", "name")
+    programmes_qs = (
+        Programme.objects.filter(students__house=house)
+        .distinct()
+        .order_by("name")
+    )
+    class_groups_qs = (
+        ClassGroup.objects.filter(students__house=house)
+        .distinct()
+        .order_by("name")
+    )
+
+    relation_filters = {
+        "dormitory": ("dormitory_id", dormitories_qs),
+        "room": ("room_id", rooms_qs),
+        "programme": ("programme_id", programmes_qs),
+        "class_group": ("class_group_id", class_groups_qs),
+    }
+    filter_options = {}
+    for name, (field_name, options) in relation_filters.items():
+        selected_value = filter_values[name]
+        if selected_value:
+            try:
+                selected_id = uuid.UUID(selected_value)
+            except (ValueError, TypeError):
+                filter_values[name] = ""
+            else:
+                if options.filter(pk=selected_id).exists():
+                    filtered_base = filtered_base.filter(**{field_name: selected_id})
+                else:
+                    filter_values[name] = ""
+        filter_options[name] = options
+
+    if filter_values["dormitory"]:
+        filter_options["room"] = rooms_qs.filter(
+            dormitory_id=filter_values["dormitory"]
+        )
+
+    if query:
+        if len(query) < 2:
+            filtered_base = filtered_base.none()
+        else:
+            filtered_base = filtered_base.filter(
+                Q(full_name__icontains=query)
+                | Q(admission_no__icontains=query)
+                | Q(index_number__icontains=query)
+                | Q(class_group__name__icontains=query)
+                | Q(programme__name__icontains=query)
+                | Q(dormitory__name__icontains=query)
+                | Q(room__name__icontains=query)
+            )
+
     tab_counts = {
-        "all": base_students.count(),
-        "needs_dorm": base_students.filter(
+        "all": filtered_base.count(),
+        "needs_dorm": filtered_base.filter(
             residency=Student.ResidencyStatus.BOARDING,
             dormitory__isnull=True,
         ).count(),
-        "needs_room": base_students.filter(
+        "needs_room": filtered_base.filter(
             residency=Student.ResidencyStatus.BOARDING,
             dormitory__isnull=False,
             room__isnull=True,
         ).count(),
-        "needs_bed": base_students.filter(
+        "needs_bed": filtered_base.filter(
             residency=Student.ResidencyStatus.BOARDING,
             room__isnull=False,
             bed_number__isnull=True,
         ).count(),
-        "unplaced": base_students.filter(
+        "unplaced": filtered_base.filter(
             residency=Student.ResidencyStatus.BOARDING
         ).filter(
             Q(dormitory__isnull=True)
             | Q(room__isnull=True)
             | Q(bed_number__isnull=True)
         ).count(),
-        "placed": base_students.filter(
+        "placed": filtered_base.filter(
             residency=Student.ResidencyStatus.BOARDING,
             dormitory__isnull=False,
             room__isnull=False,
             bed_number__isnull=False,
         ).count(),
-        "day": base_students.filter(
+        "day": filtered_base.filter(
             residency=Student.ResidencyStatus.DAY,
         ).count(),
     }
 
     placement_filter = request.GET.get("placement", "all").strip().lower()
-    students = base_students
+    if placement_filter not in (
+        "all",
+        "needs_dorm",
+        "needs_room",
+        "needs_bed",
+        "unplaced",
+        "placed",
+        "day",
+    ):
+        placement_filter = "all"
 
+    students = filtered_base
     if placement_filter == "needs_dorm":
         students = students.filter(
             residency=Student.ResidencyStatus.BOARDING,
@@ -1463,17 +1607,6 @@ def house_student_roster_view(request):
             residency=Student.ResidencyStatus.DAY,
         )
 
-    query = request.GET.get("q", "").strip()
-    if query:
-        if len(query) < 2:
-            students = students.none()
-        else:
-            students = students.filter(
-                Q(full_name__icontains=query)
-                | Q(admission_no__icontains=query)
-                | Q(index_number__icontains=query)
-            )
-
     students = students.select_related(
         "house", "dormitory", "room", "class_group", "programme"
     )
@@ -1483,23 +1616,98 @@ def house_student_roster_view(request):
     )
     can_assign_boarders = bool(
         request.user.is_superuser
-        or (profile and (profile.role == StaffRole.HOUSEMASTER or profile.role in ADMIN_ROLES))
+        or (
+            profile
+            and (
+                profile.role == StaffRole.HOUSEMASTER
+                or profile.role in ADMIN_ROLES
+            )
+        )
     )
-    return render(
-        request,
-        "core/students/house_roster.html",
+
+    # Build room occupancy summary for quick bed allocation & room overview
+    house_rooms_summary = list(
+        DormitoryRoom.objects.filter(dormitory__house=house)
+        .select_related("dormitory")
+        .annotate(
+            occupied_count=Count(
+                "students",
+                filter=Q(
+                    students__residency=Student.ResidencyStatus.BOARDING,
+                    students__status__in=ACTIVE_ENROLLMENT_STATUSES,
+                ),
+            ),
+            needs_bed_count=Count(
+                "students",
+                filter=Q(
+                    students__residency=Student.ResidencyStatus.BOARDING,
+                    students__status__in=ACTIVE_ENROLLMENT_STATUSES,
+                    students__bed_number__isnull=True,
+                ),
+            ),
+        )
+        .order_by("dormitory__name", "name")
+    )
+    for rm in house_rooms_summary:
+        rm.free_places = max(rm.capacity - rm.occupied_count, 0)
+
+    # Preserve filter query string for tabs
+    tab_query_params = request.GET.copy()
+    for drop_key in ("placement", "page"):
+        tab_query_params.pop(drop_key, None)
+    tab_filter_query = tab_query_params.urlencode()
+
+    breadcrumbs = []
+    if is_admin:
+        breadcrumbs.append({"label": "Houses & Dorms", "url": reverse("core:house_list")})
+    else:
+        breadcrumbs.append(
+            {
+                "label": "Houses & Dorms",
+                "url": reverse("core:house_roster", args=[house.pk]),
+            }
+        )
+    breadcrumbs.append(
         {
-            "house": house,
-            "all_houses": all_houses,
-            "students_page": students_page,
-            "pagination_query": pagination_query,
-            "query": query,
-            "search_too_short": 0 < len(query) < 2,
-            "can_assign_boarders": can_assign_boarders,
-            "placement_filter": placement_filter,
-            "tab_counts": tab_counts,
-        },
+            "label": house.name,
+            "url": reverse("core:house_roster", args=[house.pk]),
+        }
     )
+    breadcrumbs.append({"label": "Boarding Roster & Placement", "url": ""})
+
+    context = {
+        "house": house,
+        "all_houses": all_houses,
+        "is_admin_viewer": is_admin,
+        "students_page": students_page,
+        "pagination_query": pagination_query,
+        "tab_filter_query": tab_filter_query,
+        "query": query,
+        "filter_values": filter_values,
+        "filter_options": filter_options,
+        "gender_choices": Student.Gender.choices,
+        "form_level_choices": (
+            ("1", "Form 1 (SHS 1)"),
+            ("2", "Form 2 (SHS 2)"),
+            ("3", "Form 3 (SHS 3)"),
+        ),
+        "active_filters_count": sum(bool(v) for v in filter_values.values()),
+        "search_too_short": 0 < len(query) < 2,
+        "can_assign_boarders": can_assign_boarders,
+        "placement_filter": placement_filter,
+        "tab_counts": tab_counts,
+        "house_rooms_summary": house_rooms_summary,
+        "breadcrumbs": breadcrumbs,
+    }
+    if request.headers.get("HX-Request") == "true" and not request.headers.get(
+        "HX-Boosted"
+    ):
+        return render(
+            request,
+            "core/students/partials/house_roster_workspace.html",
+            context,
+        )
+    return render(request, "core/students/house_roster.html", context)
 
 
 @login_required
@@ -1513,7 +1721,7 @@ def house_student_assignment_view(request, student_pk):
         student = get_object_or_404(
             Student.objects.exclude(
                 status=Student.EnrollmentStatus.COMPLETED
-            ).select_related("house", "dormitory", "room"),
+            ).select_related("house", "dormitory", "room", "class_group", "programme"),
             pk=student_pk,
             residency=Student.ResidencyStatus.BOARDING,
         )
@@ -1525,7 +1733,7 @@ def house_student_assignment_view(request, student_pk):
         student = get_object_or_404(
             Student.objects.exclude(
                 status=Student.EnrollmentStatus.COMPLETED
-            ).select_related("house", "dormitory", "room"),
+            ).select_related("house", "dormitory", "room", "class_group", "programme"),
             pk=student_pk,
             house_id=house.pk,
             residency=Student.ResidencyStatus.BOARDING,
@@ -1544,10 +1752,56 @@ def house_student_assignment_view(request, student_pk):
         instance=student,
         house=house,
     )
+    is_htmx = bool(
+        request.headers.get("HX-Request") and not request.headers.get("HX-Boosted")
+    )
+    hx_target = request.headers.get("HX-Target", "")
+    before_snapshot = _placement_snapshot(student)
+
+    if request.method == "POST" and request.POST.get("placement_action") in ("vacate_bed", "vacate_room"):
+        action = request.POST.get("placement_action")
+        with transaction.atomic():
+            student.bed_number = None
+            if action == "vacate_room":
+                student.room = None
+            student.full_clean()
+            student.save()
+            record_placement_audit(
+                student,
+                actor=request.user,
+                before=before_snapshot,
+                summary=f"Cleared {'room and bed' if action == 'vacate_room' else 'bed'} placement for {student.full_name}",
+            )
+        toast_msg = (
+            f"Removed {student.full_name} from room & bed."
+            if action == "vacate_room"
+            else f"Cleared bed assignment for {student.full_name}."
+        )
+        if is_htmx:
+            response = HttpResponse(status=204)
+            response["HX-Trigger"] = json.dumps(
+                {
+                    "placementSaved": {
+                        "studentId": str(student.pk),
+                        "houseId": str(house.pk) if house else "",
+                    },
+                    "showToast": {"message": toast_msg, "level": "success"},
+                }
+            )
+            return response
+        messages.success(request, toast_msg)
+        return redirect("core:house_roster", house_pk=house.pk) if house else redirect("core:house_student_roster")
+
     if request.method == "POST" and form.is_valid():
         try:
             with transaction.atomic():
-                form.save()
+                saved_student = form.save()
+                record_placement_audit(
+                    saved_student,
+                    actor=request.user,
+                    before=before_snapshot,
+                    summary=f"Assigned placement for {saved_student.full_name}",
+                )
         except IntegrityError:
             form.add_error(
                 "bed_number",
@@ -1556,23 +1810,455 @@ def house_student_assignment_view(request, student_pk):
         except ValidationError as error:
             form.add_error(None, " ".join(error.messages))
         else:
-            messages.success(
-                request,
-                f"Boarding placement updated for {student.full_name}.",
-            )
+            student.refresh_from_db()
+            toast_msg = f"Boarding placement updated for {student.full_name}."
+            if is_htmx:
+                response = HttpResponse(status=204)
+                response["HX-Trigger"] = json.dumps(
+                    {
+                        "placementSaved": {
+                            "studentId": str(student.pk),
+                            "houseId": str(house.pk) if house else "",
+                        },
+                        "showToast": {"message": toast_msg, "level": "success"},
+                    }
+                )
+                return response
+            messages.success(request, toast_msg)
+            next_url = request.POST.get("next") or request.GET.get("next")
+            if next_url and next_url.startswith("/"):
+                return redirect(next_url)
             return redirect("core:house_student_roster")
 
-    if request.headers.get("HX-Request") and not request.headers.get("HX-Boosted"):
+    context = {
+        "house": house,
+        "student": student,
+        "form": form,
+        "next_url": request.GET.get("next", ""),
+        "breadcrumbs": [
+            {
+                "label": "Houses & Dorms",
+                "url": reverse("core:house_list")
+                if is_admin
+                else (reverse("core:house_roster", args=[house.pk]) if house else ""),
+            },
+            {
+                "label": house.name if house else "House",
+                "url": reverse("core:house_roster", args=[house.pk]) if house else "",
+            },
+            {"label": f"Assign Placement · {student.full_name}", "url": ""},
+        ],
+    }
+
+    if is_htmx:
+        if hx_target == "placement-form-fields" or (
+            request.method == "GET" and ("dormitory" in request.GET or "room" in request.GET) and request.GET.get("modal") != "1"
+        ):
+            return render(
+                request,
+                "core/students/partials/placement_form_fields.html",
+                context,
+            )
         return render(
             request,
-            "core/students/partials/placement_form_fields.html",
-            {"house": house, "student": student, "form": form},
+            "core/students/partials/placement_modal.html",
+            context,
         )
 
     return render(
         request,
         "core/students/house_assignment.html",
-        {"house": house, "student": student, "form": form},
+        context,
+    )
+
+
+@login_required
+@role_required(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.ADMIN)
+@require_http_methods(["GET", "POST"])
+def house_bulk_room_assignment_view(request, house_pk):
+    """Modal/view to assign multiple selected boarders in a house to a room."""
+    house, _, _ = _resolve_house_for_roster(request, house_pk=house_pk)
+    if house is None:
+        raise PermissionDenied("Select a house before assigning boarding students.")
+
+    raw_ids = (
+        request.POST.getlist("student_ids")
+        if request.method == "POST"
+        else request.GET.getlist("student_ids")
+    )
+    valid_uuids = []
+    for raw in raw_ids:
+        for part in str(raw).split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                valid_uuids.append(uuid.UUID(part))
+            except (ValueError, TypeError):
+                continue
+
+    students = list(
+        active_boarders()
+        .select_related("dormitory", "room", "class_group", "programme")
+        .filter(house=house, pk__in=valid_uuids)
+        .order_by("full_name", "admission_no")
+    )
+
+    initial_data = {}
+    if request.method == "GET" and "dormitory" in request.GET:
+        initial_data["dormitory"] = request.GET.get("dormitory")
+    if request.method == "GET" and "room" in request.GET:
+        initial_data["room"] = request.GET.get("room")
+
+    form = BulkRoomAssignmentForm(
+        request.POST if (request.method == "POST" and "save_bulk" in request.POST) else None,
+        initial=initial_data if initial_data else None,
+        house=house,
+        students=students,
+    )
+    if request.method == "GET" and "dormitory" in request.GET and not form.is_bound:
+        # Re-bind queryset for dynamic HTMX dormitory change
+        form = BulkRoomAssignmentForm(
+            initial={"dormitory": request.GET.get("dormitory"), "room": request.GET.get("room")},
+            house=house,
+            students=students,
+        )
+
+    is_htmx = bool(
+        request.headers.get("HX-Request") and not request.headers.get("HX-Boosted")
+    )
+    genders = {s.get_gender_display() for s in students}
+    mixed_gender = len(genders) > 1
+
+    if request.method == "POST":
+        if not students:
+            form.add_error(None, "Select at least one active boarder in this house.")
+        elif mixed_gender:
+            form.add_error(
+                None,
+                "Selected boarders include both Male and Female students. Please select students of the same gender for a dormitory room.",
+            )
+        else:
+            form = BulkRoomAssignmentForm(
+                request.POST,
+                house=house,
+                students=students,
+            )
+            if form.is_valid():
+                room = form.cleaned_data["room"]
+                try:
+                    updated = assign_students_to_room(
+                        students,
+                        room,
+                        house=house,
+                        actor=request.user,
+                    )
+                except ValidationError as error:
+                    form.add_error(None, " ".join(error.messages))
+                else:
+                    toast_msg = (
+                        f"Assigned {len(updated)} boarder(s) to {room.dormitory.name} · {room.name}. "
+                        "You can now allocate their beds individually or dually."
+                    )
+                    if is_htmx:
+                        response = HttpResponse(status=204)
+                        response["HX-Trigger"] = json.dumps(
+                            {
+                                "placementSaved": {
+                                    "houseId": str(house.pk),
+                                    "roomId": str(room.pk),
+                                    "count": len(updated),
+                                },
+                                "showToast": {"message": toast_msg, "level": "success"},
+                            }
+                        )
+                        return response
+                    messages.success(request, toast_msg)
+                    return redirect("core:house_roster", house_pk=house.pk)
+
+    context = {
+        "house": house,
+        "students": students,
+        "student_ids_csv": ",".join(str(s.pk) for s in students),
+        "form": form,
+        "mixed_gender": mixed_gender,
+    }
+    return render(
+        request,
+        "core/students/partials/bulk_room_modal.html",
+        context,
+    )
+
+
+@login_required
+@role_required(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.ADMIN)
+@require_http_methods(["GET", "POST"])
+def house_room_bed_allocation_view(request, house_pk, room_pk):
+    """Modal/view to allocate beds individually or dually (Upper+Lower bunk) in a room."""
+    house, _, _ = _resolve_house_for_roster(request, house_pk=house_pk)
+    if house is None:
+        raise PermissionDenied("Select a house before allocating beds.")
+
+    room = get_object_or_404(
+        DormitoryRoom.objects.select_related("dormitory", "dormitory__house"),
+        pk=room_pk,
+        dormitory__house=house,
+    )
+    is_htmx = bool(
+        request.headers.get("HX-Request") and not request.headers.get("HX-Boosted")
+    )
+    error_message = ""
+
+    if request.method == "POST":
+        mode = request.POST.get("mode", "individual").strip()
+        room_boarders = list(
+            active_boarders()
+            .filter(house=house, room=room)
+            .order_by("full_name", "admission_no")
+        )
+        try:
+            if mode == "dual":
+                bunk_number = int(request.POST.get("bunk_number", "0"))
+                upper_student_id = request.POST.get("upper_student_id", "").strip()
+                lower_student_id = request.POST.get("lower_student_id", "").strip()
+                if bunk_number < 1:
+                    raise ValidationError("Select a double-decker bunk unit.")
+                upper_slot = (bunk_number - 1) * 2 + 1
+                lower_slot = upper_slot + 1
+                if lower_slot > room.capacity:
+                    raise ValidationError(
+                        f"Bunk {bunk_number} does not have both Upper and Lower slots within {room.name}'s capacity."
+                    )
+                if not upper_student_id and not lower_student_id:
+                    raise ValidationError(
+                        "Select at least one boarder for the Upper or Lower bunk slot."
+                    )
+                if upper_student_id and lower_student_id and upper_student_id == lower_student_id:
+                    raise ValidationError(
+                        "Choose two different boarders for the Upper and Lower bunk slots."
+                    )
+                dual_map = {}
+                if upper_student_id:
+                    dual_map[upper_student_id] = upper_slot
+                if lower_student_id:
+                    dual_map[lower_student_id] = lower_slot
+                allocate_room_beds(room, dual_map, house=house, actor=request.user)
+                toast_msg = f"Updated Bunk {bunk_number} (Upper & Lower) in {room.name}."
+            elif mode == "autofill":
+                occupied_slots = {
+                    s.bed_number for s in room_boarders if s.bed_number is not None
+                }
+                free_slots = [
+                    slot
+                    for slot in range(1, room.capacity + 1)
+                    if slot not in occupied_slots
+                ]
+                unbedded = [s for s in room_boarders if s.bed_number is None]
+                if not unbedded:
+                    raise ValidationError("All boarders in this room already have a bed assigned.")
+                auto_map = {
+                    str(student.pk): slot
+                    for student, slot in zip(unbedded, free_slots)
+                }
+                allocate_room_beds(room, auto_map, house=house, actor=request.user)
+                toast_msg = f"Auto-assigned {len(auto_map)} bed(s) in {room.name}."
+            else:
+                bed_map = {}
+                for student in room_boarders:
+                    field_key = f"bed_{student.pk}"
+                    if field_key in request.POST:
+                        bed_map[str(student.pk)] = request.POST.get(field_key)
+                allocate_room_beds(room, bed_map, house=house, actor=request.user)
+                toast_msg = f"Saved bed allocations for {room.name}."
+        except (ValidationError, ValueError) as exc:
+            error_message = (
+                " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+            )
+        else:
+            if is_htmx:
+                response = HttpResponse(status=204)
+                response["HX-Trigger"] = json.dumps(
+                    {
+                        "placementSaved": {
+                            "houseId": str(house.pk),
+                            "roomId": str(room.pk),
+                        },
+                        "showToast": {"message": toast_msg, "level": "success"},
+                    }
+                )
+                return response
+            messages.success(request, toast_msg)
+            return redirect("core:house_roster", house_pk=house.pk)
+
+    room_boarders = list(
+        active_boarders()
+        .select_related("class_group", "programme")
+        .filter(house=house, room=room)
+        .order_by("bed_number", "full_name", "admission_no")
+    )
+    unbedded_boarders = [s for s in room_boarders if s.bed_number is None]
+    bunks = build_room_bunk_layout(room)
+    slot_choices = [
+        (
+            slot,
+            format_bed_label(slot, room.capacity, include_slot=True),
+        )
+        for slot in range(1, room.capacity + 1)
+    ]
+
+    context = {
+        "house": house,
+        "room": room,
+        "dormitory": room.dormitory,
+        "room_boarders": room_boarders,
+        "unbedded_boarders": unbedded_boarders,
+        "bunks": bunks,
+        "slot_choices": slot_choices,
+        "error_message": error_message,
+    }
+    return render(
+        request,
+        "core/students/partials/room_bed_allocation_modal.html",
+        context,
+    )
+
+
+@login_required
+@role_required(
+    StaffRole.ADMIN,
+    StaffRole.SENIOR_HOUSEMASTER,
+    StaffRole.HOUSEMASTER,
+    StaffRole.HOUSE_TUTOR,
+)
+@require_GET
+def house_bunk_chart_view(request, house_pk):
+    """Printable and CSV-exportable room & double-decker bunk chart for a house."""
+    house, _, is_admin = _resolve_house_for_roster(request, house_pk=house_pk)
+    if house is None:
+        raise PermissionDenied("Select a house to view the bunk chart.")
+
+    dormitories = list(
+        Dormitory.objects.filter(house=house)
+        .prefetch_related("rooms")
+        .order_by("name")
+    )
+    dorm_id = request.GET.get("dormitory", "").strip()
+    selected_dorm = None
+    if dorm_id:
+        try:
+            parsed_dorm = uuid.UUID(dorm_id)
+        except (ValueError, TypeError):
+            pass
+        else:
+            selected_dorm = next(
+                (d for d in dormitories if d.pk == parsed_dorm), None
+            )
+
+    target_dorms = [selected_dorm] if selected_dorm else dormitories
+    chart_blocks = []
+    for dorm in target_dorms:
+        rooms_data = []
+        for rm in dorm.rooms.all().order_by("name"):
+            bunks = build_room_bunk_layout(rm)
+            unbedded = list(
+                active_boarders()
+                .select_related("class_group", "programme")
+                .filter(house=house, room=rm, bed_number__isnull=True)
+                .order_by("full_name", "admission_no")
+            )
+            rooms_data.append(
+                {
+                    "room": rm,
+                    "bunks": bunks,
+                    "unbedded": unbedded,
+                }
+            )
+        chart_blocks.append({"dormitory": dorm, "rooms": rooms_data})
+
+    if request.GET.get("format") == "csv":
+        response = HttpResponse(content_type="text/csv")
+        slug_name = house.name.lower().replace(" ", "_")
+        response["Content-Disposition"] = (
+            f'attachment; filename="{slug_name}_bunk_chart.csv"'
+        )
+        writer = csv.writer(response)
+        writer.writerow(
+            [
+                "House",
+                "Dormitory",
+                "Room",
+                "Bunk Unit",
+                "Slot Number",
+                "Position",
+                "Student Name",
+                "Admission No.",
+                "Class",
+                "Programme",
+            ]
+        )
+        for block in chart_blocks:
+            dorm = block["dormitory"]
+            for rm_entry in block["rooms"]:
+                rm = rm_entry["room"]
+                for bunk in rm_entry["bunks"]:
+                    for slot in (bunk["upper"], bunk["lower"]):
+                        if slot is None:
+                            continue
+                        occ = slot["occupant"]
+                        writer.writerow(
+                            [
+                                house.name,
+                                dorm.name,
+                                rm.name,
+                                f"Bed {bunk['bunk_number']}",
+                                slot["slot_number"],
+                                slot["position"],
+                                occ.full_name if occ else "VACANT",
+                                occ.admission_no if occ else "",
+                                str(occ.class_group) if (occ and occ.class_group) else "",
+                                occ.programme.name if (occ and occ.programme) else "",
+                            ]
+                        )
+                for unbedded_student in rm_entry["unbedded"]:
+                    writer.writerow(
+                        [
+                            house.name,
+                            dorm.name,
+                            rm.name,
+                            "Awaiting Bed",
+                            "",
+                            "",
+                            unbedded_student.full_name,
+                            unbedded_student.admission_no,
+                            str(unbedded_student.class_group or ""),
+                            unbedded_student.programme.name if unbedded_student.programme else "",
+                        ]
+                    )
+        return response
+
+    breadcrumbs = [
+        {
+            "label": "Houses & Dorms",
+            "url": reverse("core:house_list")
+            if is_admin
+            else reverse("core:house_roster", args=[house.pk]),
+        },
+        {
+            "label": house.name,
+            "url": reverse("core:house_roster", args=[house.pk]),
+        },
+        {"label": "Printable Room & Bunk Chart", "url": ""},
+    ]
+    return render(
+        request,
+        "core/students/house_bunk_chart.html",
+        {
+            "house": house,
+            "dormitories": dormitories,
+            "selected_dorm": selected_dorm,
+            "chart_blocks": chart_blocks,
+            "breadcrumbs": breadcrumbs,
+        },
     )
 
 
@@ -3327,12 +4013,12 @@ def global_search_view(request):
 
     # 1. Search Students. The medical role is deliberately scoped to medical
     # exeats and must not search the student registry. Gate officers see
-    # school-wide students with housemaster prefetch for read-only basic info.
+    # school-wide students with housemaster and guardian prefetch for read-only basic info.
     student_results = Student.objects.filter(
         Q(full_name__icontains=query)
         | Q(admission_no__icontains=query)
         | Q(index_number__icontains=query)
-    ).select_related("house", "dormitory", "programme", "class_group")
+    ).select_related("house", "dormitory", "programme", "class_group", "guardian")
     if is_medical or is_teacher:
         student_results = student_results.none()
     elif is_gate:
@@ -3342,6 +4028,27 @@ def global_search_view(request):
             request.user, student_results, "house_id"
         )
     students = list(student_results[:5])
+
+    if is_gate and students:
+        student_ids = [s.pk for s in students]
+        currently_out_ids = set(
+            ExeatMovement.objects.filter(
+                exeat__student_id__in=student_ids,
+                actual_departure__isnull=False,
+                actual_return__isnull=True,
+            ).values_list("exeat__student_id", flat=True)
+        )
+        for s in students:
+            s.is_currently_out = s.pk in currently_out_ids
+            s.status_label = (
+                "Currently Out (On Exeat)"
+                if s.is_currently_out
+                else (
+                    "Boarder (On Campus)"
+                    if s.residency == Student.ResidencyStatus.BOARDING
+                    else "Day Student"
+                )
+            )
 
     # 2. Search Exeat Passes
     exeat_results = Exeat.objects.filter(
@@ -4200,6 +4907,7 @@ def gate_security_view(request):
         "academic_year_departures": academic_year_departures,
         "academic_year_returns": academic_year_returns,
         "gate_operations_are_personal": gate_operations_are_personal,
+        "hide_global_search": True,
     }
 
     if request.htmx:
@@ -5064,6 +5772,7 @@ def gate_find_student_view(request):
         "query": query,
         "students": students_with_status,
         "query_too_short": bool(query) and len(query) < 2,
+        "hide_global_search": True,
     }
     if request.htmx:
         return render(

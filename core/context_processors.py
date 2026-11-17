@@ -5,14 +5,14 @@ from typing import Dict, Any, List
 from django.db import DatabaseError
 from django.urls import reverse
 from django.utils import timezone
-from django.db.models import Q
+from django.db.models import Count, Q
 from tenancy.entitlements import feature_enabled
 from core.models import (
     Exeat, ExeatReconciliation, DisciplinaryRecord, SchoolConfiguration,
-    SMSConfiguration, StaffNotification, StaffRole, House,
+    SMSConfiguration, StaffNotification, StaffRole, House, Student,
     get_user_profile, get_approvable_pending_for_user,
 )
-from core.services.occupancy import active_boarders
+from core.services.occupancy import ACTIVE_ENROLLMENT_STATUSES, active_boarders
 from core.permissions import (
     ADMIN_ROLES,
     STUDENT_MANAGEMENT_ROLES,
@@ -114,6 +114,9 @@ def _guest_context(school_configuration: SchoolConfiguration) -> Dict[str, Any]:
         "is_senior_housemaster": False,
         "is_gate_officer": False,
         "can_view_houses": False,
+        "can_view_house_overview": False,
+        "sidebar_houses": [],
+        "placement_target_url": "",
         "can_view_conduct": False,
         "can_view_exeats": False,
         "can_view_reports": False,
@@ -339,6 +342,55 @@ def header_context(request) -> Dict[str, Any]:
         or role in (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
         or (has_house_scope and role == StaffRole.HOUSEMASTER)
     )
+    is_super = user.is_superuser
+    can_view_house_overview = is_super or role in ADMIN_ROLES
+    can_view_houses = can_view_house_overview or (
+        has_house_scope and role in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR)
+    )
+
+    sidebar_houses = []
+    if can_view_houses:
+        sidebar_houses_qs = House.objects.annotate(
+            unplaced_count=Count(
+                "students",
+                filter=Q(
+                    students__residency=Student.ResidencyStatus.BOARDING,
+                    students__status__in=ACTIVE_ENROLLMENT_STATUSES,
+                )
+                & (
+                    Q(students__dormitory__isnull=True)
+                    | Q(students__room__isnull=True)
+                    | Q(students__bed_number__isnull=True)
+                ),
+                distinct=True,
+            )
+        ).order_by("display_order", "name")
+        if not is_school_wide:
+            sidebar_houses_qs = (
+                sidebar_houses_qs.filter(pk=house_scope_id)
+                if house_scope_id is not None
+                else sidebar_houses_qs.none()
+            )
+        sidebar_houses = list(sidebar_houses_qs)
+
+    placement_target_url = f"{reverse('core:house_student_roster')}?placement=unplaced"
+    if assigned_house and not is_school_wide:
+        placement_target_url = (
+            f"{reverse('core:house_roster', args=[assigned_house.pk])}?placement=unplaced"
+        )
+    elif sidebar_houses:
+        top_unplaced_house = max(
+            sidebar_houses, key=lambda h: getattr(h, "unplaced_count", 0)
+        )
+        if getattr(top_unplaced_house, "unplaced_count", 0) > 0:
+            placement_target_url = (
+                f"{reverse('core:house_roster', args=[top_unplaced_house.pk])}?placement=unplaced"
+            )
+        else:
+            placement_target_url = (
+                f"{reverse('core:house_roster', args=[sidebar_houses[0].pk])}?placement=unplaced"
+            )
+
     if can_manage_placement:
         boarders_in_scope = active_boarders()
         if not is_school_wide:
@@ -359,7 +411,6 @@ def header_context(request) -> Dict[str, Any]:
         )
 
         if unassigned_placement_count > 0:
-            roster_url = reverse("core:house_student_roster")
             detail_parts = []
             if unassigned_room_count:
                 detail_parts.append(f"{unassigned_room_count} need room")
@@ -370,6 +421,14 @@ def header_context(request) -> Dict[str, Any]:
             subtitle = ", ".join(detail_parts)
             if assigned_house:
                 subtitle += f" • {assigned_house.name}"
+            elif is_school_wide and sidebar_houses:
+                house_breakdown = [
+                    f"{h.name}: {h.unplaced_count}"
+                    for h in sidebar_houses
+                    if getattr(h, "unplaced_count", 0) > 0
+                ]
+                if house_breakdown:
+                    subtitle += " • " + " · ".join(house_breakdown[:3])
 
             notifications.append({
                 "category": "placement",
@@ -377,7 +436,7 @@ def header_context(request) -> Dict[str, Any]:
                 "title": f"{unassigned_placement_count} Boarder{'s' if unassigned_placement_count != 1 else ''} Need Placement",
                 "subtitle": subtitle,
                 "time_ago": "Action needed",
-                "url": f"{roster_url}?placement=unplaced",
+                "url": placement_target_url,
                 "badge_color": "amber",
                 "icon": "bed",
             })
@@ -438,8 +497,6 @@ def header_context(request) -> Dict[str, Any]:
     else:
         jurisdiction_scope = "Standard Staff Jurisdiction"
 
-    is_super = user.is_superuser
-    can_view_houses = is_super or role in ADMIN_ROLES
     can_view_conduct = is_super or (has_house_scope and role in CONDUCT_ROLES)
     can_view_exeats = (
         is_super
@@ -516,6 +573,9 @@ def header_context(request) -> Dict[str, Any]:
         "is_senior_housemaster": bool(profile and profile.is_senior_housemaster),
         "is_gate_officer": bool(profile and profile.is_gate_officer),
         "can_view_houses": can_view_houses,
+        "can_view_house_overview": can_view_house_overview,
+        "sidebar_houses": sidebar_houses,
+        "placement_target_url": placement_target_url,
         "can_view_conduct": can_view_conduct,
         "can_view_exeats": can_view_exeats,
         "can_view_reports": can_view_reports,

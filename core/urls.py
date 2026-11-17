@@ -66,6 +66,26 @@ urlpatterns = [
     ),
     path("exeats/search-students/", views.student_search_view, name="student_search"),
     path("houses/", views.house_list_view, name="house_list"),
+    path(
+        "houses/<uuid:house_pk>/roster/",
+        views.house_student_roster_view,
+        name="house_roster",
+    ),
+    path(
+        "houses/<uuid:house_pk>/roster/bulk-room/",
+        views.house_bulk_room_assignment_view,
+        name="house_bulk_room_assignment",
+    ),
+    path(
+        "houses/<uuid:house_pk>/rooms/<uuid:room_pk>/beds/",
+        views.house_room_bed_allocation_view,
+        name="house_room_bed_allocation",
+    ),
+    path(
+        "houses/<uuid:house_pk>/bunk-chart/",
+        views.house_bunk_chart_view,
+        name="house_bunk_chart",
+    ),
     path("students/", views.student_registry_view, name="student_registry"),
     path(
         "students/house/",

@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+
+{% block title %}{{ house.name }} Room &amp; Bunk Chart | SHS Management System{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-6xl space-y-5">
+  <div class="flex flex-wrap items-center justify-between gap-2 px-1 print:hidden">
+    {% include "components/breadcrumbs.html" %}
+    <div class="flex items-center gap-2">
+      <a href="{% url 'core:house_bunk_chart' house.pk %}?format=csv{% if selected_dorm %}&amp;dormitory={{ selected_dorm.pk }}{% endif %}"
+         class="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
+        Export CSV
+      </a>
+      <button type="button"
+              onclick="window.print()"
+              class="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-brand-700 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-800 dark:bg-sky-600 dark:hover:bg-sky-500">
+        Print Bunk Chart
+      </button>
+    </div>
+  </div>
+
+  <header class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p class="text-xs font-semibold uppercase tracking-wide text-brand-700 dark:text-sky-300">Notice Board &amp; Roll-Call Sheet</p>
+        <h1 class="mt-1 text-2xl font-bold text-slate-900 dark:text-white">{{ house.name }} — Room &amp; Double-Bed Bunk Chart</h1>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Odd slots = Upper bunk · Even slots = Lower bunk.</p>
+      </div>
+      {% if dormitories|length > 1 %}
+      <form method="get" class="flex items-center gap-2 print:hidden">
+        <label for="chart-dorm-filter" class="text-xs font-medium text-slate-600 dark:text-slate-300">Dormitory:</label>
+        <select id="chart-dorm-filter"
+                name="dormitory"
+                onchange="this.form.submit()"
+                class="min-h-9 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+          <option value="">All Dormitories</option>
+          {% for d in dormitories %}
+            <option value="{{ d.pk }}" {% if selected_dorm and selected_dorm.pk == d.pk %}selected{% endif %}>{{ d.name }}</option>
+          {% endfor %}
+        </select>
+      </form>
+      {% endif %}
+    </div>
+  </header>
+
+  {% for block in chart_blocks %}
+    <section class="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+      <div class="border-b border-slate-200 pb-3 dark:border-slate-700">
+        <h2 class="text-base font-bold text-slate-900 dark:text-white">{{ block.dormitory.name }}</h2>
+        <p class="text-xs text-slate-500 dark:text-slate-400">{{ block.dormitory.get_gender_display }} · Authorized capacity {{ block.dormitory.capacity }}</p>
+      </div>
+
+      {% for rm_entry in block.rooms %}
+        <div class="space-y-2.5 rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+          <div class="flex items-center justify-between">
+            <h3 class="text-sm font-bold text-slate-800 dark:text-slate-100">{{ rm_entry.room.name }} (Capacity {{ rm_entry.room.capacity }})</h3>
+            {% if rm_entry.unbedded %}
+              <span class="rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                {{ rm_entry.unbedded|length }} awaiting bed slot
+              </span>
+            {% endif %}
+          </div>
+
+          <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {% for bunk in rm_entry.bunks %}
+              <div class="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-700 dark:bg-slate-900/40">
+                <p class="mb-1.5 font-bold text-slate-800 dark:text-slate-200">Bed {{ bunk.bunk_number }}</p>
+                <div class="space-y-1">
+                  <div class="flex items-center justify-between gap-2 rounded bg-white px-2 py-1 dark:bg-slate-800">
+                    <span class="font-mono text-[10px] text-slate-500">{{ bunk.upper.position }} ({{ bunk.upper.slot_number }})</span>
+                    {% if bunk.upper.occupant %}
+                      <span class="truncate font-semibold text-slate-900 dark:text-white">{{ bunk.upper.occupant.full_name }}</span>
+                    {% else %}
+                      <span class="italic text-slate-400">Vacant</span>
+                    {% endif %}
+                  </div>
+                  {% if bunk.lower %}
+                  <div class="flex items-center justify-between gap-2 rounded bg-white px-2 py-1 dark:bg-slate-800">
+                    <span class="font-mono text-[10px] text-slate-500">{{ bunk.lower.position }} ({{ bunk.lower.slot_number }})</span>
+                    {% if bunk.lower.occupant %}
+                      <span class="truncate font-semibold text-slate-900 dark:text-white">{{ bunk.lower.occupant.full_name }}</span>
+                    {% else %}
+                      <span class="italic text-slate-400">Vacant</span>
+                    {% endif %}
+                  </div>
+                  {% endif %}
+                </div>
+              </div>
+            {% endfor %}
+          </div>
+        </div>
+      {% empty %}
+        <p class="text-xs text-slate-500">No rooms configured in this dormitory.</p>
+      {% endfor %}
+    </section>
+  {% endfor %}
+</div>
+{% endblock %}

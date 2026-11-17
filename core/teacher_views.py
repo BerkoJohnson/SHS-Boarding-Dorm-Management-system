@@ -67,6 +67,7 @@ def student_lookup(request):
         "checked_at": at_dt,
         "at_error": at_error,
         "students": students,
+        "hide_global_search": True,
     }
     template = "core/teachers/partials/student_results.html" if request.htmx else "core/teachers/student_lookup.html"
     return render(request, template, context)

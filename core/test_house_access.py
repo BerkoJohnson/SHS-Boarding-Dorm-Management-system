@@ -127,7 +127,7 @@ class HouseOverviewAccessTests(TestCase):
 
         self.assertNotContains(
             dashboard_response,
-            reverse("core:house_list"),
+            f'href="{reverse("core:house_list")}"',
         )
         self.assertNotContains(search_response, "Northfield House")
         self.assertNotContains(search_response, "Houses &amp; Dormitories")

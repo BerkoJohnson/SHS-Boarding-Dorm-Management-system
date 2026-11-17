@@ -51,6 +51,16 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - **Verified 2026-11-17:** All 45 tests in `core.test_advanced_reports` and 14 tests in `core.test_staff_dashboards`
   and `core.tests.DashboardViewTests` passed against an isolated test database. `npm run build` rebuilt the Tailwind CSS bundle,
   and `manage.py check` reported 0 issues.
+- **Housing & Boarding Roster Redesign & Simplification (2026-11-17):**
+  - **Houses & Dorms Consolidation:** Enrolled house rosters are placed under `/houses/<house_pk>/roster/` (`core:house_roster`) with breadcrumbs (`Houses & Dorms › [House Name] › Boarding Roster`). Admin and Senior Housemaster can view and switch between all houses; Housemasters see only their assigned house in the sidebar and view.
+  - **Modal-Based Placement & Bunk Map:** Single-student placement and room bunk allocations render in interactive HTMX modals (`#placement-modal-content`) with clean full-page fallbacks. Supports "Vacate bed" and "Vacate room" actions with two-phase bed swapping in `allocate_room_beds` to prevent unique constraint collisions.
+  - **Bulk Room Assignment:** Housemasters can select multiple boarders via checkboxes and bulk assign them to a dormitory room in a single step with validation against room capacity and gender matching.
+  - **Audit Logging:** Every placement modification (single placement, bulk room assignment, bed slot allocation, vacate) logs an `AuditEvent` with `target_type="StudentPlacement"` and full before/after state snapshots without schema alterations.
+  - **Bunk Chart & Notice Board Export:** `/houses/<house_pk>/bunk-chart/` generates printable double-decker bunk charts and CSV exports for dormitory notice boards.
+  - **Housing Dashboard Simplification:**
+    - Campus Dashboard (`/`): Dorm occupancy card accurately distinguishes boarders placed in beds from those awaiting room/bed placement (`{{ housed_boarders }} of {{ total_capacity }} beds occupied ({{ unassigned_placement_count }} need placement)`).
+    - Houses & Dorms Overview (`/houses/`): Removed duplicate warning alert; each house card provides a concise 4-metric health summary with a direct `Boarding Roster & Bunks →` CTA, removing cluttered room-by-room drawer listings.
+    - House Roster Workspace (`/houses/<pk>/roster/`): Removed redundant 6-card stat bar, simplified status tabs into 4 primary views (`Needs Placement`, `Fully Placed`, `All Students`, `Day Students`) with targeted sub-filter chips, made the Room Occupancy & Bunk Allocation strip collapsible via Alpine.js, and consolidated student details into a streamlined 3-column table.
 
 ## Dashboard presentation
 
@@ -90,9 +100,12 @@ Do not use this as a second task plan or copy unrelated task details into it.
     `templates/core/operations/partials/gate_terminal_body.html`, and
     `templates/core/operations/partials/gate_verification_card.html`.
   - Maintained all strict role boundaries, HTMX triggers, and Alpine.js scanner integration. Tested clean with 87 tests passing.
-  - Optimized student directory lookup in `templates/core/operations/partials/gate_student_search_results.html` and
-    `templates/core/teachers/partials/student_results.html` with a compact, high-density responsive grid (`grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4`).
-    Eliminated oversized rectangular boxes in favor of compact metadata tiles and inline contact/action chips, maximizing horizontal screen space. Verified with 37 tests passing.
+  - Unified Global Search De-Duplication:
+    - Suppressed redundant top command-bar search (`templates/base.html`) on dedicated search/scanner views (`gate_find_student`, `gate_security`, `teacher_student_lookup`) via `hide_global_search` context flag and resolver check so two search boxes never appear on the same screen.
+    - Upgraded Global Search results (`templates/components/search_results.html`) with role-aware action cards:
+      - Gate Officers: Student photo, live campus movement status (`Currently Out` vs. `Boarder On Campus`), Housemaster phone speed-dial, and Emergency Guardian contact speed-dial.
+      - Teachers: Student photo, live pass validity status badge (`Out on exeat`, `No current pass`, etc.), Housemaster phone speed-dial, direct 1-click `Report absence` button, and timeline drill-down link without guardian details.
+    - Verified clean with `core.test_gate_operations` (10 tests) and `core.test_teacher_workspace` (28 tests) passing.
 - `core.views.house_student_roster_view` lists active students only in the
   Housemaster/House Tutor's assigned house. House Tutors can open those scoped
   student records, while the school-wide student registry remains management-only.
