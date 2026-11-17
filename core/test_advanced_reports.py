@@ -512,6 +512,42 @@ class AdvancedReportsTests(TestCase):
             empty_report["distribution"][0]["rows"], [("Male", 0), ("Female", 0)]
         )
 
+    def test_demographics_and_data_completeness_can_filter_student_residency(self):
+        day_student = Student.objects.create(
+            admission_no="ADV-DAY-SCOPE",
+            index_number="IDX-ADV-DAY-SCOPE",
+            full_name="Day Student Scope",
+            gender=Student.Gender.MALE,
+            programme=self.programme,
+            house=self.house,
+            residency=Student.ResidencyStatus.DAY,
+        )
+
+        all_students = get_boarding_demographics(house_id=self.house.pk)
+        boarders = get_boarding_demographics(
+            house_id=self.house.pk,
+            student_scope="boarding",
+        )
+        day_students = get_boarding_demographics(
+            house_id=self.house.pk,
+            student_scope="day",
+        )
+
+        self.assertEqual(dict(all_students["summary"])["Students"], 4)
+        self.assertEqual(dict(boarders["summary"])["Students"], 3)
+        self.assertEqual(dict(day_students["summary"])["Students"], 1)
+        self.assertEqual(
+            day_students["sections"][0]["rows"][0][0],
+            self.programme.name,
+        )
+
+        completeness = get_detailed_report(
+            "data_completeness",
+            house_id=self.house.pk,
+            student_scope="day",
+        )
+        self.assertEqual([row[0] for row in completeness["rows"]], [day_student.full_name])
+
     def test_sms_usage_filters_delivery_data_and_keeps_quota_tenant_wide(self):
         now = timezone.now()
         shared_fields = {

@@ -1,7 +1,9 @@
 import json
 from datetime import date
+from unittest.mock import patch
 
 from django.core.cache import cache
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 
 from core.api.tests.factories import (
@@ -80,6 +82,14 @@ class RollCallApiTests(TestCase):
 
     def _post(self, username, path, payload=None):
         token = token_from(login(self.client, username))
+        if path == "/api/v1/roll-call/sessions/":
+            with patch("core.api.views.roll_call.validate_roll_call_start_time"):
+                return self.client.post(
+                    path,
+                    data=json.dumps(payload or {}),
+                    content_type="application/json",
+                    **auth(token),
+                )
         return self.client.post(
             path,
             data=json.dumps(payload or {}),
@@ -122,6 +132,28 @@ class RollCallApiTests(TestCase):
             )
         )
         self.assertEqual(data["counts"]["unmarked"], 2)
+
+    def test_out_of_schedule_start_validation_is_returned_as_api_error(self):
+        token = token_from(login(self.client, "hm"))
+        with patch(
+            "core.api.views.roll_call.validate_roll_call_start_time",
+            side_effect=ValidationError("Evening roll call is outside its window."),
+        ):
+            response = self.client.post(
+                "/api/v1/roll-call/sessions/",
+                data=json.dumps(
+                    {
+                        "session_type": RollCallSession.SessionType.EVENING,
+                        "dormitory_id": str(self.house_dormitory.pk),
+                    }
+                ),
+                content_type="application/json",
+                **auth(token),
+            )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "validation_error")
+        self.assertIn("session_type", response.json()["error"]["fields"])
 
     def test_same_house_can_run_separate_sessions_for_each_dormitory(self):
         create_student(

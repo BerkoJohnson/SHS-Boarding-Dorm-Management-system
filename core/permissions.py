@@ -32,11 +32,12 @@ ADMIN_ROLES = (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
 # Student registry: school-wide student records and placement
 STUDENT_MANAGEMENT_ROLES = ADMIN_ROLES
 
-# Student records: school-wide access for senior staff, house-scoped for Housemasters
+# Student records: school-wide access for senior staff, house-scoped for house staff
 STUDENT_RECORD_ROLES = (
     StaffRole.ADMIN,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
+    StaffRole.HOUSE_TUTOR,
 )
 
 # Roll Call: Conducting dormitory attendance sessions. House tutors may run
@@ -193,6 +194,8 @@ def filter_exeats_for_user(user, queryset):
         ).distinct()
     if profile and profile.role == StaffRole.MEDICAL and not user.is_superuser:
         return queryset.filter(exeat_type=Exeat.ExeatType.MEDICAL)
+    if profile and profile.role == StaffRole.GATE_OFFICER and not user.is_superuser:
+        return queryset.filter(status=Exeat.Status.APPROVED)
     return filter_queryset_by_house(user, queryset, "student__house_id")
 
 

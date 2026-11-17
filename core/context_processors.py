@@ -9,9 +9,10 @@ from django.db.models import Q
 from tenancy.entitlements import feature_enabled
 from core.models import (
     Exeat, ExeatReconciliation, DisciplinaryRecord, SchoolConfiguration,
-    SMSConfiguration, StaffNotification, StaffRole,
+    SMSConfiguration, StaffNotification, StaffRole, House,
     get_user_profile, get_approvable_pending_for_user,
 )
+from core.services.occupancy import active_boarders
 from core.permissions import (
     ADMIN_ROLES,
     STUDENT_MANAGEMENT_ROLES,
@@ -122,6 +123,13 @@ def _guest_context(school_configuration: SchoolConfiguration) -> Dict[str, Any]:
         "can_view_config_audit": False,
         "can_manage_students": False,
         "can_view_student_records": False,
+        "can_manage_placement": False,
+        "unassigned_room_count": 0,
+        "unassigned_bed_count": 0,
+        "unassigned_placement_count": 0,
+        "can_lookup_teacher_students": False,
+        "can_submit_teacher_incident": False,
+        "can_review_teacher_incidents": False,
         "can_create_exeat": False,
         "can_approve_exeat": False,
         "can_access_gate": False,
@@ -322,6 +330,58 @@ def header_context(request) -> Dict[str, Any]:
             "icon": "bell",
         })
 
+    # Placement exceptions (Boarders awaiting room or bed assignment)
+    unassigned_room_count = 0
+    unassigned_bed_count = 0
+    unassigned_placement_count = 0
+    can_manage_placement = (
+        is_school_wide
+        or role in (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+        or (has_house_scope and role == StaffRole.HOUSEMASTER)
+    )
+    if can_manage_placement:
+        boarders_in_scope = active_boarders()
+        if not is_school_wide:
+            boarders_in_scope = (
+                boarders_in_scope.filter(house_id=house_scope_id)
+                if house_scope_id is not None
+                else boarders_in_scope.none()
+            )
+        unplaced_dorm_count = boarders_in_scope.filter(dormitory__isnull=True).count()
+        unassigned_room_count = boarders_in_scope.filter(
+            dormitory__isnull=False, room__isnull=True
+        ).count()
+        unassigned_bed_count = boarders_in_scope.filter(
+            room__isnull=False, bed_number__isnull=True
+        ).count()
+        unassigned_placement_count = (
+            unplaced_dorm_count + unassigned_room_count + unassigned_bed_count
+        )
+
+        if unassigned_placement_count > 0:
+            roster_url = reverse("core:house_student_roster")
+            detail_parts = []
+            if unassigned_room_count:
+                detail_parts.append(f"{unassigned_room_count} need room")
+            if unassigned_bed_count:
+                detail_parts.append(f"{unassigned_bed_count} need bed")
+            if unplaced_dorm_count:
+                detail_parts.append(f"{unplaced_dorm_count} need dorm")
+            subtitle = ", ".join(detail_parts)
+            if assigned_house:
+                subtitle += f" • {assigned_house.name}"
+
+            notifications.append({
+                "category": "placement",
+                "category_label": "Boarding Placement",
+                "title": f"{unassigned_placement_count} Boarder{'s' if unassigned_placement_count != 1 else ''} Need Placement",
+                "subtitle": subtitle,
+                "time_ago": "Action needed",
+                "url": f"{roster_url}?placement=unplaced",
+                "badge_color": "amber",
+                "icon": "bed",
+            })
+
     total_notifications = (
         overdue_count
         + unresolved_count
@@ -329,6 +389,7 @@ def header_context(request) -> Dict[str, Any]:
         + critical_count
         + unread_roll_call_notifications.count()
         + unread_staff_notifications.count()
+        + (1 if unassigned_placement_count > 0 else 0)
     )
 
     # 4. User identity and Housemaster profile resolution
@@ -343,6 +404,8 @@ def header_context(request) -> Dict[str, Any]:
         role_display = "Medical / Infirmary Lead"
     elif role == StaffRole.HOUSE_TUTOR:
         role_display = "House Tutor"
+    elif role == StaffRole.TEACHER:
+        role_display = "Teacher"
     elif housemaster:
         role_display = (
             f"Housemaster ({assigned_house.name})"
@@ -364,6 +427,8 @@ def header_context(request) -> Dict[str, Any]:
         jurisdiction_scope = "Full Institutional Authority"
     elif role == StaffRole.SENIOR_HOUSEMASTER:
         jurisdiction_scope = "School-Wide Boarding Oversight"
+    elif role == StaffRole.TEACHER:
+        jurisdiction_scope = "Read-only Student Lookup & Own Incident Reports"
     elif assigned_house:
         jurisdiction_scope = f"{assigned_house.name} Oversight"
     elif role == StaffRole.GATE_OFFICER:
@@ -378,7 +443,12 @@ def header_context(request) -> Dict[str, Any]:
     can_view_conduct = is_super or (has_house_scope and role in CONDUCT_ROLES)
     can_view_exeats = (
         is_super
-        or role in (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER, StaffRole.MEDICAL)
+        or role in (
+            StaffRole.ADMIN,
+            StaffRole.SENIOR_HOUSEMASTER,
+            StaffRole.MEDICAL,
+            StaffRole.TEACHER,
+        )
         or (has_house_scope and role in EXEAT_ROLES)
     )
     can_view_reports = is_super or (has_house_scope and role in REPORT_ROLES)
@@ -393,6 +463,11 @@ def header_context(request) -> Dict[str, Any]:
     can_manage_students = is_super or role in STUDENT_MANAGEMENT_ROLES
     can_view_student_records = is_super or (
         has_house_scope and role in STUDENT_RECORD_ROLES
+    )
+    can_lookup_teacher_students = role == StaffRole.TEACHER and not is_super
+    can_submit_teacher_incident = role == StaffRole.TEACHER and not is_super
+    can_review_teacher_incidents = is_super or role in ADMIN_ROLES or (
+        has_house_scope and role == StaffRole.HOUSEMASTER
     )
     can_create_exeat = is_super or (has_house_scope and role in EXEAT_CREATE_ROLES)
     can_approve_exeat = is_super or role == StaffRole.MEDICAL or (
@@ -450,6 +525,9 @@ def header_context(request) -> Dict[str, Any]:
         "can_view_config_audit": can_view_config_audit,
         "can_manage_students": can_manage_students,
         "can_view_student_records": can_view_student_records,
+        "can_lookup_teacher_students": can_lookup_teacher_students,
+        "can_submit_teacher_incident": can_submit_teacher_incident,
+        "can_review_teacher_incidents": can_review_teacher_incidents,
         "can_create_exeat": can_create_exeat,
         "can_approve_exeat": can_approve_exeat,
         "can_access_gate": can_access_gate,
@@ -462,4 +540,8 @@ def header_context(request) -> Dict[str, Any]:
         "can_view_disputes": can_view_disputes,
         "can_manage_gate_duty": can_manage_gate_duty,
         "can_manage_capacity_exceptions": can_manage_capacity_exceptions,
+        "can_manage_placement": can_manage_placement,
+        "unassigned_room_count": unassigned_room_count,
+        "unassigned_bed_count": unassigned_bed_count,
+        "unassigned_placement_count": unassigned_placement_count,
     }

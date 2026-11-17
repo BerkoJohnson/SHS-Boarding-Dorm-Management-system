@@ -2205,18 +2205,30 @@ To convert an existing single-school install, use `migrate_legacy_school` (secti
 
 ### 12.1 Staff roles
 
-| Role | Scope | Typical abilities |
-| :--- | :--- | :--- |
-| **Administrator (`ADMIN`)** | Whole school | Full configuration, terms, SMS, staff and student registry, audit logs. |
-| **Senior Housemaster (`SENIOR_HOUSEMASTER`)** | All houses | School-wide student views, exeat approval across houses, roll-call reconciliation, discipline, ID cards. |
-| **Housemaster (`HOUSEMASTER`)** | Assigned house | Approve house exeats, run roll calls, follow up absences, view house students. |
-| **House Tutor (`HOUSE_TUTOR`)** | Assigned house | Create/view exeat requests, run the house roll call, request closed-session corrections, record incidents, view house students. Cannot approve exeats or use gate controls. |
-| **Gate Officer (`GATE_OFFICER`)** | Main gate | Gate scanner, record departures/returns, read-only exeat verification. |
+Roles are assigned through staff user profiles. The table describes the main school-platform
+permissions; a user's house assignment and the specific record also determine what they can see or
+change.
 
-Roles are assigned via user profiles (Django admin). Some pages are also gated by the school's
-**subscription features** (`exeat_gate`, `roll_call`, `student_id_cards`, `roster_import`,
-`advanced_reports`). A school with no subscription falls back to Free-plan defaults, which disable
-`exeat_gate`, `student_id_cards` and `sms_dispatch` — see section 13.7.
+| Role | Scope | Can do | Cannot do / important limits |
+| :--- | :--- | :--- | :--- |
+| **Administrator (`ADMIN`)** | Whole school | Manage school configuration, academic setup, staff and student records, SMS settings and audit history; view reports; create and approve exeats; use roll call and gate operations. | Actions that require an enabled subscription feature are unavailable when that feature is disabled. |
+| **Senior Housemaster (`SENIOR_HOUSEMASTER`)** | All houses | School-wide student and exeat oversight; create and approve exeats across houses, including general emergency overrides; run/reconcile roll calls, manage discipline, review reports and student ID cards; decide roll-call correction requests. | Does not receive Gate Officer controls solely by holding this role. Feature-gated areas require the corresponding subscription feature. |
+| **Housemaster / Housemistress (`HOUSEMASTER`)** | Assigned house | View house student records and exeats; create requests and approve, reject, cancel or reschedule exeats for their house; run roll calls; handle house discipline and disputes; view house-scoped reports; request and review roll-call corrections. | Cannot authorize a general emergency override or decide a roll-call correction. Cannot use gate controls or see other houses' restricted records. |
+| **House Tutor (`HOUSE_TUTOR`)** | Assigned house; roll call is further limited to assigned dormitories | View house students and exeats; submit exeat requests; run assigned-house roll calls; request corrections to closed roll-call sessions; record conduct incidents. | Cannot approve, reject or authorize exeats; decide roll-call corrections; use gate controls; access the school-wide student registry or restricted reports. |
+| **Medical / Infirmary Lead (`MEDICAL`)** | Medical exeats | View medical exeats and confirm required medical information; approve or use the medical override path for medical exeats. | Cannot create exeat requests, approve non-medical exeats, authorize general emergency exeats, or use gate controls. |
+| **Teacher (`TEACHER`)** | Exeats they created or that require their confirmation | View those exeats and confirm or decline a confirmation assigned to the Teacher role. | Cannot create or approve exeat requests, access unrelated exeats, or use gate controls. |
+| **Gate Officer (`GATE_OFFICER`)** | Main gate | Verify exeats and record student departures and returns. | Cannot create, approve or manage exeat requests, or access house/student-management functions solely by holding this role. |
+| **Unassigned (`UNASSIGNED`)** | No school operational scope | Sign in where an account is active. | Has no role-granted access to the staff workflows above; an administrator must assign an appropriate role. |
+
+An authenticated Django **superuser** is a separate platform-level account and bypasses ordinary
+staff-role checks; access to Django Admin is reserved for superusers.
+
+These restrictions are enforced on the server for web and API requests, including record-level
+house and exeat-type scopes. The interface may hide links or actions the role cannot use, but that
+is for usability and is not the security boundary. Subscription features can further restrict
+access (`exeat_gate`, `roll_call`, `student_id_cards`, `roster_import`, `advanced_reports`); a
+school with no subscription falls back to Free-plan defaults, which disable `exeat_gate`,
+`student_id_cards` and `sms_dispatch` — see section 13.7.
 
 ### 12.2 Student roster import
 

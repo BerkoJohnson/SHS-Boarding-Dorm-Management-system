@@ -245,8 +245,9 @@
                     <option value="returned" {% if selected_status == 'returned' %}selected{% endif %}>Returned</option>
                     <option value="Pending" {% if selected_status == 'Pending' %}selected{% endif %}>Pending Approval</option>
                     <option value="Approved" {% if selected_status == 'Approved' %}selected{% endif %}>Approved (Pass Issued)</option>
-                    <option value="Rejected" {% if selected_status == 'Rejected' %}selected{% endif %}>Rejected</option>
-                    <option value="Cancelled" {% if selected_status == 'Cancelled' %}selected{% endif %}>Cancelled</option>
+                    <option value="rejected" {% if selected_status == 'rejected' %}selected{% endif %}>Rejected</option>
+                    <option value="cancelled" {% if selected_status == 'cancelled' %}selected{% endif %}>Cancelled</option>
+                    <option value="pass_unused" {% if selected_status == 'pass_unused' %}selected{% endif %}>Pass Unused</option>
                 </select>
             </div>
 

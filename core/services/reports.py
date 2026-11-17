@@ -82,6 +82,18 @@ def _plural(count, singular, plural=None):
     return f"{count} {plural or singular + 's'}"
 
 
+def _filter_student_scope(queryset, student_scope, lookup="student__residency"):
+    residency = {
+        "boarding": Student.ResidencyStatus.BOARDING,
+        "day": Student.ResidencyStatus.DAY,
+    }.get(student_scope)
+    if student_scope == "all":
+        return queryset
+    if residency is None:
+        raise ValueError("Choose all students, boarding students, or day students.")
+    return queryset.filter(**{lookup: residency})
+
+
 def _placement_state(capacity, occupied):
     """
     Classify a bed space into the fixed placement vocabulary.
@@ -211,9 +223,16 @@ def get_dashboard_metrics(house_id=None):
 
 
 def get_detailed_report(
-    report_type, house_id=None, date_from=None, date_to=None, term_id=None
+    report_type,
+    house_id=None,
+    date_from=None,
+    date_to=None,
+    term_id=None,
+    student_scope="all",
 ):
     """Build a scoped, printable detail report as column labels and row values."""
+    if student_scope not in {"all", "boarding", "day"}:
+        raise ValueError("Choose all students, boarding students, or day students.")
     if report_type == "placement_exceptions":
         return _placement_exception_report(house_id=house_id)
     if report_type == "attendance_league":
@@ -266,9 +285,13 @@ def get_detailed_report(
             date_from=date_from,
             date_to=date_to,
             term_id=term_id,
+            student_scope=student_scope,
         )
     if report_type == "data_completeness":
-        return _data_completeness_report(house_id=house_id)
+        return _data_completeness_report(
+            house_id=house_id,
+            student_scope=student_scope,
+        )
     if report_type == "movement_concerns":
         return _movement_concern_report(
             house_id=house_id,
@@ -277,11 +300,13 @@ def get_detailed_report(
             term_id=term_id,
         )
     if report_type == "conduct_normalized":
+        conduct_scope = student_scope if student_scope != "all" else "boarding"
         return _conduct_normalized_report(
             house_id=house_id,
             date_from=date_from,
             date_to=date_to,
             term_id=term_id,
+            student_scope=conduct_scope,
         )
     if report_type == "intervention_effectiveness":
         return _intervention_effectiveness_report(
@@ -289,6 +314,7 @@ def get_detailed_report(
             date_from=date_from,
             date_to=date_to,
             term_id=term_id,
+            student_scope=student_scope,
         )
 
     if report_type == "housing":
@@ -348,6 +374,21 @@ def get_detailed_report(
                     students__room__isnull=True,
                 ),
             ),
+            bed_unassigned_count=Count(
+                "students",
+                distinct=True,
+                filter=Q(
+                    students__residency=Student.ResidencyStatus.BOARDING,
+                    students__status__in=(
+                        Student.EnrollmentStatus.ENROLLED,
+                        Student.EnrollmentStatus.APPROVED,
+                        Student.EnrollmentStatus.IN_PROGRESS,
+                    ),
+                    students__dormitory__isnull=False,
+                    students__room__isnull=False,
+                    students__bed_number__isnull=True,
+                ),
+            ),
         ).values(
             "id",
             "name",
@@ -355,6 +396,7 @@ def get_detailed_report(
             "boarder_count",
             "assigned_boarder_count",
             "room_unassigned_count",
+            "bed_unassigned_count",
         )
         dormitories = (
             Dormitory.objects.all()
@@ -427,6 +469,7 @@ def get_detailed_report(
         total_capacity = 0
         over_capacity_dormitories = 0
         total_room_unassigned = 0
+        total_bed_unassigned = 0
         cohorts = {}
         over_capacity = []
         unrecorded_beds = []
@@ -436,6 +479,7 @@ def get_detailed_report(
             assigned_count = house["assigned_boarder_count"]
             unassigned_count = house["unassigned_count"]
             room_unassigned_count = house["room_unassigned_count"]
+            bed_unassigned_count = house["bed_unassigned_count"]
             house_dormitories = dormitories_by_house.get(house["id"], [])
             house_capacity = sum(
                 dormitory["capacity"] for dormitory in house_dormitories
@@ -444,6 +488,7 @@ def get_detailed_report(
             total_assigned += assigned_count
             total_unassigned += unassigned_count
             total_room_unassigned += room_unassigned_count
+            total_bed_unassigned += bed_unassigned_count
             total_capacity += house_capacity
             house_occupancy = (
                 round(assigned_count * 100 / house_capacity, 1) if house_capacity else 0
@@ -651,6 +696,10 @@ def get_detailed_report(
             notes.append(
                 f"{_plural(total_room_unassigned, 'boarder')} in a dormitory without a room"
             )
+        if total_bed_unassigned:
+            notes.append(
+                f"{_plural(total_bed_unassigned, 'boarder')} in a room without a bed"
+            )
 
         awaiting_boarders = Student.objects.exclude(
             status=Student.EnrollmentStatus.COMPLETED
@@ -665,10 +714,57 @@ def get_detailed_report(
                 "name": student.full_name,
                 "house": student.house.name if student.house else "—",
                 "admission_no": student.admission_no,
+                "pk": str(student.pk),
             }
             for student in awaiting_boarders.select_related("house").order_by(
                 "house__name", "full_name"
-            )
+            )[:50]
+        ]
+
+        room_unassigned_boarders = Student.objects.exclude(
+            status=Student.EnrollmentStatus.COMPLETED
+        ).filter(
+            residency=Student.ResidencyStatus.BOARDING,
+            dormitory__isnull=False,
+            room__isnull=True,
+        )
+        if house_id is not None:
+            room_unassigned_boarders = room_unassigned_boarders.filter(house_id=house_id)
+        room_unassigned_students = [
+            {
+                "name": student.full_name,
+                "house": student.house.name if student.house else "—",
+                "dormitory": student.dormitory.name if student.dormitory else "—",
+                "admission_no": student.admission_no,
+                "pk": str(student.pk),
+            }
+            for student in room_unassigned_boarders.select_related("house", "dormitory").order_by(
+                "house__name", "full_name"
+            )[:50]
+        ]
+
+        bed_unassigned_boarders = Student.objects.exclude(
+            status=Student.EnrollmentStatus.COMPLETED
+        ).filter(
+            residency=Student.ResidencyStatus.BOARDING,
+            dormitory__isnull=False,
+            room__isnull=False,
+            bed_number__isnull=True,
+        )
+        if house_id is not None:
+            bed_unassigned_boarders = bed_unassigned_boarders.filter(house_id=house_id)
+        bed_unassigned_students = [
+            {
+                "name": student.full_name,
+                "house": student.house.name if student.house else "—",
+                "dormitory": student.dormitory.name if student.dormitory else "—",
+                "room": student.room.name if student.room else "—",
+                "admission_no": student.admission_no,
+                "pk": str(student.pk),
+            }
+            for student in bed_unassigned_boarders.select_related("house", "dormitory", "room").order_by(
+                "house__name", "full_name"
+            )[:50]
         ]
 
         attention = []
@@ -713,7 +809,16 @@ def get_detailed_report(
                     "label": "Awaiting a room",
                     "tone": "watch",
                     "detail": f"{_plural(total_room_unassigned, 'boarder')} in a dormitory but not assigned to a room",
-                    "students": [],
+                    "students": room_unassigned_students,
+                }
+            )
+        if total_bed_unassigned:
+            attention.append(
+                {
+                    "label": "Awaiting a bed",
+                    "tone": "watch",
+                    "detail": f"{_plural(total_bed_unassigned, 'boarder')} in a room but not assigned to a bed",
+                    "students": bed_unassigned_students,
                 }
             )
 
@@ -756,6 +861,7 @@ def get_detailed_report(
                 ("Total room capacity", total_room_capacity),
                 ("Boarders assigned to rooms", total_room_occupied),
                 ("Awaiting room placement", total_room_unassigned),
+                ("Awaiting bed assignment", total_bed_unassigned),
             ),
             "highlights": (
                 "Capacity is based on configured dormitory capacity and cannot include beds not recorded in the system.",
@@ -1022,7 +1128,10 @@ def get_detailed_report(
             "point_in_time": False,
         }
 
-    incidents = DisciplinaryRecord.objects.all().order_by("-created_at")
+    incidents = _filter_student_scope(
+        DisciplinaryRecord.objects.all(),
+        student_scope,
+    ).order_by("-created_at")
     if house_id is not None:
         incidents = incidents.filter(student__house_id=house_id)
     if date_from:
@@ -1214,6 +1323,9 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
     placed_boarders = boarders.filter(dormitory__isnull=False).count()
     awaiting_dorm = boarders.filter(dormitory__isnull=True).count()
     awaiting_room = boarders.filter(dormitory__isnull=False, room__isnull=True).count()
+    awaiting_bed = boarders.filter(
+        dormitory__isnull=False, room__isnull=False, bed_number__isnull=True
+    ).count()
     day_student_count = day_students.count()
 
     dormitories = Dormitory.objects.all()
@@ -1392,6 +1504,7 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
             ("Occupancy", f"{occupancy}%", "emerald"),
             ("Awaiting dorm placement", awaiting_dorm, "amber"),
             ("Awaiting room placement", awaiting_room, "amber"),
+            ("Awaiting bed assignment", awaiting_bed, "amber"),
             ("Over-capacity dormitories", over_capacity_dorms, "rose"),
             ("Active capacity exceptions", active_exception_count, "amber"),
             ("Currently out", active_out, "sky"),
@@ -1474,6 +1587,19 @@ def _placement_exception_report(house_id=None):
                 "Room not assigned",
                 student.house.name if student.house else "Unassigned",
                 student.dormitory.name,
+                student.full_name,
+            )
+        )
+
+    bedless = boarders.filter(
+        dormitory__isnull=False, room__isnull=False, bed_number__isnull=True
+    ).select_related("house", "dormitory", "room")
+    for student in bedless:
+        rows.append(
+            (
+                "Bed not assigned",
+                student.house.name if student.house else "Unassigned",
+                f"{student.dormitory.name} / {student.room.name}",
                 student.full_name,
             )
         )
@@ -1574,12 +1700,30 @@ def _placement_exception_report(house_id=None):
         "summary": (
             ("Unplaced boarders", unplaced.count()),
             ("Rooms not assigned", roomless.count()),
+            ("Beds not assigned", bedless.count()),
             ("House/dormitory mismatches", mismatches.count()),
             ("Day students in dormitory", day_misassigned.count()),
             ("Over-capacity dormitories", over_dorms.count()),
             ("Over-capacity rooms", over_rooms.count()),
             ("Total exceptions", len(rows)),
         ),
+        "verdict": {
+            "headline": (
+                f"{len(rows)} placement exception(s) requiring attention"
+                if rows
+                else "All boarders placed with valid room and bed assignments"
+            ),
+            "notes": (
+                [
+                    f"{unplaced.count()} without dormitory",
+                    f"{roomless.count()} without room",
+                    f"{bedless.count()} without bed",
+                    f"{over_dorms.count()} over-capacity dorms",
+                ]
+                if rows
+                else ["All dormitories and rooms within capacity."]
+            ),
+        },
         "highlights": (
             "Each row is one action item; resolve by editing placement on the student record.",
             "Over-capacity counts students beyond a dormitory or room's configured capacity.",
@@ -1672,6 +1816,22 @@ def _attendance_league_report(
             ("Highest", f"{rows[0][1]} ({rows[0][10]})" if rows else "—"),
             ("Lowest", f"{rows[-1][1]} ({rows[-1][10]})" if rows else "—"),
         ),
+        "verdict": {
+            "headline": (
+                f"Overall attendance {overall}% across {len(rows)} houses"
+                if rows
+                else "No completed roll-call sessions recorded"
+            ),
+            "notes": (
+                [
+                    f"Highest: {rows[0][1]} ({rows[0][10]})",
+                    f"Lowest: {rows[-1][1]} ({rows[-1][10]})",
+                    f"{sum(row[2] for row in rows)} completed sessions",
+                ]
+                if rows
+                else ["Complete roll-call sessions to rank houses."]
+            ),
+        },
         "highlights": (
             "Attendance = Present marks / Expected marks across completed roll calls only.",
             "Houses with no completed roll-call records in the period are not ranked.",
@@ -1790,6 +1950,26 @@ def _overdue_register_report(house_id=None, date_from=None, date_to=None, term_i
             ("Total exceptions", len(rows)),
             ("Maximum delay", f"{max_late}h" if rows else "—"),
         ),
+        "verdict": {
+            "headline": (
+                f"{overdue_now} student(s) currently overdue off campus"
+                if overdue_now > 0
+                else (
+                    f"{late_returned} late return(s) recorded in period"
+                    if late_returned > 0
+                    else "Zero overdue passes or late returns recorded"
+                )
+            ),
+            "notes": (
+                [
+                    f"{overdue_now} currently overdue",
+                    f"{late_returned} returned late in period",
+                    f"Maximum delay: {max_late}h" if rows else "No delays recorded",
+                ]
+                if rows
+                else ["All active exeat movements returned on schedule."]
+            ),
+        },
         "sections": (
             {
                 "title": "Currently overdue — student still out",
@@ -1916,6 +2096,26 @@ def _gate_conflict_report(house_id=None, date_from=None, date_to=None, term_id=N
             ("Still marked Present", present_count),
             ("Marked Absent", absent_count),
         ),
+        "verdict": {
+            "headline": (
+                f"{len(pending_rows)} conflict(s) pending housemaster review"
+                if pending_rows
+                else (
+                    f"{len(rows)} conflict(s) recorded (all reviewed)"
+                    if rows
+                    else "Zero gate/roll-call conflicts detected"
+                )
+            ),
+            "notes": (
+                [
+                    f"{len(pending_rows)} pending review",
+                    f"{present_count} marked present while off campus",
+                    f"{absent_count} marked absent despite gate scan",
+                ]
+                if rows
+                else ["Gate scans align with roll-call logs."]
+            ),
+        },
         "sections": (
             {
                 "title": "Conflicts still pending review",
@@ -2086,6 +2286,22 @@ def _approval_turnaround_report(
             ("Fastest", f"{min(turnarounds)}h" if turnarounds else "—"),
             ("Slowest", f"{max(turnarounds)}h" if turnarounds else "—"),
         ),
+        "verdict": {
+            "headline": (
+                f"Average approval turnaround {average}h across {approved + rejected} decisions"
+                if (approved + rejected) > 0
+                else "No exeat approvals or rejections in period"
+            ),
+            "notes": (
+                [
+                    f"{approved} approved, {rejected} rejected",
+                    f"Fastest: {min(turnarounds)}h" if turnarounds else "—",
+                    f"Slowest: {max(turnarounds)}h" if turnarounds else "—",
+                ]
+                if (approved + rejected) > 0
+                else ["Turnaround metrics calculate once requests are approved or rejected."]
+            ),
+        },
         "sections": (
             {
                 "title": "Turnaround by approver",
@@ -2203,6 +2419,22 @@ def _exeat_analytics_report(house_id=None, date_from=None, date_to=None, term_id
             ("Shortest", f"{round(min(durations), 1)}h" if durations else "—"),
             ("Distinct destinations", len(destination_totals)),
         ),
+        "verdict": {
+            "headline": (
+                f"{total} exeat passes across {len(destination_totals)} destinations"
+                if total > 0
+                else "No exeat passes recorded in period"
+            ),
+            "notes": (
+                [
+                    f"Avg duration: {average}h" if average is not None else "Avg duration: —",
+                    f"Top destination: {destination_rows[0][0]} ({destination_rows[0][1]} passes)" if destination_rows else "No destinations recorded",
+                    f"Duration range: {round(min(durations), 1)}h - {round(max(durations), 1)}h" if durations else "No durations recorded",
+                ]
+                if total > 0
+                else ["Analytics generate once student exeat passes are recorded."]
+            ),
+        },
         "sections": (
             {
                 "title": "Top destinations",
@@ -2313,6 +2545,19 @@ def _room_register_report(house_id=None):
             ("Over-capacity rooms", len(over_capacity_rows)),
             ("Empty rooms", len(empty_rows)),
         ),
+        "verdict": {
+            "headline": (
+                f"{total_occupied}/{total_capacity} beds occupied ({total_occupancy}% full) — {max(0, total_capacity - total_occupied)} vacant beds"
+                if total_capacity > 0
+                else "No dormitory rooms configured"
+            ),
+            "notes": (
+                [
+                    f"{len(over_capacity_rows)} room(s) over configured capacity" if over_capacity_rows else "No rooms over capacity",
+                    f"{len(empty_rows)} empty room(s) available for allocation",
+                ]
+            ),
+        },
         "sections": (
             {
                 "title": "Over-capacity rooms",
@@ -2333,18 +2578,27 @@ def _room_register_report(house_id=None):
     }
 
 
-def get_boarding_demographics(house_id=None):
-    """Summarize boarding population by programme, house, gender, and level."""
-    boarders = Student.objects.exclude(
+def get_boarding_demographics(house_id=None, student_scope="all"):
+    """Summarize active students by residency, programme, house, gender, and level."""
+    if student_scope not in {"all", "boarding", "day"}:
+        raise ValueError("Choose all students, boarding students, or day students.")
+    students = Student.objects.exclude(
         status=Student.EnrollmentStatus.COMPLETED
-    ).filter(residency=Student.ResidencyStatus.BOARDING)
+    )
     if house_id is not None:
-        boarders = boarders.filter(house_id=house_id)
+        students = students.filter(house_id=house_id)
+    students = _filter_student_scope(students, student_scope, lookup="residency")
 
-    total = boarders.count()
+    total = students.count()
+    boarder_count = students.filter(
+        residency=Student.ResidencyStatus.BOARDING
+    ).count()
+    day_student_count = students.filter(
+        residency=Student.ResidencyStatus.DAY
+    ).count()
     gender_rows = [
-        ("Male", boarders.filter(gender=Student.Gender.MALE).count()),
-        ("Female", boarders.filter(gender=Student.Gender.FEMALE).count()),
+        ("Male", students.filter(gender=Student.Gender.MALE).count()),
+        ("Female", students.filter(gender=Student.Gender.FEMALE).count()),
     ]
     programme_rows = [
         (
@@ -2353,7 +2607,7 @@ def get_boarding_demographics(house_id=None):
             row["male"],
             row["female"],
         )
-        for row in boarders.values("programme__name")
+        for row in students.values("programme__name")
         .annotate(
             total=Count("id"),
             male=Count("id", filter=Q(gender=Student.Gender.MALE)),
@@ -2368,7 +2622,7 @@ def get_boarding_demographics(house_id=None):
             row["male"],
             row["female"],
         )
-        for row in boarders.values("house__name")
+        for row in students.values("house__name")
         .annotate(
             total=Count("id"),
             male=Count("id", filter=Q(gender=Student.Gender.MALE)),
@@ -2377,18 +2631,23 @@ def get_boarding_demographics(house_id=None):
         .order_by("house__name")
     ]
     level_totals = {}
-    for student in boarders.select_related("class_group"):
+    for student in students.select_related("class_group"):
         level = student.level
         label = getattr(level, "label", str(level))
         level_totals[label] = level_totals.get(label, 0) + 1
     level_rows = sorted(level_totals.items())
+    residency_rows = [
+        ("Boarders", boarder_count),
+        ("Day students", day_student_count),
+    ]
 
     return {
-        "title": "Boarders Demographics & Programme Distribution",
+        "title": "Student Demographics & Programme Distribution",
         "layout": "distribution",
         "point_in_time": True,
         "distribution": (
             {"title": "By gender", "rows": gender_rows},
+            {"title": "By residency", "rows": residency_rows},
             {
                 "title": "By programme",
                 "rows": [(row[0], row[1]) for row in programme_rows],
@@ -2396,7 +2655,9 @@ def get_boarding_demographics(house_id=None):
             {"title": "By form level", "rows": level_rows},
         ),
         "summary": (
-            ("Boarders", total),
+            ("Students", total),
+            ("Boarders", boarder_count),
+            ("Day students", day_student_count),
             ("Houses", len(house_rows)),
             ("Programmes", len(programme_rows)),
             ("Male", gender_rows[0][1]),
@@ -2405,12 +2666,12 @@ def get_boarding_demographics(house_id=None):
         "sections": (
             {
                 "title": "Programme by house composition",
-                "headers": ("Programme", "Boarders", "Male", "Female"),
+                "headers": ("Programme", "Students", "Male", "Female"),
                 "rows": programme_rows,
             },
             {
                 "title": "House by gender composition",
-                "headers": ("House", "Boarders", "Male", "Female"),
+                "headers": ("House", "Students", "Male", "Female"),
                 "rows": house_rows,
             },
         ),
@@ -2712,13 +2973,15 @@ def _staff_activity_report(house_id=None, date_from=None, date_to=None, term_id=
 
 
 def _welfare_infirmary_report(
-    house_id=None, date_from=None, date_to=None, term_id=None
+    house_id=None, date_from=None, date_to=None, term_id=None, student_scope="all"
 ):
     """Summarize students with infirmary roll-call marks or medical exeats."""
     infirmary = RollCallEntry.objects.filter(
         status=RollCallEntry.Status.INFIRMARY,
     ).exclude(session__status=RollCallSession.Status.VOIDED)
     medical = Exeat.objects.filter(exeat_type=Exeat.ExeatType.MEDICAL)
+    infirmary = _filter_student_scope(infirmary, student_scope)
+    medical = _filter_student_scope(medical, student_scope)
     if house_id is not None:
         infirmary = infirmary.filter(
             session__house_id=house_id,
@@ -2814,13 +3077,14 @@ def _welfare_infirmary_report(
     }
 
 
-def _data_completeness_report(house_id=None):
+def _data_completeness_report(house_id=None, student_scope="all"):
     """List student register records with missing guardian, identity, or placement data."""
     students = (
         Student.objects.exclude(status=Student.EnrollmentStatus.COMPLETED)
         .select_related("house", "dormitory")
         .order_by("full_name")
     )
+    students = _filter_student_scope(students, student_scope, lookup="residency")
     if house_id is not None:
         students = students.filter(house_id=house_id)
 
@@ -2959,37 +3223,47 @@ def _movement_concern_report(house_id=None, date_from=None, date_to=None, term_i
 
 
 def _conduct_normalized_report(
-    house_id=None, date_from=None, date_to=None, term_id=None
+    house_id=None,
+    date_from=None,
+    date_to=None,
+    term_id=None,
+    student_scope="all",
 ):
-    """Compare active disciplinary records per 100 currently assigned boarders."""
+    """Compare active disciplinary records per 100 students in the selected scope."""
     houses = House.objects.all().order_by("display_order", "name")
     if house_id is not None:
         houses = houses.filter(pk=house_id)
-    boarder_counts = dict(
+    active_students_filter = Q(
+        students__status__in=(
+            Student.EnrollmentStatus.ENROLLED,
+            Student.EnrollmentStatus.APPROVED,
+            Student.EnrollmentStatus.IN_PROGRESS,
+        )
+    )
+    residency = {
+        "boarding": Student.ResidencyStatus.BOARDING,
+        "day": Student.ResidencyStatus.DAY,
+    }.get(student_scope)
+    if residency:
+        active_students_filter &= Q(students__residency=residency)
+    student_counts = dict(
         houses.annotate(
             count=Count(
                 "students",
-                filter=Q(
-                    students__residency=Student.ResidencyStatus.BOARDING,
-                    students__status__in=(
-                        Student.EnrollmentStatus.ENROLLED,
-                        Student.EnrollmentStatus.APPROVED,
-                        Student.EnrollmentStatus.IN_PROGRESS,
-                    ),
-                ),
+                filter=active_students_filter,
                 distinct=True,
             )
         ).values_list("pk", "count")
     )
     active_records = DisciplinaryRecord.objects.filter(
         corrected_at__isnull=True,
-        student__residency=Student.ResidencyStatus.BOARDING,
         student__status__in=(
             Student.EnrollmentStatus.ENROLLED,
             Student.EnrollmentStatus.APPROVED,
             Student.EnrollmentStatus.IN_PROGRESS,
         ),
     )
+    active_records = _filter_student_scope(active_records, student_scope)
     if house_id is not None:
         active_records = active_records.filter(student__house_id=house_id)
     if date_from:
@@ -3015,13 +3289,13 @@ def _conduct_normalized_report(
     rows = []
     for house in houses:
         incident = incident_counts.get(house.pk, {})
-        boarder_count = boarder_counts[house.pk]
+        student_count = student_counts[house.pk]
         incident_count = incident.get("count", 0)
-        rate = round(incident_count * 100 / boarder_count, 1) if boarder_count else 0
+        rate = round(incident_count * 100 / student_count, 1) if student_count else 0
         rows.append(
             (
                 house.name,
-                boarder_count,
+                student_count,
                 incident_count,
                 rate,
                 incident.get("major", 0),
@@ -3030,42 +3304,53 @@ def _conduct_normalized_report(
         )
     rows.sort(key=lambda row: (-row[3], row[0].casefold()))
     total_incidents = sum(row[2] for row in rows)
-    total_boarders = sum(row[1] for row in rows)
+    total_students = sum(row[1] for row in rows)
     overall_rate = (
-        round(total_incidents * 100 / total_boarders, 1) if total_boarders else 0
+        round(total_incidents * 100 / total_students, 1) if total_students else 0
     )
+    population_label = {
+        "boarding": "Boarders",
+        "day": "Day students",
+        "all": "Students",
+    }[student_scope]
+    rate_label = f"Per 100 {population_label.lower()}"
     return {
         "title": "Conduct Normalized by House Size",
         "headers": (
             "House",
-            "Boarders",
+            population_label,
             "Active incidents",
-            "Per 100 boarders",
+            rate_label,
             "Major",
             "Critical",
         ),
         "rows": rows,
         "summary": (
             ("Active incidents", total_incidents),
-            ("Boarders", total_boarders),
-            ("Per 100 boarders", overall_rate),
+            (population_label, total_students),
+            (rate_label, overall_rate),
             ("Highest rate", f"{rows[0][0]} ({rows[0][3]})" if rows else "—"),
             ("Lowest rate", f"{rows[-1][0]} ({rows[-1][3]})" if rows else "—"),
         ),
         "highlights": (
-            "The 'per 100 boarders' rate compares houses using the current boarding population.",
+            f"The '{rate_label.lower()}' rate compares houses using the current student population in this scope.",
             "Only active (uncorrected) records created within the selected period and term for current students are counted.",
-            "Houses with zero current boarders show a zero rate rather than an undefined ratio.",
+            f"Houses with zero current {population_label.lower()} show a zero rate rather than an undefined ratio.",
         ),
         "point_in_time": False,
     }
 
 
 def _intervention_effectiveness_report(
-    house_id=None, date_from=None, date_to=None, term_id=None
+    house_id=None,
+    date_from=None,
+    date_to=None,
+    term_id=None,
+    student_scope="all",
 ):
     """Summarize corrections, time to correction, and recurrence by student."""
     records = DisciplinaryRecord.objects.all()
+    records = _filter_student_scope(records, student_scope)
     if house_id is not None:
         records = records.filter(student__house_id=house_id)
     if date_from:

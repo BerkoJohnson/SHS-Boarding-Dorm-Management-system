@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.test import TestCase
 from django.urls import reverse
 
@@ -60,7 +62,8 @@ class RollCallDormitoryScopeTests(TestCase):
             },
         )
 
-    def test_roll_call_sessions_cover_only_the_selected_dormitory(self):
+    @patch("core.views.validate_roll_call_start_time")
+    def test_roll_call_sessions_cover_only_the_selected_dormitory(self, _validate):
         self.client.force_login(self.admin)
 
         boys_response = self._start(self.boy_one.dormitory)
@@ -86,7 +89,8 @@ class RollCallDormitoryScopeTests(TestCase):
             {self.girl.pk},
         )
 
-    def test_staff_assignment_limits_session_list_and_entry_actions(self):
+    @patch("core.views.validate_roll_call_start_time")
+    def test_staff_assignment_limits_session_list_and_entry_actions(self, _validate):
         self.client.force_login(self.admin)
         self._start(self.boy_one.dormitory)
         self._start(self.second_boys_block)

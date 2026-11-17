@@ -5,9 +5,11 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from core.forms import StudentRegistrationForm
 from core.models import (
     DisciplinaryRecord,
     Dormitory,
+    DormitoryRoom,
     Exeat,
     House,
     HouseMaster,
@@ -80,6 +82,14 @@ class StudentRecordViewTests(TestCase):
             house=cls.house,
         )
         cls.tutor = cls.create_role_user("record-tutor", StaffRole.HOUSE_TUTOR)
+        HouseMaster.objects.create(
+            user=cls.tutor,
+            full_name="Record House Tutor",
+            staff_id="RECORD-TUTOR-1",
+            phone_number="+233200000002",
+            house=cls.house,
+        )
+        cls.teacher = cls.create_role_user("record-teacher", StaffRole.TEACHER)
 
     @classmethod
     def create_role_user(cls, username, role):
@@ -88,7 +98,7 @@ class StudentRecordViewTests(TestCase):
         return user
 
     def test_requested_staff_roles_can_open_student_record(self):
-        for user in (self.admin, self.senior, self.housemaster):
+        for user in (self.admin, self.senior, self.housemaster, self.tutor):
             with self.subTest(user=user.username):
                 self.client.force_login(user)
                 response = self.client.get(
@@ -121,16 +131,16 @@ class StudentRecordViewTests(TestCase):
         self.assertNotContains(response, "Print ID Card")
 
     def test_housemaster_cannot_open_student_from_another_house(self):
-        self.client.force_login(self.housemaster)
-
-        response = self.client.get(
-            reverse("core:student_record", args=[self.other_student.pk])
-        )
-
-        self.assertEqual(response.status_code, 404)
+        for user in (self.housemaster, self.tutor):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                response = self.client.get(
+                    reverse("core:student_record", args=[self.other_student.pk])
+                )
+                self.assertEqual(response.status_code, 404)
 
     def test_other_roles_cannot_open_student_record(self):
-        self.client.force_login(self.tutor)
+        self.client.force_login(self.teacher)
 
         response = self.client.get(
             reverse("core:student_record", args=[self.student.pk])
@@ -138,6 +148,43 @@ class StudentRecordViewTests(TestCase):
 
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response["Location"], reverse("core:dashboard"))
+
+    def test_registration_clears_bed_when_boarder_becomes_day_student(self):
+        room = DormitoryRoom.objects.create(
+            dormitory=self.dormitory,
+            name="Conversion Room",
+            capacity=2,
+        )
+        student = Student.objects.get(pk=self.student.pk)
+        student.room = room
+        student.bed_number = 1
+        student.save(update_fields=["room", "bed_number"])
+
+        form = StudentRegistrationForm(
+            data={
+                "admission_no": student.admission_no,
+                "index_number": student.index_number,
+                "full_name": student.full_name,
+                "gender": student.gender,
+                "date_of_birth": "",
+                "programme": str(student.programme_id),
+                "class_group": "",
+                "residency": Student.ResidencyStatus.DAY,
+                "house": str(self.house.pk),
+                "dormitory": "",
+                "room": "",
+                "status": student.status,
+            },
+            instance=student,
+        )
+
+        self.assertTrue(form.is_valid(), form.errors)
+        updated_student = form.save()
+
+        self.assertEqual(updated_student.residency, Student.ResidencyStatus.DAY)
+        self.assertIsNone(updated_student.dormitory_id)
+        self.assertIsNone(updated_student.room_id)
+        self.assertIsNone(updated_student.bed_number)
 
     def test_summary_is_initially_collapsed_and_shows_record_counts(self):
         now = timezone.now()

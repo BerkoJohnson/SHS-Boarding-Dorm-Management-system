@@ -1,23 +1,23 @@
 <div id="gate-terminal-body" class="space-y-4">
   
   <!-- Fast Scanner / Pass Lookup Command Bar -->
-  <div class="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs" x-data="gateTerminalScanner()">
+  <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200/90 dark:border-slate-700 p-4 shadow-xs" x-data="gateTerminalScanner()">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-3">
       <div>
-        <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
-          <svg class="w-4 h-4 text-brand-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+        <h2 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <svg class="w-4 h-4 text-brand-600 dark:text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/>
           </svg>
-          <span>Gate Security & Movement Terminal</span>
+          <span>QR Code & Pass Scanner</span>
         </h2>
-        <p class="text-xs text-slate-500 mt-0.5">Scan student pass code or type admission number to verify status and log campus movements.</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Scan student pass QR code / barcode or enter admission number to verify pass and log movements.</p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
-        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 {% if can_log_gate %}bg-emerald-50 text-emerald-700 border-emerald-200{% else %}bg-amber-50 text-amber-800 border-amber-200{% endif %} border rounded-lg text-xs font-semibold" role="status">
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 {% if can_log_gate %}bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800{% else %}bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300 border-amber-200 dark:border-amber-800{% endif %} border rounded-lg text-xs font-semibold" role="status">
           <span class="w-2 h-2 rounded-full {% if can_log_gate %}bg-emerald-500{% else %}bg-amber-500{% endif %}"></span>
-          {% if can_log_gate %}Movement Logging Available{% else %}Verification Only{% endif %}
+          {% if can_log_gate %}Movement Logging Available{% else %}Verification Only &bull; Active duty assignment required{% endif %}
         </span>
-        <span class="inline-flex items-center px-2.5 py-1 bg-slate-100 text-slate-600 rounded-lg text-xs font-medium" role="status" aria-live="polite">
+        <span class="inline-flex items-center px-2.5 py-1 bg-slate-100 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded-lg text-xs font-medium" role="status" aria-live="polite">
           <span x-text="cameraStatusLabel">Checking camera support</span>
         </span>
       </div>
@@ -27,7 +27,7 @@
     <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 max-w-2xl">
       <div class="relative flex-1">
         <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-          <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-4 h-4 text-slate-400 dark:text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
           </svg>
         </div>
@@ -36,16 +36,17 @@
                id="gate-scan-input"
                placeholder="Scan QR, barcode, enter exeat number (EXT-...), or admission number..." 
                autocomplete="off"
+               autofocus
                hx-get="{% url 'core:gate_verify_pass' %}"
                hx-trigger="input changed delay:300ms, search"
                hx-indicator="#gate-search-indicator"
                hx-target="#gate-verification-result"
-               class="w-full pl-9 pr-16 py-2.5 bg-slate-50 text-xs text-slate-800 placeholder-slate-400 rounded-lg border border-slate-300 focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition shadow-xs">
+               class="w-full pl-9 pr-16 py-2.5 bg-slate-50 dark:bg-slate-900 text-xs text-slate-800 dark:text-slate-100 placeholder-slate-400 dark:placeholder-slate-500 rounded-lg border border-slate-300 dark:border-slate-600 focus:outline-none focus:bg-white dark:focus:bg-slate-850 focus:border-brand-500 dark:focus:border-brand-400 focus:ring-2 focus:ring-brand-100 dark:focus:ring-brand-900/40 transition shadow-xs">
         <span id="gate-search-indicator"
-              class="htmx-indicator absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-500"
+              class="htmx-indicator absolute right-3 top-1/2 -translate-y-1/2 text-xs text-slate-500 dark:text-slate-400"
               role="status">Searching...</span>
         <div class="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
-          <kbd class="px-1.5 py-0.5 bg-slate-200 text-slate-500 rounded text-[10px] font-mono font-semibold">SCAN</kbd>
+          <kbd class="px-1.5 py-0.5 bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded text-[10px] font-mono font-semibold">SCAN</kbd>
         </div>
       </div>
 
@@ -67,7 +68,18 @@
       <div x-show="scanStatus" class="mt-2 text-center text-xs text-emerald-400 font-medium" x-text="scanStatus"></div>
       <div class="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-slate-800/80 max-w-xs mx-auto">
         <span class="text-[11px] text-slate-400">Position student QR code within frame</span>
-        <button type="button" @click="stopCamera()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded font-medium">Cancel</button>
+        <div class="flex items-center gap-2">
+          <button type="button"
+                  x-show="hasTorch"
+                  @click="toggleTorch()"
+                  class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-amber-300 text-xs rounded font-medium flex items-center gap-1 transition cursor-pointer">
+            <svg class="w-3.5 h-3.5 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/>
+            </svg>
+            <span x-text="torchOn ? 'Turn Off Light' : 'Turn On Light'">Turn On Light</span>
+          </button>
+          <button type="button" @click="stopCamera()" class="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs rounded font-medium cursor-pointer">Cancel</button>
+        </div>
       </div>
     </div>
 
@@ -75,410 +87,93 @@
     {% include "core/operations/partials/gate_verification_card.html" with exeat=None query="" %}
   </div>
 
-  <!-- Operational Metrics Strip -->
-  <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-    <div class="bg-white p-3.5 rounded-xl border border-slate-200/90 shadow-2xs">
-      <span class="text-[10px] uppercase font-semibold text-slate-400 block">Boarders in Campus</span>
-      <div class="flex items-baseline gap-2 mt-1">
-        <span class="text-xl font-bold text-slate-800">{{ in_campus_count }}</span>
-        <span class="text-[10px] text-slate-400">/ {{ total_boarders }} total</span>
-      </div>
-    </div>
-
-    <div class="bg-white p-3.5 rounded-xl border border-slate-200/90 shadow-2xs">
-      <span class="text-[10px] uppercase font-semibold text-sky-600 block">Currently Out</span>
-      <div class="flex items-baseline gap-2 mt-1">
-        <span class="text-xl font-bold text-sky-700">{{ currently_out_count }}</span>
-        <span class="text-[10px] text-sky-500">active passes</span>
-      </div>
-    </div>
-
-    <div class="bg-white p-3.5 rounded-xl border border-slate-200/90 shadow-2xs {% if overdue_count > 0 %}border-rose-300 bg-rose-50/20{% endif %}">
-      <span class="text-[10px] uppercase font-semibold {% if overdue_count > 0 %}text-rose-600 font-bold{% else %}text-slate-400{% endif %} block">
-        Overdue at Gate
-      </span>
-      <div class="flex items-baseline gap-2 mt-1">
-        <span class="text-xl font-bold {% if overdue_count > 0 %}text-rose-700{% else %}text-slate-700{% endif %}">{{ overdue_count }}</span>
-        {% if overdue_count > 0 %}
-          <span class="text-[10px] text-rose-500 font-semibold animate-pulse">Action Required</span>
-        {% else %}
-          <span class="text-[10px] text-slate-400">All within time</span>
+  <!-- Session Scan History / Terminal Guide -->
+  <div class="bg-white dark:bg-slate-800 rounded-xl border border-slate-200/90 dark:border-slate-700 shadow-xs overflow-hidden">
+    <div class="px-4 py-3 bg-slate-50/70 dark:bg-slate-900/40 border-b border-slate-200/90 dark:border-slate-700 flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <svg class="w-4 h-4 text-slate-500 dark:text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+        <h3 class="text-xs font-bold text-slate-800 dark:text-white">Recent Scans This Session</h3>
+        {% if recent_scans %}
+          <span class="px-1.5 py-0.5 text-[10px] font-semibold bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-full">
+            {{ recent_scans|length }}
+          </span>
         {% endif %}
       </div>
+      <span class="text-[10px] text-slate-500 dark:text-slate-400">Logged by {{ request.user.get_full_name|default:request.user.username }}</span>
     </div>
 
-    <div class="bg-white p-3.5 rounded-xl border border-slate-200/90 shadow-2xs">
-      <span class="text-[10px] uppercase font-semibold text-slate-400 block">Ready to Exit Now</span>
-      <div class="flex items-baseline gap-2 mt-1">
-        <span class="text-xl font-bold text-slate-800">{{ ready_for_exit_count }}</span>
-        <span class="text-[10px] text-slate-400">valid passes</span>
+    {% if recent_scans %}
+      <div class="divide-y divide-slate-100 dark:divide-slate-700/70">
+        {% for scan in recent_scans %}
+        <div class="px-4 py-2.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50/60 dark:hover:bg-slate-750/50 transition">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="text-[10px] text-slate-500 dark:text-slate-400 font-mono shrink-0">
+              {{ scan.created_at|date:"H:i:s" }}
+            </span>
+            <div class="min-w-0">
+              {% if scan.student %}
+                <p class="font-semibold text-slate-800 dark:text-white truncate">{{ scan.student.full_name }}</p>
+                <p class="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                  {{ scan.student.admission_no }} &bull; {{ scan.student.house.name|default:"No House" }}
+                  {% if scan.exeat %}
+                    &bull; <span class="font-mono text-slate-500 dark:text-slate-400">{{ scan.exeat.exeat_number }}</span>
+                  {% endif %}
+                </p>
+              {% else %}
+                <p class="font-medium text-slate-700 dark:text-slate-200 truncate">Query: <span class="font-mono">{{ scan.raw_query }}</span></p>
+                <p class="text-[10px] text-slate-500 dark:text-slate-400">No matching student found</p>
+              {% endif %}
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            {% if scan.scan_result == 'awaiting_exit' %}
+              <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
+                Departed / Ready
+              </span>
+            {% elif scan.scan_result == 'currently_out' %}
+              <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800">
+                Returned / Out
+              </span>
+            {% elif scan.scan_result == 'returned' %}
+              <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-600">
+                Completed
+              </span>
+            {% elif scan.scan_result == 'not_found' %}
+              <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                Not Found
+              </span>
+            {% else %}
+              <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                {{ scan.get_scan_result_display|default:scan.scan_result }}
+              </span>
+            {% endif %}
+
+            <button type="button"
+                    hx-get="{% url 'core:gate_verify_pass' %}?q={{ scan.raw_query }}"
+                    hx-target="#gate-verification-result"
+                    class="px-2 py-1 text-[10px] font-medium text-slate-600 dark:text-slate-300 hover:text-brand-600 dark:hover:text-brand-400 hover:bg-slate-100 dark:hover:bg-slate-700 rounded transition cursor-pointer">
+              Re-scan
+            </button>
+          </div>
+        </div>
+        {% endfor %}
       </div>
-    </div>
-  </div>
-
-  <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs">
-    <div class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h3 class="text-sm font-bold text-slate-900">
-          {% if gate_operations_are_personal %}My Gate Operations{% else %}Gate Operations{% endif %}
-        </h3>
-        <p class="mt-0.5 text-xs text-slate-500">
-          {% if current_academic_year %}{{ current_academic_year.name }}{% else %}No current academic year is configured.{% endif %}
+    {% else %}
+      <div class="p-6 text-center">
+        <div class="w-10 h-10 rounded-full bg-slate-100 dark:bg-slate-700 text-slate-400 dark:text-slate-400 flex items-center justify-center mx-auto mb-2">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/>
+          </svg>
+        </div>
+        <p class="text-xs font-semibold text-slate-700 dark:text-slate-200">Scanner Ready</p>
+        <p class="text-[11px] text-slate-400 dark:text-slate-400 mt-0.5 max-w-sm mx-auto">
+          Scan student pass QR code or enter admission number above to begin verification. Repeat scans automatically reveal the student's last exeat status.
         </p>
       </div>
-      {% if current_academic_year %}
-        <div class="flex gap-4 text-xs">
-          <div><span class="block text-[10px] font-semibold uppercase text-slate-400">Departures</span><strong class="text-base text-slate-900">{{ academic_year_departures }}</strong></div>
-          <div><span class="block text-[10px] font-semibold uppercase text-slate-400">Returns</span><strong class="text-base text-slate-900">{{ academic_year_returns }}</strong></div>
-        </div>
-      {% endif %}
-    </div>
-  </section>
-
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-    
-    <!-- Active Departures Table (Students Currently Out) -->
-    <div class="bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-xs flex flex-col">
-      <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <span class="w-2.5 h-2.5 rounded-full bg-sky-500"></span>
-          <h3 class="text-xs font-bold text-slate-800">Currently Departed ({{ currently_out_count }})</h3>
-        </div>
-        <span class="text-[10px] text-slate-400">Awaiting return to campus</span>
-      </div>
-
-      <div class="overflow-x-auto flex-1 hidden sm:block">
-        <table class="w-full text-left border-collapse text-xs">
-          <caption class="sr-only">Students currently out of campus on exeat</caption>
-          <thead>
-            <tr class="border-b border-slate-200 bg-slate-50/50 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-              <th scope="col" class="py-2 px-3">Student & Pass</th>
-              <th scope="col" class="py-2 px-3">Departed At</th>
-              <th scope="col" class="py-2 px-3">Expected Return</th>
-              <th scope="col" class="py-2 px-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-100">
-            {% for departure in active_out %}
-              <tr class="hover:bg-slate-50/80 transition {% if departure.expected_return <= current_time %}bg-rose-50/30{% endif %}">
-                <td class="py-2.5 px-3">
-                  <div class="truncate">
-                    <span class="font-bold text-slate-800 block truncate">{{ departure.student_name }}</span>
-                    <span class="font-mono text-[10px] text-slate-400">{{ departure.exeat_number }}{% if departure.reconciled %} · reconciled{% endif %}</span>
-                  </div>
-                </td>
-                <td class="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                  {{ departure.actual_departure|date:"M d, H:i" }}
-                  {% if departure.reconciled %}<span class="block text-[10px] text-orange-700">Staff-reported</span>{% endif %}
-                </td>
-                <td class="py-2.5 px-3 whitespace-nowrap">
-                  {% if departure.expected_return <= current_time %}
-                    <span class="font-bold text-rose-600 flex items-center gap-1">
-                      {{ departure.expected_return|date:"M d, H:i" }}
-                      <span class="px-1 py-0.2 rounded text-[9px] bg-rose-100 text-rose-800 font-bold uppercase">Overdue</span>
-                    </span>
-                  {% else %}
-                    <span class="text-slate-600">{{ departure.expected_return|date:"M d, H:i" }}</span>
-                  {% endif %}
-                </td>
-                <td class="py-2.5 px-3 text-right whitespace-nowrap">
-                  {% if can_log_gate %}
-                  <form method="post" data-lock-submit action="{% url 'core:gate_terminal_action' departure.exeat_id 'return' %}">
-                    {% csrf_token %}
-                    <button type="submit" 
-                            class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 font-semibold rounded text-[11px] border border-blue-200 transition"
-                            title="Log Return for {{ departure.student_name }}">
-                      Check In
-                    </button>
-                  </form>
-                  {% else %}
-                    <span class="text-[10px] text-slate-400">Active duty assignment required</span>
-                  {% endif %}
-                </td>
-              </tr>
-            {% empty %}
-              <tr>
-                <td colspan="4" class="py-8 text-center text-slate-400">
-                  No students currently out of campus on exeat.
-                </td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <div class="space-y-2 p-3 sm:hidden">
-        {% for departure in active_out %}
-          <article class="rounded-lg border border-slate-200 bg-white p-3 {% if departure.expected_return <= current_time %}border-rose-200 bg-rose-50{% endif %}">
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <h4 class="truncate text-sm font-bold text-slate-800">{{ departure.student_name }}</h4>
-                <p class="truncate font-mono text-[10px] text-slate-500">
-                  {{ departure.exeat_number }}{% if departure.reconciled %} · staff-reported{% endif %}
-                </p>
-              </div>
-              {% if departure.expected_return <= current_time %}
-                <span class="shrink-0 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">Overdue</span>
-              {% else %}
-                <span class="shrink-0 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700">Out</span>
-              {% endif %}
-            </div>
-            <dl class="mt-3 grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <dt class="text-[10px] font-semibold uppercase text-slate-400">Departed</dt>
-                <dd class="mt-0.5 text-slate-700">{{ departure.actual_departure|date:"M d, H:i" }}</dd>
-              </div>
-              <div>
-                <dt class="text-[10px] font-semibold uppercase text-slate-400">Expected back</dt>
-                <dd class="mt-0.5 {% if departure.expected_return <= current_time %}font-semibold text-rose-700{% else %}text-slate-700{% endif %}">{{ departure.expected_return|date:"M d, H:i" }}</dd>
-              </div>
-            </dl>
-            {% if can_log_gate %}
-              <form class="mt-3" method="post" data-lock-submit action="{% url 'core:gate_terminal_action' departure.exeat_id 'return' %}">
-                {% csrf_token %}
-                <button type="submit" class="min-h-11 w-full rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700">
-                  Check in {{ departure.student_name }}
-                </button>
-              </form>
-            {% else %}
-              <p class="mt-3 text-xs text-slate-500">Active gate-duty assignment required to log movement.</p>
-            {% endif %}
-          </article>
-        {% empty %}
-          <p class="rounded-lg border border-dashed border-slate-200 px-3 py-6 text-center text-xs text-slate-500">
-            No students currently out of campus on exeat.
-          </p>
-        {% endfor %}
-      </div>
-      {% include "core/partials/pagination_controls.html" with pagination_page=active_out_page pagination_query=active_out_query pagination_parameter="out_page" pagination_target="#gate-terminal-body" %}
-    </div>
-
-    <!-- Approved Passes Awaiting Gate Exit -->
-    <div class="bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-xs flex flex-col">
-      <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-          <h3 class="text-xs font-bold text-slate-800">Approved Passes Awaiting Exit ({{ awaiting_departure_count }})</h3>
-        </div>
-        <span class="text-[10px] text-slate-400">Ready for student departure</span>
-      </div>
-
-      <div class="overflow-x-auto flex-1 hidden sm:block">
-        <table class="w-full text-left border-collapse text-xs">
-          <caption class="sr-only">Approved exeat passes awaiting departure</caption>
-          <thead>
-            <tr class="border-b border-slate-200 bg-slate-50/50 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-              <th scope="col" class="py-2 px-3">Student & House</th>
-              <th scope="col" class="py-2 px-3">Type & Dest</th>
-              <th scope="col" class="py-2 px-3">Scheduled</th>
-              <th scope="col" class="py-2 px-3 text-right">Action</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-100">
-            {% for exeat in awaiting_departures %}
-              <tr class="hover:bg-slate-50/80 transition">
-                <td class="py-2.5 px-3">
-                  <div class="truncate">
-                    <span class="font-bold text-slate-800 block truncate">{{ exeat.student.full_name }}</span>
-                    <span class="text-[10px] text-slate-400">{{ exeat.student.house.name }}</span>
-                  </div>
-                </td>
-                <td class="py-2.5 px-3 text-slate-600 truncate max-w-[120px]">
-                  <span class="font-semibold block truncate">{{ exeat.get_exeat_type_display }}</span>
-                  <span class="text-[10px] text-slate-400 block truncate">{{ exeat.destination }}</span>
-                </td>
-                <td class="py-2.5 px-3 text-slate-600 whitespace-nowrap">
-                  {{ exeat.expected_departure|date:"M d, H:i" }}
-                </td>
-                <td class="py-2.5 px-3 text-right whitespace-nowrap">
-                  {% if exeat.expected_return <= current_time %}
-                    <span class="text-[10px] font-semibold text-orange-700">Pass expired — follow up</span>
-                  {% elif exeat.expected_departure > current_time %}
-                    <span class="text-[10px] text-slate-400">Available {{ exeat.expected_departure|date:"M d, H:i" }}</span>
-                  {% elif not gate_departure_window_open and not exeat.is_emergency_override %}
-                    <span class="text-[10px] font-semibold text-amber-700">Available during {{ gate_departure_window }} school time</span>
-                  {% elif can_log_gate %}
-                  <form method="post" data-lock-submit action="{% url 'core:gate_terminal_action' exeat.id 'departure' %}" onsubmit="return confirm('Record this student as departed?');">
-                    {% csrf_token %}
-                    <button type="submit" 
-                            class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold rounded text-[11px] border border-emerald-200 transition"
-                            title="Log Departure for {{ exeat.student.full_name }}">
-                      Check Out
-                    </button>
-                  </form>
-                  {% else %}
-                    <span class="text-[10px] text-slate-400">Active duty assignment required</span>
-                  {% endif %}
-                </td>
-              </tr>
-            {% empty %}
-              <tr>
-                <td colspan="4" class="py-8 text-center text-slate-400">
-                  No approved passes currently awaiting departure.
-                </td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-      <div class="space-y-2 p-3 sm:hidden">
-        {% for exeat in awaiting_departures %}
-          <article class="rounded-lg border border-slate-200 bg-white p-3">
-            <div class="flex items-start justify-between gap-2">
-              <div class="min-w-0">
-                <h4 class="truncate text-sm font-bold text-slate-800">{{ exeat.student.full_name }}</h4>
-                <p class="text-[10px] text-slate-500">{{ exeat.student.house.name }}</p>
-              </div>
-              {% if exeat.expected_return <= current_time %}
-                <span class="shrink-0 rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-semibold text-orange-800">Expired</span>
-              {% elif exeat.expected_departure > current_time %}
-                <span class="shrink-0 rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-semibold text-slate-600">Scheduled</span>
-              {% elif not gate_departure_window_open and not exeat.is_emergency_override %}
-                <span class="shrink-0 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">Outside gate hours</span>
-              {% else %}
-                <span class="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-800">Ready</span>
-              {% endif %}
-            </div>
-            <p class="mt-2 text-xs font-medium text-slate-700">
-              {{ exeat.get_exeat_type_display }}{% if exeat.destination %} · {{ exeat.destination }}{% endif %}
-            </p>
-            <dl class="mt-3 grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <dt class="text-[10px] font-semibold uppercase text-slate-400">Scheduled out</dt>
-                <dd class="mt-0.5 text-slate-700">{{ exeat.expected_departure|date:"M d, H:i" }}</dd>
-              </div>
-              <div>
-                <dt class="text-[10px] font-semibold uppercase text-slate-400">Expected back</dt>
-                <dd class="mt-0.5 text-slate-700">{{ exeat.expected_return|date:"M d, H:i" }}</dd>
-              </div>
-            </dl>
-            {% if exeat.expected_return <= current_time %}
-              <p class="mt-3 text-xs font-semibold text-orange-700">Pass expired — follow up.</p>
-            {% elif exeat.expected_departure > current_time %}
-              <p class="mt-3 text-xs text-slate-500">Available at {{ exeat.expected_departure|date:"M d, H:i" }}.</p>
-            {% elif not gate_departure_window_open and not exeat.is_emergency_override %}
-              <p class="mt-3 text-xs text-amber-800">Departure logging is available {{ gate_departure_window }} school time.</p>
-            {% elif can_log_gate %}
-              <form class="mt-3" method="post" data-lock-submit action="{% url 'core:gate_terminal_action' exeat.id 'departure' %}" onsubmit="return confirm('Record this student as departed?');">
-                {% csrf_token %}
-                <button type="submit" class="min-h-11 w-full rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700">
-                  Check out {{ exeat.student.full_name }}
-                </button>
-              </form>
-            {% else %}
-              <p class="mt-3 text-xs text-slate-500">Active gate-duty assignment required to log movement.</p>
-            {% endif %}
-          </article>
-        {% empty %}
-          <p class="rounded-lg border border-dashed border-slate-200 px-3 py-6 text-center text-xs text-slate-500">
-            No approved passes currently awaiting departure.
-          </p>
-        {% endfor %}
-      </div>
-      {% include "core/partials/pagination_controls.html" with pagination_page=awaiting_departures_page pagination_query=awaiting_departures_query pagination_parameter="awaiting_page" pagination_target="#gate-terminal-body" %}
-    </div>
-
-  </div>
-
-  <!-- Recent Movements Audit Log -->
-  <div class="bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-xs">
-    <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-      <h3 class="text-xs font-bold text-slate-800">
-        {% if gate_operations_are_personal %}My Operations{% else %}Gate Operations{% endif %}
-        {% if current_academic_year %} · {{ current_academic_year.name }}{% endif %}
-      </h3>
-      <span class="text-[10px] text-slate-400">{{ recent_movements_page.paginator.count }} gate activity records</span>
-    </div>
-    <div class="overflow-x-auto hidden sm:block">
-      <table class="w-full text-left border-collapse text-xs">
-        <caption class="sr-only">Recent gate movement audit records</caption>
-        <thead>
-          <tr class="border-b border-slate-200 bg-slate-50/50 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
-          <th scope="col" class="py-2 px-3">Student</th>
-          <th scope="col" class="py-2 px-3">Exeat Number</th>
-          <th scope="col" class="py-2 px-3">Departure Log</th>
-          <th scope="col" class="py-2 px-3">Return Log</th>
-          <th scope="col" class="py-2 px-3">Status</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-slate-100">
-          {% for movement in recent_movements %}
-            <tr class="hover:bg-slate-50/70 transition">
-              <td class="py-2 px-3 font-medium text-slate-800">{{ movement.exeat.student.full_name }}</td>
-              <td class="py-2 px-3 font-mono text-slate-500">{{ movement.exeat.exeat_number }}</td>
-              <td class="py-2 px-3 text-slate-600">
-                {% if movement.actual_departure %}
-                  <span>{{ movement.actual_departure|date:"M d, H:i" }}</span>
-                  <span class="text-[10px] text-slate-400 block">By: {{ movement.departure_recorded_by|default:"Gate" }}</span>
-                {% else %}
-                  <span class="text-slate-400">—</span>
-                {% endif %}
-              </td>
-              <td class="py-2 px-3 text-slate-600">
-                {% if movement.actual_return %}
-                  <span>{{ movement.actual_return|date:"M d, H:i" }}</span>
-                  <span class="text-[10px] text-slate-400 block">By: {{ movement.return_recorded_by|default:"Gate" }}</span>
-                {% else %}
-                  <span class="text-amber-600 font-semibold">Still Out</span>
-                {% endif %}
-              </td>
-              <td class="py-2 px-3">
-                <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full
-                  {% if movement.actual_return %}bg-emerald-50 text-emerald-700 border border-emerald-200
-                  {% elif movement.is_overdue %}bg-rose-50 text-rose-700 border border-rose-200
-                  {% else %}bg-sky-50 text-sky-700 border border-sky-200{% endif %}">
-                  {{ movement.state_display }}
-                </span>
-              </td>
-            </tr>
-          {% empty %}
-            <tr>
-              <td colspan="5" class="py-6 text-center text-slate-400">No gate movements logged yet.</td>
-            </tr>
-          {% endfor %}
-        </tbody>
-      </table>
-    </div>
-    <div class="space-y-2 p-3 sm:hidden">
-      {% for movement in recent_movements %}
-        <article class="rounded-lg border border-slate-200 bg-white p-3">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <h4 class="truncate text-sm font-bold text-slate-800">{{ movement.exeat.student.full_name }}</h4>
-              <p class="truncate font-mono text-[10px] text-slate-500">{{ movement.exeat.exeat_number }}</p>
-            </div>
-            <span class="shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold
-              {% if movement.actual_return %}bg-emerald-50 text-emerald-700
-              {% elif movement.is_overdue %}bg-rose-50 text-rose-700
-              {% else %}bg-sky-50 text-sky-700{% endif %}">
-              {{ movement.state_display }}
-            </span>
-          </div>
-          <dl class="mt-3 grid grid-cols-2 gap-3 text-xs">
-            <div>
-              <dt class="text-[10px] font-semibold uppercase text-slate-400">Departure</dt>
-              {% if movement.actual_departure %}
-                <dd class="mt-0.5 text-slate-700">{{ movement.actual_departure|date:"M d, H:i" }}</dd>
-                <dd class="text-[10px] text-slate-500">By {{ movement.departure_recorded_by|default:"Gate" }}</dd>
-              {% else %}
-                <dd class="mt-0.5 text-slate-400">—</dd>
-              {% endif %}
-            </div>
-            <div>
-              <dt class="text-[10px] font-semibold uppercase text-slate-400">Return</dt>
-              {% if movement.actual_return %}
-                <dd class="mt-0.5 text-slate-700">{{ movement.actual_return|date:"M d, H:i" }}</dd>
-                <dd class="text-[10px] text-slate-500">By {{ movement.return_recorded_by|default:"Gate" }}</dd>
-              {% else %}
-                <dd class="mt-0.5 font-semibold text-amber-700">Still out</dd>
-              {% endif %}
-            </div>
-          </dl>
-        </article>
-      {% empty %}
-        <p class="rounded-lg border border-dashed border-slate-200 px-3 py-6 text-center text-xs text-slate-500">No gate movements logged yet.</p>
-      {% endfor %}
-    </div>
-    {% include "core/partials/pagination_controls.html" with pagination_page=recent_movements_page pagination_query=recent_movements_query pagination_parameter="movement_page" pagination_target="#gate-terminal-body" %}
+    {% endif %}
   </div>
 
 </div>

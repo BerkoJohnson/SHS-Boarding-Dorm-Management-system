@@ -4,6 +4,7 @@ import secrets
 import uuid
 from datetime import date, time as datetime_time, timedelta
 from django.db import models, transaction
+from django.db.models import Q
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import (
     FileExtensionValidator,
@@ -1140,6 +1141,11 @@ class Student(BaseModel):
         blank=True,
         related_name="students",
     )
+    bed_number = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        help_text="Bed number within the assigned room.",
+    )
     class_group = models.ForeignKey(
         ClassGroup,
         on_delete=models.SET_NULL,
@@ -1191,6 +1197,26 @@ class Student(BaseModel):
         ordering = ["full_name"]
         base_manager_name = "all_objects"
         default_manager_name = "objects" 
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(bed_number__isnull=True)
+                | models.Q(bed_number__gt=0),
+                name="student_bed_number_positive",
+            ),
+            models.UniqueConstraint(
+                fields=("room", "bed_number"),
+                condition=models.Q(
+                    residency="Boarding",
+                    status__in=(
+                        "Enrolled",
+                        "Approved",
+                        "Forms In Progress",
+                    ),
+                    bed_number__isnull=False,
+                ),
+                name="unique_active_boarder_bed",
+            ),
+        ]
 
     def clean(self):
         super().clean()
@@ -1218,6 +1244,10 @@ class Student(BaseModel):
             raise ValidationError(
                 {"room": "Day students cannot be assigned to a dormitory room."}
             )
+        if self.residency == self.ResidencyStatus.DAY and self.bed_number is not None:
+            raise ValidationError(
+                {"bed_number": "Day students cannot be assigned to a dormitory bed."}
+            )
         if self.residency == self.ResidencyStatus.BOARDING and self.house is None:
             raise ValidationError(
                 {"house": "Boarding students must be assigned to a House."}
@@ -1239,6 +1269,35 @@ class Student(BaseModel):
             raise ValidationError(
                 {"room": "The selected room must belong to the assigned dormitory."}
             )
+        if self.bed_number is not None:
+            if self.room is None:
+                raise ValidationError(
+                    {"bed_number": "Select a room before assigning a bed."}
+                )
+            if self.bed_number > self.room.capacity:
+                raise ValidationError(
+                    {
+                        "bed_number": (
+                            f"Choose a bed numbered 1 to {self.room.capacity} "
+                            "in the selected room."
+                        )
+                    }
+                )
+            if (
+                self.residency == self.ResidencyStatus.BOARDING
+                and self.status != self.EnrollmentStatus.COMPLETED
+            ):
+                occupied_bed = Student.objects.filter(
+                    room_id=self.room_id,
+                    bed_number=self.bed_number,
+                    residency=self.ResidencyStatus.BOARDING,
+                ).exclude(status=self.EnrollmentStatus.COMPLETED)
+                if self.pk:
+                    occupied_bed = occupied_bed.exclude(pk=self.pk)
+                if occupied_bed.exists():
+                    raise ValidationError(
+                        {"bed_number": "That bed is already assigned to another boarder."}
+                    )
         if self.room and self.status != self.EnrollmentStatus.COMPLETED:
             room_occupancy = Student.objects.exclude(
                 status=self.EnrollmentStatus.COMPLETED
@@ -1355,6 +1414,16 @@ class Student(BaseModel):
                     )
             self.full_clean()
             super().save(*args, **kwargs)
+
+    @property
+    def bed_label(self):
+        """Human-friendly double-bed assignment label, e.g. 'Bed 1 · Upper'."""
+        if not self.bed_number:
+            return ""
+        from core.services.occupancy import format_bed_label
+
+        capacity = self.room.capacity if self.room else None
+        return format_bed_label(self.bed_number, capacity)
 
     @property
     def public_token_expired(self):
@@ -2184,6 +2253,72 @@ class ExeatMovement(BaseModel):
 
     def __str__(self):
         return f"Gate Log: {self.exeat.exeat_number} - {self.state_display}"
+
+
+class GateScanLog(BaseModel):
+    """
+    Audit log of QR and barcode scans performed at the gate terminal.
+    Tracks repetitive scans and facilitates revealing the last exeat status.
+    """
+
+    class ScanResult(models.TextChoices):
+        APPROVED_AWAITING_EXIT = "awaiting_exit", "Approved Pass (Awaiting Exit)"
+        CURRENTLY_OUT = "currently_out", "Student Currently Out (Awaiting Return)"
+        RETURNED = "returned", "Pass Completed / Returned"
+        INVALID_OR_NOT_FOUND = "not_found", "No Pass / Not Found"
+        MULTIPLE_MATCHES = "multiple_matches", "Multiple Matches"
+
+    officer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="gate_scans",
+        help_text="Gate officer or user who scanned the pass or student card.",
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="gate_scans",
+        help_text="Student identified by the scan, if resolved.",
+    )
+    exeat = models.ForeignKey(
+        Exeat,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="gate_scans",
+        help_text="Exeat pass verified during the scan, if resolved.",
+    )
+    raw_query = models.CharField(
+        max_length=255,
+        help_text="Raw scanned text, QR payload, exeat code, or admission number.",
+    )
+    scan_result = models.CharField(
+        max_length=30,
+        choices=ScanResult.choices,
+        default=ScanResult.INVALID_OR_NOT_FOUND,
+    )
+    gate_station = models.CharField(
+        max_length=100,
+        default="Main Gate",
+        help_text="Checkpoint or gate where the scan occurred.",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Gate Scan Log"
+        verbose_name_plural = "Gate Scan Logs"
+        indexes = [
+            models.Index(fields=["raw_query", "-created_at"]),
+            models.Index(fields=["student", "-created_at"]),
+            models.Index(fields=["officer", "-created_at"]),
+        ]
+
+    def __str__(self):
+        return f"Scan: {self.raw_query} ({self.get_scan_result_display()}) at {self.created_at:%Y-%m-%d %H:%M}"
 
 
 class MovementConcernReport(BaseModel):
@@ -3559,6 +3694,14 @@ class DisciplinaryRecord(BaseModel):
         HouseMaster, on_delete=models.SET_NULL, null=True, blank=True
     )
     logged_by_name_snapshot = models.CharField(max_length=255, blank=True, default="")
+    logged_by_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="logged_disciplinary_records",
+    )
+    logged_by_role_snapshot = models.CharField(max_length=30, blank=True, default="")
     roll_call_entry = models.ForeignKey(
         "RollCallEntry",
         on_delete=models.SET_NULL,
@@ -3595,7 +3738,13 @@ class DisciplinaryRecord(BaseModel):
     @property
     def logged_by_display(self):
         logger = self.logged_by if self.logged_by_id else None
-        return _actor_display(logger, self.logged_by_name_snapshot)
+        if logger:
+            # A backfilled auth link must not change the same actor's legacy display.
+            if self.logged_by_user_id and logger.user_id != self.logged_by_user_id:
+                logger = self.logged_by_user
+            return _actor_display(logger, self.logged_by_name_snapshot)
+        logger = self.logged_by_user if self.logged_by_user_id else None
+        return self.logged_by_name_snapshot or _actor_display(logger, "")
 
     @property
     def corrected_by_display(self):
@@ -3610,7 +3759,18 @@ class DisciplinaryRecord(BaseModel):
             resolve_operational_term(self, student=self.student)
 
     def save(self, *args, **kwargs):
-        _stamp_actor_name(self, "logged_by", "logged_by_name_snapshot", kwargs)
+        logger_field = "logged_by"
+        if self.logged_by_user_id and (
+            not self.logged_by_id or self.logged_by.user_id != self.logged_by_user_id
+        ):
+            logger_field = "logged_by_user"
+        _stamp_actor_name(self, logger_field, "logged_by_name_snapshot", kwargs)
+        if self.logged_by_user_id and not self.logged_by_role_snapshot:
+            self.logged_by_role_snapshot = UserProfile.objects.filter(
+                user_id=self.logged_by_user_id
+            ).values_list("role", flat=True).first() or ""
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "logged_by_role_snapshot"}
         _stamp_actor_name(self, "corrected_by", "corrected_by_name_snapshot", kwargs)
         self.full_clean()
         super().save(*args, **kwargs)
@@ -3622,6 +3782,90 @@ class DisciplinaryRecord(BaseModel):
 
     def __str__(self):
         return f"{self.student.full_name} - {self.offense} ({self.severity})"
+
+
+class TeacherIncidentReport(BaseModel):
+    """Teacher observations, separate from the school's official conduct register."""
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending review"
+        RECORDED = "recorded", "Recorded"
+        DISMISSED = "dismissed", "Dismissed"
+
+    student = models.ForeignKey(
+        Student, on_delete=models.CASCADE, related_name="teacher_incident_reports"
+    )
+    academic_term = models.ForeignKey(
+        AcademicTerm, on_delete=models.PROTECT, related_name="teacher_incident_reports"
+    )
+    code = models.ForeignKey(
+        DisciplinaryCode, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="teacher_incident_reports",
+    )
+    offense = models.CharField(max_length=200)
+    severity = models.CharField(max_length=15, choices=DisciplinaryCode.Severity.choices)
+    description = models.TextField()
+    immediate_action = models.CharField(
+        max_length=200, blank=True,
+        help_text="Factual immediate safety action, not a disciplinary sanction.",
+    )
+    reported_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="teacher_incident_reports",
+    )
+    reported_by_name_snapshot = models.CharField(max_length=255, blank=True, default="")
+    reported_by_role_snapshot = models.CharField(max_length=30, blank=True, default="")
+    status = models.CharField(
+        max_length=15, choices=Status.choices, default=Status.PENDING, db_index=True
+    )
+    disciplinary_record = models.OneToOneField(
+        DisciplinaryRecord, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="teacher_incident_report",
+    )
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="reviewed_teacher_incident_reports",
+    )
+    reviewed_by_name_snapshot = models.CharField(max_length=255, blank=True, default="")
+    reviewed_by_role_snapshot = models.CharField(max_length=30, blank=True, default="")
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    decision_notes = models.TextField(blank=True)
+    action_taken = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    @property
+    def reported_by_display(self):
+        reporter = self.reported_by if self.reported_by_id else None
+        return _actor_display(reporter, self.reported_by_name_snapshot)
+
+    @property
+    def reviewed_by_display(self):
+        reviewer = self.reviewed_by if self.reviewed_by_id else None
+        return _actor_display(reviewer, self.reviewed_by_name_snapshot)
+
+    def clean(self):
+        super().clean()
+        if self.student_id and self._state.adding:
+            from core.services.calendar_guard import resolve_operational_term
+
+            resolve_operational_term(self, student=self.student)
+
+    def save(self, *args, **kwargs):
+        _stamp_actor_name(self, "reported_by", "reported_by_name_snapshot", kwargs)
+        _stamp_actor_name(self, "reviewed_by", "reviewed_by_name_snapshot", kwargs)
+        if self.reported_by_id and not self.reported_by_role_snapshot:
+            self.reported_by_role_snapshot = UserProfile.objects.filter(
+                user_id=self.reported_by_id
+            ).values_list("role", flat=True).first() or ""
+            if kwargs.get("update_fields") is not None:
+                kwargs["update_fields"] = {*kwargs["update_fields"], "reported_by_role_snapshot"}
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.student.full_name} - {self.offense} ({self.get_status_display()})"
 
 
 class RollCallSession(BaseModel):

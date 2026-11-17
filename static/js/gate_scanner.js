@@ -44,6 +44,8 @@ document.addEventListener("alpine:init", () => {
         ),
         html5QrCode: null,
         isScanning: false,
+        hasTorch: false,
+        torchOn: false,
 
         async init() {
             this.cameraStatusLabel = !window.isSecureContext
@@ -81,6 +83,8 @@ document.addEventListener("alpine:init", () => {
 
             this.cameraOpen = true;
             this.scanStatus = "Starting camera...";
+            this.hasTorch = false;
+            this.torchOn = false;
 
             // Wait for DOM element #gate-qr-reader to be unhidden by Alpine
             await this.$nextTick();
@@ -109,6 +113,20 @@ document.addEventListener("alpine:init", () => {
 
                 this.isScanning = true;
                 this.scanStatus = "Align student pass QR within frame";
+
+                // Check for hardware torch / flashlight capability
+                try {
+                    const videoEl = document.querySelector("#gate-qr-reader video");
+                    if (videoEl && videoEl.srcObject) {
+                        const track = videoEl.srcObject.getVideoTracks()[0];
+                        if (track && typeof track.getCapabilities === "function") {
+                            const capabilities = track.getCapabilities();
+                            this.hasTorch = Boolean(capabilities && capabilities.torch);
+                        }
+                    }
+                } catch (e) {
+                    this.hasTorch = false;
+                }
             } catch (err) {
                 console.error("Camera start error:", err);
                 const msg = err && err.name === "NotAllowedError" 
@@ -118,6 +136,22 @@ document.addEventListener("alpine:init", () => {
                 setTimeout(() => {
                     this.stopCamera();
                 }, 3500);
+            }
+        },
+
+        async toggleTorch() {
+            try {
+                const videoEl = document.querySelector("#gate-qr-reader video");
+                if (!videoEl || !videoEl.srcObject) return;
+                const track = videoEl.srcObject.getVideoTracks()[0];
+                if (!track) return;
+                this.torchOn = !this.torchOn;
+                await track.applyConstraints({
+                    advanced: [{ torch: this.torchOn }]
+                });
+            } catch (e) {
+                console.warn("Torch toggle error:", e);
+                this.torchOn = false;
             }
         },
 
@@ -144,6 +178,17 @@ document.addEventListener("alpine:init", () => {
 
         async stopCamera() {
             if (this.html5QrCode && this.isScanning) {
+                if (this.torchOn) {
+                    try {
+                        const videoEl = document.querySelector("#gate-qr-reader video");
+                        if (videoEl && videoEl.srcObject) {
+                            const track = videoEl.srcObject.getVideoTracks()[0];
+                            if (track) {
+                                await track.applyConstraints({ advanced: [{ torch: false }] });
+                            }
+                        }
+                    } catch (e) {}
+                }
                 try {
                     await this.html5QrCode.stop();
                 } catch (err) {
@@ -154,8 +199,22 @@ document.addEventListener("alpine:init", () => {
                 } catch (e) {}
                 this.isScanning = false;
             }
+            this.torchOn = false;
+            this.hasTorch = false;
             this.cameraOpen = false;
             this.scanStatus = "";
         }
     }));
+});
+
+// Kiosk Mode Auto-Refocus:
+// Whenever HTMX swaps the verification card result, refocus and select the scan input for immediate next barcode/QR gun scan.
+document.addEventListener("htmx:afterSwap", (evt) => {
+    if (evt.detail && evt.detail.target && evt.detail.target.id === "gate-verification-result") {
+        const input = document.getElementById("gate-scan-input");
+        if (input) {
+            input.focus();
+            input.select();
+        }
+    }
 });

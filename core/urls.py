@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import teacher_views, views
 from .services.guardian_decisions import DECISION_PATH_PREFIX
 
 app_name = "core"
@@ -7,6 +7,10 @@ app_name = "core"
 urlpatterns = [
     path("login/", views.StaffLoginView.as_view(), name="login"),
     path("", views.dashboard_view, name="dashboard"),
+    path("teacher/students/", teacher_views.student_lookup, name="teacher_student_lookup"),
+    path("teacher/incidents/", teacher_views.incident_list, name="teacher_incident_list"),
+    path("teacher/incidents/new/", teacher_views.incident_create, name="teacher_incident_create"),
+    path("teacher/incidents/<uuid:pk>/", teacher_views.incident_detail, name="teacher_incident_detail"),
     path("exeats/", views.exeat_list_view, name="exeat_list"),
     path(
         "exeats/pending-approvals/",
@@ -63,6 +67,16 @@ urlpatterns = [
     path("exeats/search-students/", views.student_search_view, name="student_search"),
     path("houses/", views.house_list_view, name="house_list"),
     path("students/", views.student_registry_view, name="student_registry"),
+    path(
+        "students/house/",
+        views.house_student_roster_view,
+        name="house_student_roster",
+    ),
+    path(
+        "students/house/<uuid:student_pk>/placement/",
+        views.house_student_assignment_view,
+        name="house_student_assignment",
+    ),
     path("students/new/", views.student_registration_view, name="student_create"),
     path("students/promotion/", views.student_promotion_view, name="student_promotion"),
     path(
@@ -120,6 +134,16 @@ urlpatterns = [
         name="roll_call_sessions",
     ),
     path("operations/gate/", views.gate_security_view, name="gate_security"),
+    path(
+        "operations/gate/dashboard/",
+        views.gate_dashboard_view,
+        name="gate_dashboard",
+    ),
+    path(
+        "operations/gate/students/",
+        views.gate_find_student_view,
+        name="gate_find_student",
+    ),
     path(
         "operations/roll-call/new/",
         views.roll_call_create_session_view,

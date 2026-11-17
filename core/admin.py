@@ -21,6 +21,7 @@ from .models import (
     ExeatCategory,
     ExeatConfirmation,
     ExeatMovement,
+    GateScanLog,
     ExeatReconciliation,
     SMSConfiguration,
     SchoolConfiguration,
@@ -356,6 +357,39 @@ class ExeatMovementAdmin(admin.ModelAdmin):
         "return_recorded_by",
     )
     readonly_fields = tuple(field.name for field in ExeatMovement._meta.fields)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(GateScanLog)
+class GateScanLogAdmin(admin.ModelAdmin):
+    """Read-only gate scan history."""
+
+    list_display = (
+        "created_at",
+        "raw_query",
+        "scan_result",
+        "officer",
+        "student",
+        "exeat",
+        "gate_station",
+    )
+    list_filter = ("scan_result", "gate_station", "created_at")
+    search_fields = (
+        "raw_query",
+        "student__full_name",
+        "student__admission_no",
+        "exeat__exeat_number",
+        "officer__username",
+    )
+    readonly_fields = tuple(field.name for field in GateScanLog._meta.fields)
 
     def has_add_permission(self, request):
         return False

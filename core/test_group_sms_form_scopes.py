@@ -505,6 +505,14 @@ class GuardianSmsPageTests(_FormRosterFixture):
         self.assertContains(response, "Emergency broadcast")
         self.assertContains(response, "smsLane: 'campaign'", html=False)
 
+    def test_guardian_communication_header_has_dark_mode_colors(self):
+        response = self.client.get(self._login("page-dark-header"))
+
+        self.assertContains(response, "dark:from-slate-900")
+        self.assertContains(response, "dark:text-slate-50")
+        self.assertContains(response, "dark:text-sky-300")
+        self.assertContains(response, "dark:bg-sky-900")
+
     def test_a_broadcast_that_failed_validation_reopens_its_own_tab(self):
         response = self.client.post(
             self._login("page-tabs-emergency"),

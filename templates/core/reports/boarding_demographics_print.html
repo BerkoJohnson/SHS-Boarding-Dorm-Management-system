@@ -50,7 +50,7 @@
     {% for group in report.distribution %}
       <h2>{{ group.title }}</h2>
       <table>
-        <thead><tr><th>Group</th><th>Boarders</th><th>Share</th></tr></thead>
+        <thead><tr><th>Group</th><th>Students</th><th>Share</th></tr></thead>
         <tbody>
           {% for label, value in group.rows %}
             <tr>
@@ -59,7 +59,7 @@
               <td><div class="bar"><span style="width: {% if report.record_count %}{% widthratio value report.record_count 100 %}{% else %}0{% endif %}%;"></span></div></td>
             </tr>
           {% empty %}
-            <tr><td colspan="3">No boarders in scope.</td></tr>
+            <tr><td colspan="3">No students in scope.</td></tr>
           {% endfor %}
         </tbody>
       </table>

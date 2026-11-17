@@ -205,6 +205,19 @@
       {% with current_url_name=request.resolver_match.url_name %}
       
       <!-- Dashboard -->
+      {% if user_profile.role == 'GATE_OFFICER' and not request.user.is_superuser %}
+      <a href="{% url 'core:gate_dashboard' %}" 
+         {% if current_url_name in 'gate_dashboard dashboard' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'gate_dashboard dashboard' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+        {% if current_url_name in 'gate_dashboard dashboard' %}
+          <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+        {% endif %}
+        <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'gate_dashboard dashboard' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
+        </svg>
+        <span x-show="!sidebarCollapsed" class="truncate">Dashboard</span>
+      </a>
+      {% else %}
       <a href="{% url 'core:dashboard' %}" 
          {% if current_url_name == 'dashboard' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name == 'dashboard' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -216,6 +229,7 @@
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Dashboard</span>
       </a>
+      {% endif %}
 
       <!-- Houses & Dormitories -->
       {% if can_view_houses %}
@@ -243,6 +257,28 @@
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 20a6 6 0 00-12 0m12 0h3v-1a4 4 0 00-5.2-3.8M18 20H6m12 0v-1a6 6 0 00-12 0v1m12-10a4 4 0 11-8 0 4 4 0 018 0zm3 2a4 4 0 10-3-6.7"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Student Registry</span>
+      </a>
+      {% elif can_view_student_records %}
+      <a href="{% url 'core:house_student_roster' %}"
+         {% if current_url_name in 'house_student_roster house_student_assignment student_record student_photo' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'house_student_roster house_student_assignment student_record student_photo' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+        {% if current_url_name in 'house_student_roster house_student_assignment student_record student_photo' %}
+          <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+        {% endif %}
+        <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'house_student_roster student_record student_photo' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 20a6 6 0 00-12 0m12 0h3v-1a4 4 0 00-5.2-3.8M18 20H6m12 0v-1a6 6 0 00-12 0v1m12-10a4 4 0 11-8 0 4 4 0 018 0zm3 2a4 4 0 10-3-6.7"/>
+        </svg>
+        <span x-show="!sidebarCollapsed" class="truncate">Students</span>
+      </a>
+      {% endif %}
+
+      {% if can_lookup_teacher_students %}
+      <a href="{% url 'core:teacher_student_lookup' %}" aria-label="Find student" title="Find student"
+         {% if current_url_name == 'teacher_student_lookup' %}aria-current="page"{% endif %}
+         class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name == 'teacher_student_lookup' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
+        {% if current_url_name == 'teacher_student_lookup' %}<span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>{% endif %}
+        <svg class="h-4 w-4 shrink-0 text-slate-400 group-hover:text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+        <span x-show="!sidebarCollapsed" class="truncate">Find student</span>
       </a>
       {% endif %}
 
@@ -296,6 +332,16 @@
       </div>
       {% endif %}
 
+      {% if can_submit_teacher_incident or can_review_teacher_incidents %}
+      <a href="{% url 'core:teacher_incident_list' %}" aria-label="{% if can_submit_teacher_incident %}My conduct reports{% else %}Teacher reports{% endif %}" title="{% if can_submit_teacher_incident %}My conduct reports{% else %}Teacher reports{% endif %}"
+         {% if current_url_name in 'teacher_incident_list teacher_incident_create teacher_incident_detail' %}aria-current="page"{% endif %}
+         class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name in 'teacher_incident_list teacher_incident_create teacher_incident_detail' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
+        {% if current_url_name in 'teacher_incident_list teacher_incident_create teacher_incident_detail' %}<span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>{% endif %}
+        <svg class="h-4 w-4 shrink-0 text-slate-400 group-hover:text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+        <span x-show="!sidebarCollapsed" class="truncate">{% if can_submit_teacher_incident %}My conduct reports{% else %}Teacher reports{% endif %}</span>
+      </a>
+      {% endif %}
+
       <!-- Conduct & Discipline -->
       {% if can_view_conduct %}
       <a href="{% url 'core:conduct_list' %}" 
@@ -344,17 +390,42 @@
           <span x-show="!sidebarCollapsed" class="truncate">Gate Security</span>
         </a>
       {% elif can_access_gate %}
-        <a href="{% url 'core:gate_security' %}"
-           {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}aria-current="page"{% endif %}
-           class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-          {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}
-            <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
-          {% endif %}
-          <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
-          </svg>
-          <span x-show="!sidebarCollapsed" class="truncate">Gate Security</span>
-        </a>
+        {% if user_profile.role == 'GATE_OFFICER' and not request.user.is_superuser %}
+          <a href="{% url 'core:gate_security' %}"
+             {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass' %}aria-current="page"{% endif %}
+             class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+            {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass' %}
+              <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+            {% endif %}
+            <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/>
+            </svg>
+            <span x-show="!sidebarCollapsed" class="truncate">Scan QR</span>
+          </a>
+          <a href="{% url 'core:gate_find_student' %}"
+             {% if current_url_name == 'gate_find_student' %}aria-current="page"{% endif %}
+             class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name == 'gate_find_student' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+            {% if current_url_name == 'gate_find_student' %}
+              <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+            {% endif %}
+            <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name == 'gate_find_student' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 7v3m0 0v3m0-3h3m-3 0H7"/>
+            </svg>
+            <span x-show="!sidebarCollapsed" class="truncate">Find Student</span>
+          </a>
+        {% else %}
+          <a href="{% url 'core:gate_security' %}"
+             {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel gate_dashboard gate_find_student' %}aria-current="page"{% endif %}
+             class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel gate_dashboard gate_find_student' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+            {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel gate_dashboard gate_find_student' %}
+              <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
+            {% endif %}
+            <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'gate_security gate_terminal_action gate_verify_pass gate_duty_assignments gate_duty_cancel' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/>
+            </svg>
+            <span x-show="!sidebarCollapsed" class="truncate">Gate Security</span>
+          </a>
+        {% endif %}
       {% elif can_access_roll_call %}
         <a href="{% url 'core:roll_call_sessions' %}"
            {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}aria-current="page"{% endif %}
@@ -571,7 +642,7 @@
       {% include "components/global_search.html" %}
 
       <!-- Action Buttons & Controls (Header Right) -->
-      <div class="flex items-center gap-1 sm:gap-2.5 ml-1 sm:ml-4 shrink-0">
+      <div class="flex items-center gap-1 sm:gap-2.5 ml-auto shrink-0">
         
         <!-- Refresh Button -->
         <button type="button" 
@@ -595,7 +666,7 @@
         {% endif %}
 
         <!-- Gate Check Action (Secondary Button matching Image) -->
-        {% if can_access_gate %}
+        {% if can_access_gate and user_profile.role != 'GATE_OFFICER' %}
         <a href="{% url 'core:gate_security' %}"
            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1e293b] hover:bg-slate-700 text-slate-100 font-medium rounded-lg text-xs transition shadow-sm">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -616,7 +687,7 @@
 
       </div>
 
-      {% if can_create_exeat or can_access_gate %}
+      {% if can_create_exeat or can_access_gate and user_profile.role != 'GATE_OFFICER' %}
       <nav aria-label="Quick actions" class="flex w-full gap-2 pb-1 sm:hidden">
         {% if can_create_exeat %}
         <a href="{% url 'core:exeat_create' %}"
@@ -627,7 +698,7 @@
           New Exeat
         </a>
         {% endif %}
-        {% if can_access_gate %}
+        {% if can_access_gate and user_profile.role != 'GATE_OFFICER' %}
         <a href="{% url 'core:gate_security' %}"
            class="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-[#1e293b] px-3 text-xs font-semibold text-white shadow-sm">
           <svg class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">

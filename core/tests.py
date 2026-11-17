@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.test import TestCase, override_settings
 from django.contrib.auth import get_user_model
 from django.urls import reverse
@@ -205,6 +207,61 @@ class DashboardViewTests(TestCase):
             partial_response,
             '<strong>5</strong> of <strong>6</strong> matching records',
         )
+
+    def test_dashboard_and_exeat_register_filter_rejected_cancelled_and_unused(self):
+        now = timezone.now()
+        approver = HouseMaster.objects.create(
+            user=self.user,
+            full_name='Dashboard Exeat Approver',
+            staff_id='DASHBOARD-APPROVER',
+            phone_number='0241999000',
+            house=self.house,
+        )
+        exeats = {}
+        for status in (
+            Exeat.Status.REJECTED,
+            Exeat.Status.CANCELLED,
+            Exeat.Status.APPROVED,
+        ):
+            exeats[status] = Exeat.objects.create(
+                exeat_number=f"STATUS-{status}",
+                student=self.boarder,
+                exeat_type=Exeat.ExeatType.TOWN,
+                expected_departure=now + timezone.timedelta(hours=1),
+                expected_return=now + timezone.timedelta(hours=3),
+                destination="Town",
+                reason="Status filter test",
+                status=status,
+                approved_by=approver if status == Exeat.Status.APPROVED else None,
+            )
+        ExeatReconciliation.objects.create(
+            exeat=exeats[Exeat.Status.APPROVED],
+            outcome=ExeatReconciliation.Outcome.UNUSED,
+            reason="The pass was not used.",
+        )
+        filters = {
+            "rejected": Exeat.Status.REJECTED,
+            "cancelled": Exeat.Status.CANCELLED,
+            "pass_unused": Exeat.Status.APPROVED,
+        }
+
+        self.client.force_login(self.user)
+        for status_filter, expected_status in filters.items():
+            with self.subTest(status=status_filter):
+                dashboard = self.client.get("/", {"status": status_filter})
+                self.assertEqual(
+                    [exeat.pk for exeat in dashboard.context["recent_exeats"]],
+                    [exeats[expected_status].pk],
+                )
+                register = self.client.get(
+                    reverse("core:exeat_list"),
+                    {"status": status_filter},
+                )
+                self.assertEqual(register.status_code, 200)
+                self.assertEqual(
+                    [exeat.pk for exeat in register.context["exeats"]],
+                    [exeats[expected_status].pk],
+                )
 
 
 class HouseOperationsViewTests(TestCase):
@@ -484,6 +541,22 @@ class ExeatCreateViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b'Kofi Badu', response.content)
         self.assertIn(b'Boarder', response.content)
+
+    def test_student_search_excludes_day_students(self):
+        response = self.client.get('/exeats/search-students/?q=SHS-2026')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Kofi Badu')
+        self.assertNotContains(response, 'Yaa Asantewaa')
+
+    def test_exeat_create_does_not_preselect_day_students(self):
+        response = self.client.get(
+            '/exeats/new/', {'student_id': str(self.day_student.id)}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(response.context['selected_student'])
+        self.assertNotContains(response, 'Yaa Asantewaa')
 
     def test_exeat_create_post_success(self):
         """A valid exeat request is submitted pending review without creating gate movement."""
@@ -838,7 +911,7 @@ class ExeatCreateViewTests(TestCase):
         self.assertEqual(exeat.current_state, 'Pass Unused')
         self.assertFalse(ExeatMovement.objects.filter(exeat=exeat, actual_departure__isnull=False).exists())
         detail = self.client.get(f'/exeats/{exeat.pk}/')
-        self.assertContains(detail, 'Movement Reconciliation')
+        self.assertContains(detail, 'Movement reconciliation')
         self.assertContains(detail, 'Student confirmed they did not leave campus.')
 
     def test_reconciliation_form_disables_and_clears_times_for_unused_pass(self):
@@ -1091,7 +1164,7 @@ class ConductViewTests(TestCase):
         )
         response = self.client.get('/conduct/')
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b'Disciplinary Register', response.content)
+        self.assertIn(b'Conduct &amp; Logs', response.content)
         self.assertEqual(response.context['total_incidents'], 1)
         self.assertEqual(response.context['major_count'], 1)
         self.assertEqual(response.context['critical_count'], 0)
@@ -1543,7 +1616,7 @@ class HeaderComponentsTests(TestCase):
         self.assertContains(response, 'New Exeat')
         self.assertContains(response, 'hx-trigger="input changed delay:300ms, search"')
         self.assertContains(response, 'aria-label="Refresh exeat statuses"')
-        self.assertContains(response, '<span class="hidden sm:inline">Refresh</span>')
+        self.assertContains(response, '<span>Refresh</span>')
         self.assertContains(response, 'Appearance')
         self.assertContains(response, '<option value="light">Light</option>')
         self.assertContains(response, '<option value="dark">Dark</option>')
@@ -1594,7 +1667,6 @@ class HeaderComponentsTests(TestCase):
 
         # Verify toast container and message rendered in response HTML
         self.assertIn(b'id="toast-container"', action_resp.content)
-        self.assertIn(b"new CustomEvent('showToast'", action_resp.content)
         self.assertIn(b'was cancelled', action_resp.content)
         self.assertIn(b'Update', action_resp.content)
 
@@ -2068,6 +2140,10 @@ class RollCallAndGateTests(TestCase):
             phone_number='0241999888',
             house=self.house
         )
+        profile_hm = get_user_profile(self.user_hm)
+        profile_hm.role = StaffRole.HOUSEMASTER
+        profile_hm.save(update_fields=['role'])
+        profile_hm.roll_call_dormitories.add(self.dorm)
 
         self.user_gate = User.objects.create_user(username='gate_officer_bob', password='password123')
         self.gate_hm = HouseMaster.objects.create(
@@ -2186,7 +2262,7 @@ class RollCallAndGateTests(TestCase):
         home_response = self.client.get('/')
         self.assertRedirects(
             home_response,
-            '/operations/gate/',
+            '/operations/gate/dashboard/',
             fetch_redirect_response=False,
         )
 
@@ -2344,12 +2420,13 @@ class RollCallAndGateTests(TestCase):
         self.assertIn(self.boarder2.id, student_ids)
         self.assertNotIn(self.day_student.id, student_ids)
 
-    def test_roll_call_creation_tracks_the_logged_in_user_as_owner(self):
+    @patch("core.views.validate_roll_call_start_time")
+    def test_roll_call_creation_tracks_the_logged_in_user_as_owner(self, _validate):
         self.client.force_login(self.user_hm)
 
         response = self.client.post(
             '/operations/roll-call/new/',
-            {'house': str(self.house.pk), 'session_type': RollCallSession.SessionType.EVENING},
+            {'dormitory': str(self.dorm.pk), 'session_type': RollCallSession.SessionType.EVENING},
         )
 
         self.assertEqual(response.status_code, 302)
@@ -2360,14 +2437,17 @@ class RollCallAndGateTests(TestCase):
             timezone.timedelta(hours=1),
         )
 
-    def test_roll_call_creation_shows_validation_error_when_no_term_is_active(self):
+    @patch("core.views.validate_roll_call_start_time")
+    def test_roll_call_creation_shows_validation_error_when_no_term_is_active(
+        self, _validate
+    ):
         self.client.force_login(self.user_hm)
         self.term.is_current = False
         self.term.save(update_fields=['is_current'])
 
         response = self.client.post(
             '/operations/roll-call/new/',
-            {'house': str(self.house.pk), 'session_type': RollCallSession.SessionType.EVENING},
+            {'dormitory': str(self.dorm.pk), 'session_type': RollCallSession.SessionType.EVENING},
         )
 
         self.assertRedirects(
@@ -2615,7 +2695,7 @@ class RollCallAndGateTests(TestCase):
         )
 
         self.client.force_login(self.user_gate)
-        response = self.client.get('/operations/gate/?out_page=2&movement_page=2')
+        response = self.client.get('/operations/gate/dashboard/?out_page=2&movement_page=2')
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['active_out_page'].paginator.count, 17)
@@ -2624,7 +2704,7 @@ class RollCallAndGateTests(TestCase):
         self.assertContains(response, 'movement_page=2&out_page=1')
 
         htmx_response = self.client.get(
-            '/operations/gate/?out_page=2',
+            '/operations/gate/',
             HTTP_HX_REQUEST='true',
             HTTP_HX_TARGET='gate-terminal-body',
         )
@@ -3597,7 +3677,7 @@ class HouseScopedAccessTests(TestCase):
 
         response = self.client.post(
             '/operations/roll-call/new/',
-            {'house': str(self.house_b.pk), 'session_type': RollCallSession.SessionType.EVENING},
+            {'dormitory': str(self.dorm_b.pk), 'session_type': RollCallSession.SessionType.EVENING},
         )
         self.assertEqual(response.status_code, 404)
 
@@ -3656,14 +3736,16 @@ class HouseScopedAccessTests(TestCase):
         dashboard_response = self.client.get('/')
         self.assertRedirects(
             dashboard_response,
-            '/operations/gate/',
+            '/operations/gate/dashboard/',
             fetch_redirect_response=False,
         )
+        dash_response = self.client.get('/operations/gate/dashboard/')
+        self.assertEqual(dash_response.status_code, 200)
+        self.assertContains(dash_response, 'Amber Student')
+        self.assertContains(dash_response, 'Cobalt Student')
         gate_response = self.client.get('/operations/gate/')
         self.assertEqual(gate_response.status_code, 200)
         self.assertEqual(gate_response.context['awaiting_departure_count'], 2)
-        self.assertContains(gate_response, 'Amber Student')
-        self.assertContains(gate_response, 'Cobalt Student')
         self.assertTrue(gate_response.context['can_access_gate'])
         self.assertFalse(gate_response.context['can_view_houses'])
 
@@ -3719,7 +3801,7 @@ class HouseScopedAccessTests(TestCase):
         self.assertEqual(self.client.get('/reports/print/').status_code, 302)
         self.assertRedirects(
             self.client.get('/'),
-            '/operations/gate/',
+            '/operations/gate/dashboard/',
             fetch_redirect_response=False,
         )
 

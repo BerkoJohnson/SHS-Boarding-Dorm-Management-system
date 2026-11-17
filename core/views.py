@@ -137,8 +137,11 @@ from .forms import (
     DisciplinaryRecordForm,
     DisciplinaryCodeForm,
     ReportFilterForm,
+    REPORTS_WITH_STUDENT_SCOPE,
+    StudentScopeFilterForm,
     report_uses_period_filters,
     StudentRegistrationForm,
+    HouseBoardingAssignmentForm,
     StudentPromotionForm,
     StudentRosterUploadForm,
     available_dormitory_rooms,
@@ -176,6 +179,7 @@ from .services.student_progression import (
 )
 from .services.roll_call import (
     create_roll_call_session,
+    validate_roll_call_start_time,
     update_entry_status,
     complete_roll_call_session,
     mark_all_present,
@@ -213,6 +217,7 @@ from .services.student_import import (
 )
 from .services.student_id import make_qr_data_uri
 from .services.public_student_pass import public_student_pass_state
+from .services.teacher_lookup import lookup_teacher_students, teacher_students
 from .services.exeat_workflow import (
     MAX_BULK_APPROVALS,
     approve_exeat,
@@ -223,7 +228,13 @@ from .services.exeat_workflow import (
     reschedule_exeat,
 )
 from .services.exeat_policy import ensure_required_confirmations, evaluate_exeat_policy
-from .services.gate_movements import record_gate_departure, record_gate_return
+from .services.gate_movements import (
+    get_gate_officer_personal_stats,
+    get_student_last_exeat_summary,
+    log_gate_scan,
+    record_gate_departure,
+    record_gate_return,
+)
 from .services.exeat_times import (
     exeat_window_label,
     gate_night_window_message,
@@ -370,17 +381,38 @@ def confirmed_out_exeat_filter():
 @login_required
 def dashboard_view(request):
     """
-    Main Executive Dashboard for Senior Housemasters and School Administrators.
-
-    Provides:
-      - Grouped student population, occupancy, movement, and care metrics.
-      - Latest five records from the Exeat Register with live search and status filtering.
+    Render a role-specific staff workspace or the existing executive dashboard.
     """
     profile = get_user_profile(request.user)
     if profile and profile.role == StaffRole.GATE_OFFICER:
-        return redirect("core:gate_security")
+        return redirect("core:gate_dashboard")
     if profile and profile.role == StaffRole.MEDICAL:
         return redirect("core:exeat_list")
+    if (
+        profile
+        and profile.role == StaffRole.TEACHER
+        and not request.user.is_superuser
+    ):
+        from .services.teacher_conduct import teacher_incidents_for_user
+
+        teacher_exeats = filter_exeats_for_user(
+            request.user,
+            Exeat.objects.select_related("student").order_by("-created_at"),
+        )
+        teacher_reports = teacher_incidents_for_user(request.user)
+        return render(
+            request,
+            "core/staff_dashboard.html",
+            {
+                "teacher_exeats": teacher_exeats[:5],
+                "teacher_exeat_count": teacher_exeats.count(),
+                "exeat_feature_enabled": feature_enabled("exeat_gate"),
+                "teacher_reports": teacher_reports.select_related("student").order_by("-created_at")[:5],
+                "teacher_report_count": teacher_reports.count(),
+                "teacher_pending_report_count": teacher_reports.filter(status="pending").count(),
+                "teacher_recorded_report_count": teacher_reports.filter(status="recorded").count(),
+            },
+        )
     housemaster = getattr(request.user, "housemaster", None)
     has_dashboard_scope = bool(
         request.user.is_superuser
@@ -389,6 +421,19 @@ def dashboard_view(request):
     )
     if not has_dashboard_scope:
         return render(request, "core/access_pending.html")
+    if (
+        profile
+        and profile.role == StaffRole.HOUSE_TUTOR
+        and not request.user.is_superuser
+    ):
+        return render(
+            request,
+            "core/staff_dashboard.html",
+            {
+                "exeat_feature_enabled": feature_enabled("exeat_gate"),
+                "roll_call_feature_enabled": feature_enabled("roll_call"),
+            },
+        )
 
     now = timezone.now()
     house_scope = get_house_scope(request.user)
@@ -404,6 +449,18 @@ def dashboard_view(request):
     total_boarders = students.filter(residency=Student.ResidencyStatus.BOARDING).count()
     day_students_count = students.filter(residency=Student.ResidencyStatus.DAY).count()
     total_students = total_boarders + day_students_count
+
+    boarders_qs = students.filter(residency=Student.ResidencyStatus.BOARDING)
+    unassigned_dorm_count = boarders_qs.filter(dormitory__isnull=True).count()
+    unassigned_room_count = boarders_qs.filter(
+        dormitory__isnull=False, room__isnull=True
+    ).count()
+    unassigned_bed_count = boarders_qs.filter(
+        room__isnull=False, bed_number__isnull=True
+    ).count()
+    unassigned_placement_count = (
+        unassigned_dorm_count + unassigned_room_count + unassigned_bed_count
+    )
 
     total_capacity = dormitories.aggregate(total=Sum("capacity"))["total"] or 0
     occupancy_rate = (
@@ -471,6 +528,15 @@ def dashboard_view(request):
         exeats_qs = exeats_qs.filter(status=Exeat.Status.APPROVED).filter(
             confirmed_out_exeat_filter()
         )
+    elif status_filter == "rejected":
+        exeats_qs = exeats_qs.filter(status=Exeat.Status.REJECTED)
+    elif status_filter == "cancelled":
+        exeats_qs = exeats_qs.filter(status=Exeat.Status.CANCELLED)
+    elif status_filter == "pass_unused":
+        exeats_qs = exeats_qs.filter(
+            status=Exeat.Status.APPROVED,
+            reconciliation__outcome=ExeatReconciliation.Outcome.UNUSED,
+        )
     elif status_filter == "pending":
         exeats_qs = exeats_qs.filter(status=Exeat.Status.PENDING)
     elif status_filter == "overdue":
@@ -523,6 +589,10 @@ def dashboard_view(request):
         "total_students": total_students,
         "total_capacity": total_capacity,
         "occupancy_rate": occupancy_rate,
+        "unassigned_dorm_count": unassigned_dorm_count,
+        "unassigned_room_count": unassigned_room_count,
+        "unassigned_bed_count": unassigned_bed_count,
+        "unassigned_placement_count": unassigned_placement_count,
         "pending_exeats": pending_exeats,
         "active_out": active_out,
         "overdue_count": overdue_count,
@@ -599,6 +669,8 @@ def exeat_list_view(request):
     query = request.GET.get("q", "").strip()
     exeat_type = request.GET.get("type", "").strip()
     status_filter = request.GET.get("status", "").strip()
+    if status_filter.lower() in {"rejected", "cancelled", "pass_unused"}:
+        status_filter = status_filter.lower()
     house_id = parse_uuid_parameter(request.GET.get("house"), "house")
     if isinstance(house_id, HttpResponse):
         return house_id
@@ -685,6 +757,15 @@ def exeat_list_view(request):
                 reconciliation__actual_return__isnull=False,
             )
         )
+    elif status_filter == "pass_unused":
+        exeats = exeats.filter(
+            status=Exeat.Status.APPROVED,
+            reconciliation__outcome=ExeatReconciliation.Outcome.UNUSED,
+        )
+    elif status_filter == "rejected":
+        exeats = exeats.filter(status=Exeat.Status.REJECTED)
+    elif status_filter == "cancelled":
+        exeats = exeats.filter(status=Exeat.Status.CANCELLED)
     elif status_filter:
         exeats = exeats.filter(status=status_filter)
 
@@ -1281,6 +1362,221 @@ def student_registry_view(request):
 
 
 @login_required
+@role_required(StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR)
+@login_required
+@require_GET
+def house_student_roster_view(request):
+    profile = get_user_profile(request.user)
+    is_admin = request.user.is_superuser or bool(profile and profile.role in ADMIN_ROLES)
+    all_houses = []
+    if is_admin:
+        all_houses = list(House.objects.order_by("name"))
+        house_id = request.GET.get("house")
+        if house_id:
+            house = House.objects.filter(pk=house_id).first()
+        else:
+            house = all_houses[0] if all_houses else None
+    else:
+        try:
+            house = get_house_scope(request.user)
+        except PermissionDenied:
+            return redirect("core:student_registry")
+
+    if house is None:
+        return redirect("core:student_registry")
+
+    base_students = Student.objects.exclude(
+        status=Student.EnrollmentStatus.COMPLETED
+    ).filter(house_id=house.pk)
+
+    tab_counts = {
+        "all": base_students.count(),
+        "needs_dorm": base_students.filter(
+            residency=Student.ResidencyStatus.BOARDING,
+            dormitory__isnull=True,
+        ).count(),
+        "needs_room": base_students.filter(
+            residency=Student.ResidencyStatus.BOARDING,
+            dormitory__isnull=False,
+            room__isnull=True,
+        ).count(),
+        "needs_bed": base_students.filter(
+            residency=Student.ResidencyStatus.BOARDING,
+            room__isnull=False,
+            bed_number__isnull=True,
+        ).count(),
+        "unplaced": base_students.filter(
+            residency=Student.ResidencyStatus.BOARDING
+        ).filter(
+            Q(dormitory__isnull=True)
+            | Q(room__isnull=True)
+            | Q(bed_number__isnull=True)
+        ).count(),
+        "placed": base_students.filter(
+            residency=Student.ResidencyStatus.BOARDING,
+            dormitory__isnull=False,
+            room__isnull=False,
+            bed_number__isnull=False,
+        ).count(),
+        "day": base_students.filter(
+            residency=Student.ResidencyStatus.DAY,
+        ).count(),
+    }
+
+    placement_filter = request.GET.get("placement", "all").strip().lower()
+    students = base_students
+
+    if placement_filter == "needs_dorm":
+        students = students.filter(
+            residency=Student.ResidencyStatus.BOARDING,
+            dormitory__isnull=True,
+        )
+    elif placement_filter == "needs_room":
+        students = students.filter(
+            residency=Student.ResidencyStatus.BOARDING,
+            dormitory__isnull=False,
+            room__isnull=True,
+        )
+    elif placement_filter == "needs_bed":
+        students = students.filter(
+            residency=Student.ResidencyStatus.BOARDING,
+            room__isnull=False,
+            bed_number__isnull=True,
+        )
+    elif placement_filter == "unplaced":
+        students = students.filter(
+            residency=Student.ResidencyStatus.BOARDING
+        ).filter(
+            Q(dormitory__isnull=True)
+            | Q(room__isnull=True)
+            | Q(bed_number__isnull=True)
+        )
+    elif placement_filter == "placed":
+        students = students.filter(
+            residency=Student.ResidencyStatus.BOARDING,
+            dormitory__isnull=False,
+            room__isnull=False,
+            bed_number__isnull=False,
+        )
+    elif placement_filter == "day":
+        students = students.filter(
+            residency=Student.ResidencyStatus.DAY,
+        )
+
+    query = request.GET.get("q", "").strip()
+    if query:
+        if len(query) < 2:
+            students = students.none()
+        else:
+            students = students.filter(
+                Q(full_name__icontains=query)
+                | Q(admission_no__icontains=query)
+                | Q(index_number__icontains=query)
+            )
+
+    students = students.select_related(
+        "house", "dormitory", "room", "class_group", "programme"
+    )
+    students_page, pagination_query = paginate_queryset(
+        students.order_by("full_name", "admission_no"),
+        request,
+    )
+    can_assign_boarders = bool(
+        request.user.is_superuser
+        or (profile and (profile.role == StaffRole.HOUSEMASTER or profile.role in ADMIN_ROLES))
+    )
+    return render(
+        request,
+        "core/students/house_roster.html",
+        {
+            "house": house,
+            "all_houses": all_houses,
+            "students_page": students_page,
+            "pagination_query": pagination_query,
+            "query": query,
+            "search_too_short": 0 < len(query) < 2,
+            "can_assign_boarders": can_assign_boarders,
+            "placement_filter": placement_filter,
+            "tab_counts": tab_counts,
+        },
+    )
+
+
+@login_required
+@role_required(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.ADMIN)
+@require_http_methods(["GET", "POST"])
+def house_student_assignment_view(request, student_pk):
+    """Assign a boarder in the Housemaster's house to a dormitory, room, and bed."""
+    profile = get_user_profile(request.user)
+    is_admin = request.user.is_superuser or bool(profile and profile.role in ADMIN_ROLES)
+    if is_admin:
+        student = get_object_or_404(
+            Student.objects.exclude(
+                status=Student.EnrollmentStatus.COMPLETED
+            ).select_related("house", "dormitory", "room"),
+            pk=student_pk,
+            residency=Student.ResidencyStatus.BOARDING,
+        )
+        house = student.house
+    else:
+        house = get_house_scope(request.user)
+        if house is None:
+            raise PermissionDenied("Select a house before assigning a boarding student.")
+        student = get_object_or_404(
+            Student.objects.exclude(
+                status=Student.EnrollmentStatus.COMPLETED
+            ).select_related("house", "dormitory", "room"),
+            pk=student_pk,
+            house_id=house.pk,
+            residency=Student.ResidencyStatus.BOARDING,
+        )
+
+    initial_data = {}
+    if request.method == "GET":
+        if "dormitory" in request.GET:
+            initial_data["dormitory"] = request.GET.get("dormitory")
+        if "room" in request.GET:
+            initial_data["room"] = request.GET.get("room")
+
+    form = HouseBoardingAssignmentForm(
+        request.POST or None,
+        initial=initial_data if (initial_data and request.method == "GET") else None,
+        instance=student,
+        house=house,
+    )
+    if request.method == "POST" and form.is_valid():
+        try:
+            with transaction.atomic():
+                form.save()
+        except IntegrityError:
+            form.add_error(
+                "bed_number",
+                "That bed was assigned to another boarder. Choose a different bed.",
+            )
+        except ValidationError as error:
+            form.add_error(None, " ".join(error.messages))
+        else:
+            messages.success(
+                request,
+                f"Boarding placement updated for {student.full_name}.",
+            )
+            return redirect("core:house_student_roster")
+
+    if request.headers.get("HX-Request") and not request.headers.get("HX-Boosted"):
+        return render(
+            request,
+            "core/students/partials/placement_form_fields.html",
+            {"house": house, "student": student, "form": form},
+        )
+
+    return render(
+        request,
+        "core/students/house_assignment.html",
+        {"house": house, "student": student, "form": form},
+    )
+
+
+@login_required
 @role_required(*STUDENT_MANAGEMENT_ROLES)
 def student_registration_view(request, student_pk=None):
     student = (
@@ -1665,12 +1961,18 @@ def _student_photo_response(student):
 
 @never_cache
 @login_required
-@role_required(*STUDENT_RECORD_ROLES)
+@role_required(*STUDENT_RECORD_ROLES, StaffRole.GATE_OFFICER, StaffRole.TEACHER)
 def student_photo_view(request, student_pk):
-    student = get_object_or_404(
-        filter_queryset_by_house(request.user, Student.objects.all(), "house_id"),
-        pk=student_pk,
-    )
+    user_profile = get_user_profile(request.user)
+    if user_profile and user_profile.role == StaffRole.GATE_OFFICER:
+        student = get_object_or_404(active_students(), pk=student_pk)
+    elif user_profile and user_profile.role == StaffRole.TEACHER and not request.user.is_superuser:
+        student = get_object_or_404(teacher_students(request.user), pk=student_pk)
+    else:
+        student = get_object_or_404(
+            filter_queryset_by_house(request.user, Student.objects.all(), "house_id"),
+            pk=student_pk,
+        )
     if not student.photo:
         raise Http404("No student photo is available.")
     return _student_photo_response(student)
@@ -2184,28 +2486,44 @@ def incident_detail_view(request, pk):
 
 
 @login_required
-@role_required(*EXEAT_ROLES)
+@role_required(*EXEAT_ROLES, *GATE_ROLES)
 @tenant_feature_required("exeat_gate")
 def student_search_view(request):
     """
-    HTMX live autocomplete endpoint for searching students when issuing an exeat pass.
+    HTMX live autocomplete endpoint for student lookup.
 
-    Filters by name, admission number, or index number and renders student cards
-    with boarding residency badges.
+    Exeat creation stays house-scoped and boarding-only. Gate officers use the
+    same endpoint for a read-only lookup that exposes only basic school data and
+    never creates or authorizes an exeat.
     """
     query = request.GET.get("q", "").strip()
+    profile = get_user_profile(request.user)
+    is_gate_lookup = bool(profile and profile.role == StaffRole.GATE_OFFICER)
     students = []
     if len(query) >= 2:
         students_qs = (
             Student.objects.exclude(status=Student.EnrollmentStatus.COMPLETED)
-            .select_related("house", "dormitory", "class_group")
+            .select_related(
+                "house",
+                "dormitory",
+                "class_group",
+                "class_group__programme",
+                "programme",
+            )
+            .prefetch_related("house__housemasters")
             .filter(
                 Q(full_name__icontains=query)
                 | Q(admission_no__icontains=query)
                 | Q(index_number__icontains=query)
             )
         )
-        students = filter_queryset_by_house(request.user, students_qs, "house_id")[:8]
+        if is_gate_lookup:
+            students = students_qs[:8]
+        else:
+            students_qs = students_qs.filter(
+                residency=Student.ResidencyStatus.BOARDING
+            )
+            students = filter_queryset_by_house(request.user, students_qs, "house_id")[:8]
 
     return render(
         request,
@@ -2213,6 +2531,7 @@ def student_search_view(request):
         {
             "students": students,
             "query": query,
+            "is_gate_lookup": is_gate_lookup,
         },
     )
 
@@ -2244,7 +2563,9 @@ def exeat_create_view(request):
                 request.user,
                 Student.objects.exclude(
                     status=Student.EnrollmentStatus.COMPLETED
-                ).select_related("house", "dormitory", "class_group", "guardian"),
+                )
+                .filter(residency=Student.ResidencyStatus.BOARDING)
+                .select_related("house", "dormitory", "class_group", "guardian"),
                 "house_id",
             )
             .filter(pk=selected_student_id)
@@ -2957,6 +3278,7 @@ def logout_view(request):
     return redirect("core:login")
 
 
+@never_cache
 @login_required
 def global_search_view(request):
     """
@@ -2996,17 +3318,25 @@ def global_search_view(request):
     profile = get_user_profile(request.user)
     role = profile.role if profile else None
     is_medical = role == StaffRole.MEDICAL
-    house_scope = None if is_medical else get_house_scope(request.user)
+    is_gate = role == StaffRole.GATE_OFFICER
+    is_teacher = role == StaffRole.TEACHER and not request.user.is_superuser
+    house_scope = None if (is_medical or is_gate or is_teacher) else get_house_scope(request.user)
+    teacher_results = lookup_teacher_students(
+        request.user, query, include_passes=feature_enabled("exeat_gate"), limit=5,
+    ) if is_teacher else []
 
     # 1. Search Students. The medical role is deliberately scoped to medical
-    # exeats and must not search the student registry.
+    # exeats and must not search the student registry. Gate officers see
+    # school-wide students with housemaster prefetch for read-only basic info.
     student_results = Student.objects.filter(
         Q(full_name__icontains=query)
         | Q(admission_no__icontains=query)
         | Q(index_number__icontains=query)
-    ).select_related("house", "dormitory", "programme")
-    if is_medical:
+    ).select_related("house", "dormitory", "programme", "class_group")
+    if is_medical or is_teacher:
         student_results = student_results.none()
+    elif is_gate:
+        student_results = student_results.prefetch_related("house__housemasters")
     else:
         student_results = filter_queryset_by_house(
             request.user, student_results, "house_id"
@@ -3021,6 +3351,8 @@ def global_search_view(request):
         | Q(student__admission_no__icontains=query)
     ).select_related("student", "student__house", "movement")
     exeat_results = filter_exeats_for_user(request.user, exeat_results)
+    if is_teacher and not feature_enabled("exeat_gate"):
+        exeat_results = exeat_results.none()
     exeats = list(exeat_results[:5])
     is_super = request.user.is_superuser
 
@@ -3098,6 +3430,22 @@ def global_search_view(request):
     if is_super or role in GATE_ROLES:
         system_quick_actions.append(
             {
+                "title": "Gate Dashboard",
+                "description": "Gate operations metrics, campus occupancy, and duty history",
+                "url": reverse("core:gate_dashboard"),
+                "badge": "Gate",
+                "badge_color": "bg-sky-50 text-sky-700 border-sky-200",
+                "icon": "home",
+                "keywords": [
+                    "gate",
+                    "dashboard",
+                    "operations",
+                    "security",
+                ],
+            }
+        )
+        system_quick_actions.append(
+            {
                 "title": "Gate Security Terminal",
                 "description": "Record student gate check-out departures and check-in arrivals",
                 "url": reverse("core:gate_security"),
@@ -3114,6 +3462,25 @@ def global_search_view(request):
                     "check",
                     "out",
                     "in",
+                    "scan",
+                    "qr",
+                ],
+            }
+        )
+        system_quick_actions.append(
+            {
+                "title": "Find Student (Gate)",
+                "description": "Look up basic student details and housemaster contacts",
+                "url": reverse("core:gate_find_student"),
+                "badge": "Lookup",
+                "badge_color": "bg-slate-100 text-slate-700 border-slate-200",
+                "icon": "shield",
+                "keywords": [
+                    "find",
+                    "student",
+                    "contact",
+                    "housemaster",
+                    "phone",
                 ],
             }
         )
@@ -3240,6 +3607,7 @@ def global_search_view(request):
 
     total_results = (
         len(students)
+        + len(teacher_results)
         + len(exeats)
         + len(houses)
         + len(dormitories)
@@ -3251,6 +3619,7 @@ def global_search_view(request):
         "query": query,
         "is_short": False,
         "students": students,
+        "teacher_students": teacher_results,
         "exeats": exeats,
         "houses": houses,
         "dormitories": dormitories,
@@ -3456,10 +3825,194 @@ def roll_call_sessions_view(request):
 @login_required
 @role_required(*GATE_ROLES)
 @tenant_feature_required("exeat_gate")
+def gate_dashboard_view(request):
+    """
+    Dedicated dashboard for Gate Security officers tracking activities across
+    academic years, active movements, departures awaiting exit, and personal metrics.
+    """
+    house_scope = get_gate_house_scope(request.user)
+    now = timezone.now()
+    active_duty = active_gate_assignment(request.user, at=now)
+    gate_station = (
+        active_duty.gate_name if active_duty else "Main Gate (School Compound)"
+    )
+
+    academic_years = AcademicYear.objects.all().order_by("-start_date")
+    selected_year_id = request.GET.get("academic_year", "").strip()
+    selected_academic_year = None
+    if selected_year_id:
+        selected_academic_year = AcademicYear.objects.filter(pk=selected_year_id).first()
+    if not selected_academic_year:
+        selected_academic_year = AcademicYear.objects.filter(is_current=True).first()
+        if not selected_academic_year and academic_years.exists():
+            selected_academic_year = academic_years.first()
+
+    active_departures = (
+        ExeatMovement.objects.filter(
+            actual_departure__isnull=False, actual_return__isnull=True
+        )
+        .select_related(
+            "exeat",
+            "exeat__student",
+            "exeat__student__house",
+            "exeat__student__dormitory",
+        )
+        .order_by("actual_departure")
+    )
+    active_reconciliations = (
+        ExeatReconciliation.objects.filter(
+            outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+            actual_return__isnull=True,
+        )
+        .select_related("exeat", "exeat__student", "exeat__student__house")
+        .order_by("actual_departure")
+    )
+    if house_scope is not None:
+        active_departures = active_departures.filter(
+            exeat__student__house_id=house_scope.pk
+        )
+        active_reconciliations = active_reconciliations.filter(
+            exeat__student__house_id=house_scope.pk
+        )
+
+    boarders = Student.objects.exclude(
+        status=Student.EnrollmentStatus.COMPLETED
+    ).filter(residency=Student.ResidencyStatus.BOARDING)
+    if house_scope is not None:
+        boarders = boarders.filter(house_id=house_scope.pk)
+    total_boarders = boarders.count()
+
+    currently_out_count = active_departures.count() + active_reconciliations.count()
+    overdue_count = (
+        active_departures.filter(exeat__expected_return__lte=now).count()
+        + active_reconciliations.filter(exeat__expected_return__lte=now).count()
+    )
+    in_campus_count = max(0, total_boarders - currently_out_count)
+
+    movement_rows = active_departures.order_by().values(
+        "exeat_id",
+        "actual_departure",
+        student_name=F("exeat__student__full_name"),
+        student_admission=F("exeat__student__admission_no"),
+        student_house=F("exeat__student__house__name"),
+        exeat_number=F("exeat__exeat_number"),
+        expected_return=F("exeat__expected_return"),
+        reconciled=Value(False, output_field=BooleanField()),
+    )
+    reconciliation_rows = active_reconciliations.order_by().values(
+        "exeat_id",
+        "actual_departure",
+        student_name=F("exeat__student__full_name"),
+        student_admission=F("exeat__student__admission_no"),
+        student_house=F("exeat__student__house__name"),
+        exeat_number=F("exeat__exeat_number"),
+        expected_return=F("exeat__expected_return"),
+        reconciled=Value(True, output_field=BooleanField()),
+    )
+    active_out_page, active_out_query = paginate_queryset(
+        movement_rows.union(reconciliation_rows).order_by("actual_departure"),
+        request,
+        page_parameter="out_page",
+    )
+
+    awaiting_departures = (
+        Exeat.objects.filter(
+            status=Exeat.Status.APPROVED,
+            movement__actual_departure__isnull=True,
+            reconciliation__isnull=True,
+        )
+        .select_related("student", "student__house", "student__dormitory", "movement")
+        .order_by("-expected_departure")
+    )
+    if house_scope is not None:
+        awaiting_departures = awaiting_departures.filter(
+            student__house_id=house_scope.pk
+        )
+    awaiting_departure_count = awaiting_departures.count()
+    gate_departure_window_open = in_allowed_exeat_window(now)
+    ready_for_exit = awaiting_departures.filter(
+        expected_departure__lte=now,
+        expected_return__gt=now,
+    )
+    if not gate_departure_window_open:
+        ready_for_exit = ready_for_exit.filter(is_emergency_override=True)
+    ready_for_exit_count = ready_for_exit.count()
+    awaiting_departures_page, awaiting_departures_query = paginate_queryset(
+        awaiting_departures, request, page_parameter="awaiting_page"
+    )
+
+    officer_name = request.user.get_full_name() or request.user.username
+    today_date = now.date()
+    today_departures = ExeatMovement.objects.filter(
+        Q(departure_recorded_by_user=request.user) | Q(departure_recorded_by=officer_name),
+        actual_departure__date=today_date,
+    ).count()
+    today_returns = ExeatMovement.objects.filter(
+        Q(return_recorded_by_user=request.user) | Q(return_recorded_by=officer_name),
+        actual_return__date=today_date,
+    ).count()
+
+    personal_stats = get_gate_officer_personal_stats(
+        request.user, selected_academic_year
+    )
+    personal_movements_page, personal_movements_query = paginate_queryset(
+        personal_stats["movements"], request, page_parameter="movement_page"
+    )
+
+    context = {
+        "user_house_scope": house_scope,
+        "gate_station": gate_station,
+        "active_duty": active_duty,
+        "academic_years": academic_years,
+        "selected_academic_year": selected_academic_year,
+        "in_campus_count": in_campus_count,
+        "total_boarders": total_boarders,
+        "currently_out_count": currently_out_count,
+        "overdue_count": overdue_count,
+        "ready_for_exit_count": ready_for_exit_count,
+        "awaiting_departure_count": awaiting_departure_count,
+        "active_out": active_out_page,
+        "active_out_page": active_out_page,
+        "active_out_query": active_out_query,
+        "awaiting_departures": awaiting_departures_page,
+        "awaiting_departures_page": awaiting_departures_page,
+        "awaiting_departures_query": awaiting_departures_query,
+        "personal_departures_count": personal_stats["departures_count"],
+        "personal_returns_count": personal_stats["returns_count"],
+        "personal_total_movements": personal_stats["total_movements"],
+        "today_departures": today_departures,
+        "today_returns": today_returns,
+        "personal_movements": personal_movements_page,
+        "personal_movements_page": personal_movements_page,
+        "personal_movements_query": personal_movements_query,
+        "recent_movements_page": personal_movements_page,
+        "recent_movements_query": personal_movements_query,
+        "gate_departure_window_open": gate_departure_window_open,
+        "gate_departure_window": exeat_window_label(),
+        "current_time": now,
+    }
+    return render(request, "core/operations/gate_dashboard.html", context)
+
+
+@login_required
+@role_required(*GATE_ROLES)
+@tenant_feature_required("exeat_gate")
 def gate_security_view(request):
     """Render school-wide gate operations without roll-call data."""
     house_scope = get_gate_house_scope(request.user)
     now = timezone.now()
+    active_duty = active_gate_assignment(request.user, at=now)
+    gate_station = (
+        active_duty.gate_name if active_duty else "Main Gate (School Compound)"
+    )
+
+    from core.models import GateScanLog
+
+    recent_scans = (
+        GateScanLog.objects.filter(officer=request.user)
+        .select_related("student", "exeat")
+        .order_by("-created_at")[:8]
+    )
 
     active_departures = (
         ExeatMovement.objects.filter(
@@ -3548,8 +4101,6 @@ def gate_security_view(request):
         ):
             gate_operations_are_personal = True
             officer_name = request.user.get_full_name() or request.user.username
-            # Prefer the authenticated account. Keep the snapshot name as a
-            # fallback for movements recorded before the account fields existed.
             departure_actor = Q(departure_recorded_by_user=request.user) | Q(
                 departure_recorded_by=officer_name
             )
@@ -3624,6 +4175,9 @@ def gate_security_view(request):
 
     context = {
         "user_house_scope": house_scope,
+        "gate_station": gate_station,
+        "active_duty": active_duty,
+        "recent_scans": recent_scans,
         "active_out": active_out_page,
         "active_out_page": active_out_page,
         "active_out_query": active_out_query,
@@ -3678,6 +4232,11 @@ def roll_call_create_session_view(request):
             ),
             pk=dormitory_id,
         )
+        try:
+            validate_roll_call_start_time(session_type)
+        except ValidationError as error:
+            messages.error(request, " ".join(error.messages))
+            return redirect("core:roll_call_sessions")
         house = dormitory.house
 
         # Determine conducting staff
@@ -4227,6 +4786,13 @@ def gate_terminal_action_view(request, exeat_pk, action):
                         f"Gate RETURN recorded for {exeat.student.full_name} ({exeat.exeat_number}).",
                     )
 
+    referer = request.META.get("HTTP_REFERER")
+    if referer and url_has_allowed_host_and_scheme(
+        referer,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return redirect(referer)
     return redirect("core:gate_security")
 
 
@@ -4259,11 +4825,23 @@ def gate_verify_pass_view(request):
     or cancelled pass cannot be used. Broader admission/index/partial searches
     only return approved passes that have not already been returned, and show a
     disambiguation list when more than one pass matches.
+
+    Tracks every scan in GateScanLog. If a student pass is scanned a second time
+    after departure or return (or when no active pass is open), reveals the
+    student's last exeat status.
     """
     q = request.GET.get("q", "").strip()
     exeat = None
     matches = []
+    student = None
+    is_last_exeat_reveal = False
+    is_repeat_scan = False
     query_too_short = bool(q) and len(q) < 2
+    active_duty = active_gate_assignment(request.user)
+    station = active_duty.gate_name if active_duty else "Main Gate (School Compound)"
+
+    from core.models import GateScanLog
+
     if q and not query_too_short:
         get_gate_house_scope(request.user)
         queryset = Exeat.objects.select_related(
@@ -4271,27 +4849,54 @@ def gate_verify_pass_view(request):
             "student__house",
             "student__dormitory",
             "student__programme",
+            "student__class_group",
+            "student__guardian",
             "movement",
         )
         exact_match = queryset.filter(exeat_number__iexact=q).first()
         if exact_match is not None:
             exeat = exact_match
+            student = exeat.student
+            movement = getattr(exeat, "movement", None)
+
+            if movement and movement.actual_return:
+                scan_result = GateScanLog.ScanResult.RETURNED
+                is_repeat_scan = True
+            elif movement and movement.actual_departure:
+                scan_result = GateScanLog.ScanResult.CURRENTLY_OUT
+                is_repeat_scan = True
+            elif exeat.status == Exeat.Status.APPROVED:
+                scan_result = GateScanLog.ScanResult.APPROVED_AWAITING_EXIT
+            else:
+                scan_result = GateScanLog.ScanResult.INVALID_OR_NOT_FOUND
+
+            log_gate_scan(
+                raw_query=q,
+                officer=request.user,
+                student=student,
+                exeat=exeat,
+                scan_result=scan_result,
+                gate_station=station,
+            )
         else:
             now = timezone.now()
             token_candidates = []
             parsed_uuid = None
-            for part in q.replace('/', ' ').replace('?', ' ').replace('=', ' ').split():
+            target_student = None
+            for part in q.replace("/", " ").replace("?", " ").replace("=", " ").split():
                 try:
                     parsed_uuid = uuid.UUID(part)
                     break
                 except ValueError:
                     pass
             if parsed_uuid:
-                token_student = Student.objects.filter(public_token=parsed_uuid).first()
-                if token_student:
+                target_student = Student.objects.filter(
+                    public_token=parsed_uuid
+                ).first()
+                if target_student:
                     token_candidates = list(
                         queryset.filter(
-                            student=token_student,
+                            student=target_student,
                             status=Exeat.Status.APPROVED,
                         ).exclude(movement__actual_return__isnull=False)
                     )
@@ -4305,10 +4910,80 @@ def gate_verify_pass_view(request):
                 ).exclude(movement__actual_return__isnull=False)
             )
             candidates.sort(key=lambda candidate: _gate_lookup_sort_key(candidate, now))
+
             if len(candidates) == 1:
                 exeat = candidates[0]
-            else:
+                student = exeat.student
+                movement = getattr(exeat, "movement", None)
+                if movement and movement.actual_departure:
+                    scan_result = GateScanLog.ScanResult.CURRENTLY_OUT
+                    is_repeat_scan = True
+                else:
+                    scan_result = GateScanLog.ScanResult.APPROVED_AWAITING_EXIT
+
+                log_gate_scan(
+                    raw_query=q,
+                    officer=request.user,
+                    student=student,
+                    exeat=exeat,
+                    scan_result=scan_result,
+                    gate_station=station,
+                )
+            elif len(candidates) > 1:
                 matches = candidates
+                student = candidates[0].student if candidates else None
+                log_gate_scan(
+                    raw_query=q,
+                    officer=request.user,
+                    student=student,
+                    scan_result=GateScanLog.ScanResult.MULTIPLE_MATCHES,
+                    gate_station=station,
+                )
+            else:
+                # No open approved pass found. Check if the query resolves to a student!
+                if not target_student:
+                    target_student = Student.objects.filter(
+                        Q(admission_no__iexact=q) | Q(index_number__iexact=q)
+                    ).first()
+
+                if target_student:
+                    student = target_student
+                    last_exeat = get_student_last_exeat_summary(target_student)
+                    if last_exeat:
+                        exeat = last_exeat
+                        is_last_exeat_reveal = True
+                        is_repeat_scan = True
+                        last_movement = getattr(last_exeat, "movement", None)
+                        if last_movement and last_movement.actual_return:
+                            scan_result = GateScanLog.ScanResult.RETURNED
+                        elif last_movement and last_movement.actual_departure:
+                            scan_result = GateScanLog.ScanResult.CURRENTLY_OUT
+                        else:
+                            scan_result = GateScanLog.ScanResult.INVALID_OR_NOT_FOUND
+
+                        log_gate_scan(
+                            raw_query=q,
+                            officer=request.user,
+                            student=target_student,
+                            exeat=last_exeat,
+                            scan_result=scan_result,
+                            gate_station=station,
+                        )
+                    else:
+                        log_gate_scan(
+                            raw_query=q,
+                            officer=request.user,
+                            student=target_student,
+                            scan_result=GateScanLog.ScanResult.INVALID_OR_NOT_FOUND,
+                            gate_station=station,
+                        )
+                else:
+                    log_gate_scan(
+                        raw_query=q,
+                        officer=request.user,
+                        scan_result=GateScanLog.ScanResult.INVALID_OR_NOT_FOUND,
+                        gate_station=station,
+                    )
 
     return render(
         request,
@@ -4316,10 +4991,85 @@ def gate_verify_pass_view(request):
         {
             "exeat": exeat,
             "matches": matches,
+            "student": student,
+            "is_last_exeat_reveal": is_last_exeat_reveal,
+            "is_repeat_scan": is_repeat_scan,
             "query": q,
             "query_too_short": query_too_short,
         },
     )
+
+
+@login_required
+@role_required(*GATE_ROLES)
+def gate_find_student_view(request):
+    """
+    Dedicated read-only student directory search for Gate Officers.
+    Provides basic school info (full name, house, dormitory, class, programme,
+    housemaster/mistress name and contact). Strictly prohibits requesting,
+    approving, or rejecting exeats, or creating conduct incidents.
+    """
+    query = request.GET.get("q", "").strip()
+    students_with_status = []
+
+    if len(query) >= 2:
+        students_qs = (
+            Student.objects.exclude(status=Student.EnrollmentStatus.COMPLETED)
+            .select_related(
+                "house",
+                "dormitory",
+                "class_group",
+                "programme",
+                "guardian",
+            )
+            .prefetch_related("house__housemasters")
+            .filter(
+                Q(full_name__icontains=query)
+                | Q(admission_no__icontains=query)
+                | Q(index_number__icontains=query)
+            )[:20]
+        )
+
+        student_ids = [s.pk for s in students_qs]
+        currently_out_ids = set(
+            ExeatMovement.objects.filter(
+                exeat__student_id__in=student_ids,
+                actual_departure__isnull=False,
+                actual_return__isnull=True,
+            ).values_list("exeat__student_id", flat=True)
+        )
+
+        for s in students_qs:
+            hm = s.house.housemasters.first() if s.house else None
+            is_out = s.pk in currently_out_ids
+            status_label = (
+                "Currently Out (On Exeat)"
+                if is_out
+                else (
+                    "Boarder (On Campus)"
+                    if s.residency == Student.ResidencyStatus.BOARDING
+                    else "Day Student"
+                )
+            )
+            students_with_status.append(
+                {
+                    "student": s,
+                    "housemaster": hm,
+                    "is_currently_out": is_out,
+                    "status_label": status_label,
+                }
+            )
+
+    context = {
+        "query": query,
+        "students": students_with_status,
+        "query_too_short": bool(query) and len(query) < 2,
+    }
+    if request.htmx:
+        return render(
+            request, "core/operations/partials/gate_student_search_results.html", context
+        )
+    return render(request, "core/operations/gate_find_student.html", context)
 
 
 # -----------------------------------------------------------------------------
@@ -4372,6 +5122,9 @@ def _reports_context(request, paginate=True):
     term = cleaned_data.get("term")
     date_from = cleaned_data.get("date_from")
     date_to = cleaned_data.get("date_to")
+    student_scope = cleaned_data.get("student_scope") or "all"
+    if report_type not in REPORTS_WITH_STUDENT_SCOPE:
+        student_scope = "all"
     if report_filters_valid:
         report = get_detailed_report(
             report_type=report_type,
@@ -4379,6 +5132,7 @@ def _reports_context(request, paginate=True):
             date_from=date_from,
             date_to=date_to,
             term_id=term.pk if term else None,
+            student_scope=student_scope,
         )
     else:
         report = {
@@ -4390,7 +5144,65 @@ def _reports_context(request, paginate=True):
     report["record_count"] = len(report["rows"])
     if paginate:
         report = paginate_report(report, request)
+    REPORT_CATEGORIES = (
+        {
+            "id": "housing",
+            "name": "Housing & Beds",
+            "reports": (
+                ("housing", "Boarding occupancy & placement"),
+                ("placement_exceptions", "Placement exception queue"),
+                ("room_register", "Room bed-allocation register"),
+            ),
+        },
+        {
+            "id": "attendance",
+            "name": "Roll Call & Attendance",
+            "reports": (
+                ("attendance", "Roll-call attendance & follow-up"),
+                ("attendance_league", "House attendance league"),
+                ("gate_conflicts", "Gate / roll-call conflicts"),
+            ),
+        },
+        {
+            "id": "exeats",
+            "name": "Exeats & Movement",
+            "reports": (
+                ("exeats", "Exeat & gate compliance"),
+                ("overdue_register", "Overdue & late-return register"),
+                ("approval_turnaround", "Exeat approval turnaround"),
+                ("exeat_analytics", "Exeat type & destination analytics"),
+                ("movement_concerns", "Movement concern reports"),
+            ),
+        },
+        {
+            "id": "conduct",
+            "name": "Conduct & Welfare",
+            "reports": (
+                ("discipline", "Disciplinary trends"),
+                ("conduct_normalized", "Conduct normalized by house size"),
+                ("intervention_effectiveness", "Intervention effectiveness"),
+                ("welfare_infirmary", "Welfare & infirmary referrals"),
+            ),
+        },
+        {
+            "id": "hygiene",
+            "name": "Staff & System Hygiene",
+            "reports": (
+                ("staff_activity", "Staff activity & workload"),
+                ("data_completeness", "Data completeness / register hygiene"),
+            ),
+        },
+    )
+
+    current_category_id = next(
+        (cat["id"] for cat in REPORT_CATEGORIES if any(r[0] == report_type for r in cat["reports"])),
+        "housing",
+    )
+
     return {
+        "report_categories": REPORT_CATEGORIES,
+        "current_category_id": current_category_id,
+        "is_conduct_report": report_type in ("discipline", "conduct_normalized", "intervention_effectiveness"),
         "metrics": get_dashboard_metrics(
             house_id=house_scope.pk if house_scope is not None else None
         ),
@@ -4404,12 +5216,20 @@ def _reports_context(request, paginate=True):
         "user_house_scope": house_scope,
         "report": report,
         "report_filters": report_filters,
-        "report_filter_fields": ("report", "date_from", "date_to", "term"),
+        "report_filter_fields": (
+            ("report", "date_from", "date_to", "term", "student_scope")
+            if report_type in REPORTS_WITH_STUDENT_SCOPE
+            else ("report", "date_from", "date_to", "term")
+        ),
         "report_filters_valid": report_filters_valid,
         "report_type": report_type,
         "selected_date_from": date_from,
         "selected_date_to": date_to,
         "selected_term": term,
+        "selected_student_scope": student_scope,
+        "student_scope_choices": StudentScopeFilterForm().fields[
+            "student_scope"
+        ].choices,
         "report_generated_at": timezone.localtime(),
         "print_query": strip_pagination_params(request),
         "active_tab": "reports",
@@ -4441,12 +5261,16 @@ def report_export_view(request):
     cleaned_data = report_filters.cleaned_data
     term = cleaned_data.get("term")
     report_type = cleaned_data.get("report") or "housing"
+    student_scope = cleaned_data.get("student_scope") or "all"
+    if report_type not in REPORTS_WITH_STUDENT_SCOPE:
+        student_scope = "all"
     report = get_detailed_report(
         report_type=report_type,
         house_id=house_scope.pk if house_scope is not None else None,
         date_from=cleaned_data.get("date_from"),
         date_to=cleaned_data.get("date_to"),
         term_id=term.pk if term else None,
+        student_scope=student_scope,
     )
     report["record_count"] = len(report["rows"])
     try:
@@ -4457,6 +5281,7 @@ def report_export_view(request):
             filters={
                 "report": report_type,
                 "scope": house_scope.name if house_scope else "School-wide",
+                "student_group": student_scope,
                 "academic_term": str(term) if term else "All terms",
                 "date_from": cleaned_data.get("date_from"),
                 "date_to": cleaned_data.get("date_to"),
@@ -4695,14 +5520,21 @@ def boarding_demographics_view(request):
     from core.services.reports import get_boarding_demographics
 
     house_scope = get_house_scope(request.user)
+    student_scope_form = StudentScopeFilterForm(request.GET)
+    if not student_scope_form.is_valid():
+        return HttpResponseBadRequest("Choose all students, boarding students, or day students.")
+    student_scope = student_scope_form.cleaned_data.get("student_scope") or "all"
     report = get_boarding_demographics(
         house_id=house_scope.pk if house_scope is not None else None,
+        student_scope=student_scope,
     )
     report = paginate_report(report, request)
     context = {
         "report": report,
         "user_house_scope": house_scope,
         "report_generated_at": timezone.localtime(),
+        "student_scope": student_scope,
+        "student_scope_form": student_scope_form,
         "active_tab": "reports",
         "school_configuration": SchoolConfiguration.get_solo(),
     }

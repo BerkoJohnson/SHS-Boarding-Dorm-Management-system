@@ -43,6 +43,7 @@ from core.permissions import (
 from core.services.roll_call import (
     complete_roll_call_session,
     create_roll_call_session,
+    validate_roll_call_start_time,
     mark_all_present,
     resolve_absence_follow_up,
     update_entry_status,
@@ -309,6 +310,15 @@ def _start_session(request):
     housemaster = getattr(user, "housemaster", None)
     if housemaster is not None and housemaster.house_id == house.pk:
         conducted_by = housemaster
+
+    try:
+        validate_roll_call_start_time(session_type)
+    except DjangoValidationError as error:
+        raise APIError(
+            "validation_error",
+            " ".join(error.messages),
+            fields={"session_type": error.messages},
+        ) from error
 
     session = create_roll_call_session(
         house=house,

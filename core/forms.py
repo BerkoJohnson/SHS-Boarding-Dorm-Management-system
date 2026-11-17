@@ -41,10 +41,12 @@ from .models import (
     AcademicYear,
     AcademicPeriod,
     DisciplinaryRecord,
+    TeacherIncidentReport,
     get_user_profile,
 )
 from .widgets import PrivateStudentPhotoInput
 from .services.exeat_times import exeat_timezone, exeat_window_label
+from .services.occupancy import format_bed_label
 from .services.sms import normalize_phone_number
 from .services.sms_optout import guardian_has_active_student_link
 
@@ -62,6 +64,20 @@ REPORTS_WITHOUT_PERIOD_FILTERS = frozenset(
 
 # Controls that only carry meaning for a period-scoped report.
 PERIOD_FILTER_FIELDS = ("date_from", "date_to", "term")
+STUDENT_SCOPE_CHOICES = (
+    ("all", "All students"),
+    ("boarding", "Boarding students"),
+    ("day", "Day students"),
+)
+REPORTS_WITH_STUDENT_SCOPE = frozenset(
+    {
+        "discipline",
+        "welfare_infirmary",
+        "data_completeness",
+        "conduct_normalized",
+        "intervention_effectiveness",
+    }
+)
 
 
 def _uuid_or_none(value):
@@ -176,6 +192,17 @@ class ReportFilterForm(forms.Form):
             }
         ),
     )
+    student_scope = forms.ChoiceField(
+        choices=STUDENT_SCOPE_CHOICES,
+        required=False,
+        initial="all",
+        label="Student group",
+        widget=forms.Select(
+            attrs={
+                "class": "w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm",
+            }
+        ),
+    )
 
     def __init__(self, *args, disabled_fields=(), **kwargs):
         super().__init__(*args, **kwargs)
@@ -193,6 +220,20 @@ class ReportFilterForm(forms.Form):
         if date_from and date_to and date_from > date_to:
             self.add_error("date_to", "End date must be on or after the start date.")
         return cleaned_data
+
+
+class StudentScopeFilterForm(forms.Form):
+    student_scope = forms.ChoiceField(
+        choices=STUDENT_SCOPE_CHOICES,
+        required=False,
+        initial="all",
+        label="Student group",
+        widget=forms.Select(
+            attrs={
+                "class": "rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm",
+            }
+        ),
+    )
 
 
 class MovementConcernReportForm(forms.Form):
@@ -312,7 +353,7 @@ class ExeatRequestForm(forms.ModelForm):
 
         self.fields["student"].queryset = Student.objects.exclude(
             status=Student.EnrollmentStatus.COMPLETED
-        )
+        ).filter(residency=Student.ResidencyStatus.BOARDING)
         self.fields["category"].queryset = ExeatCategory.objects.filter(
             is_active=True
         ).order_by("name")
@@ -923,6 +964,8 @@ class StudentRegistrationForm(forms.ModelForm):
         residency = cleaned_data.get("residency")
         dormitory = cleaned_data.get("dormitory")
         room = cleaned_data.get("room")
+        if residency == Student.ResidencyStatus.DAY:
+            self.instance.bed_number = None
         if (
             residency == Student.ResidencyStatus.BOARDING
             and dormitory
@@ -1069,6 +1112,101 @@ class StudentRegistrationForm(forms.ModelForm):
             student.save()
             self.save_m2m()
         return student
+
+
+class HouseBoardingAssignmentForm(forms.ModelForm):
+    bed_number = forms.TypedChoiceField(
+        choices=(),
+        coerce=int,
+        empty_value=None,
+        required=False,
+        label="Bed",
+        widget=forms.Select(attrs={"class": "student-form-control"}),
+    )
+
+    class Meta:
+        model = Student
+        fields = ("dormitory", "room", "bed_number")
+        widgets = {
+            "dormitory": forms.Select(attrs={"class": "student-form-control"}),
+            "room": forms.Select(attrs={"class": "student-form-control"}),
+        }
+
+    def __init__(self, *args, house, **kwargs):
+        super().__init__(*args, **kwargs)
+        dormitories = Dormitory.objects.filter(
+            house=house,
+            gender=DORMITORY_GENDER_BY_STUDENT_GENDER.get(self.instance.gender),
+        ).order_by("name")
+        self.fields["dormitory"].queryset = dormitories
+
+        raw_dorm = (
+            self.data.get("dormitory")
+            if self.is_bound
+            else (self.initial.get("dormitory") or self.instance.dormitory_id)
+        )
+        selected_dormitory_id = _uuid_or_none(raw_dorm)
+        selected_dormitory = dormitories.filter(pk=selected_dormitory_id).first()
+        if selected_dormitory is None:
+            rooms = DormitoryRoom.objects.none()
+        else:
+            rooms = available_dormitory_rooms(
+                selected_dormitory.pk,
+                include_room_id=self.instance.room_id,
+            )
+        self.fields["room"].queryset = rooms
+
+        raw_room = (
+            self.data.get("room")
+            if self.is_bound
+            else (self.initial.get("room") or self.instance.room_id)
+        )
+        selected_room_id = _uuid_or_none(raw_room)
+        selected_room = rooms.filter(pk=selected_room_id).first()
+        bed_choices = [("", "Select a bed")]
+        if selected_room is not None:
+            other_boarders = Student.objects.filter(
+                room=selected_room,
+                residency=Student.ResidencyStatus.BOARDING,
+            ).exclude(status=Student.EnrollmentStatus.COMPLETED)
+            if self.instance.pk:
+                other_boarders = other_boarders.exclude(pk=self.instance.pk)
+            occupied_beds = set(
+                other_boarders.exclude(bed_number__isnull=True).values_list(
+                    "bed_number", flat=True
+                )
+            )
+            places_available = max(
+                selected_room.capacity - other_boarders.count(), 0
+            )
+            free_beds = [
+                number
+                for number in range(1, selected_room.capacity + 1)
+                if number not in occupied_beds
+            ][:places_available]
+            bed_choices.extend(
+                (
+                    number,
+                    format_bed_label(
+                        number, selected_room.capacity, include_slot=True
+                    ),
+                )
+                for number in free_beds
+            )
+            self.fields["bed_number"].required = True
+        self.fields["bed_number"].choices = bed_choices
+
+    def clean(self):
+        cleaned_data = super().clean()
+        dormitory = cleaned_data.get("dormitory")
+        room = cleaned_data.get("room")
+        if (
+            dormitory
+            and dormitory.rooms.exists()
+            and not room
+        ):
+            self.add_error("room", "Select a room in the assigned dormitory.")
+        return cleaned_data
 
 
 class StudentPromotionForm(forms.Form):
@@ -1805,6 +1943,64 @@ class DisputeCaseForm(forms.ModelForm):
                     "roll_call_entry": "This roll-call entry belongs to a different student."
                 }
             )
+        return cleaned
+
+
+class TeacherIncidentReportForm(forms.Form):
+    student = forms.ModelChoiceField(
+        queryset=Student.objects.none(),
+        widget=forms.Select(attrs={"class": _INPUT_CLASS}),
+    )
+    code = forms.ModelChoiceField(
+        queryset=DisciplinaryCode.objects.filter(is_active=True),
+        label="Conduct category",
+        widget=forms.Select(attrs={"class": _INPUT_CLASS}),
+    )
+    description = forms.CharField(
+        widget=forms.Textarea(attrs={"class": _TEXTAREA_CLASS, "rows": 4}),
+    )
+    immediate_action = forms.CharField(
+        max_length=200, required=False,
+        help_text="Describe any immediate safety action only, not a sanction.",
+        widget=forms.TextInput(attrs={"class": _INPUT_CLASS}),
+    )
+
+    def __init__(self, *args, user=None, **kwargs):
+        # The caller must supply its authorized student queryset before validation.
+        super().__init__(*args, **kwargs)
+        self.fields["code"].label_from_instance = lambda code: (
+            f"{code.name} — {code.severity} — "
+            + ((code.default_action or "").strip()
+               if code.severity == DisciplinaryCode.Severity.MINOR and (code.default_action or "").strip()
+               else "Leadership review")
+        )
+
+
+class TeacherIncidentReviewForm(forms.Form):
+    decision = forms.ChoiceField(
+        choices=(
+            (TeacherIncidentReport.Status.RECORDED, "Record official incident"),
+            (TeacherIncidentReport.Status.DISMISSED, "Dismiss report"),
+        ),
+        widget=forms.Select(attrs={"class": _INPUT_CLASS}),
+    )
+    decision_notes = forms.CharField(
+        widget=forms.Textarea(attrs={"class": _TEXTAREA_CLASS, "rows": 4}),
+    )
+    action_taken = forms.CharField(
+        max_length=200, required=False,
+        widget=forms.TextInput(attrs={"class": _INPUT_CLASS}),
+    )
+
+    def clean(self):
+        cleaned = super().clean()
+        if (
+            cleaned.get("decision") == TeacherIncidentReport.Status.RECORDED
+            and not cleaned.get("action_taken")
+        ):
+            raise ValidationError({"action_taken": "Record the disciplinary action taken."})
+        if cleaned.get("decision") == TeacherIncidentReport.Status.DISMISSED:
+            cleaned["action_taken"] = ""
         return cleaned
 
 

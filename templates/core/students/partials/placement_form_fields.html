@@ -1,0 +1,50 @@
+<div id="placement-form-fields" class="space-y-4">
+  {% for field in form %}
+    <div>
+      <div class="flex items-center justify-between mb-1">
+        <label for="{{ field.id_for_label }}" class="block text-sm font-semibold text-slate-700 dark:text-slate-200">
+          {{ field.label }}
+          {% if field.field.required %}<span class="text-rose-500">*</span>{% endif %}
+        </label>
+        {% if field.name == 'bed_number' %}
+          <span class="text-xs text-slate-500 dark:text-slate-400">Odd = Upper bunk · Even = Lower bunk</span>
+        {% endif %}
+      </div>
+      
+      {% if field.name == 'dormitory' %}
+        <select name="{{ field.html_name }}" id="{{ field.id_for_label }}"
+                hx-get="{% url 'core:house_student_assignment' student.pk %}"
+                hx-target="#placement-form-fields"
+                hx-swap="outerHTML"
+                hx-include="[name='dormitory']"
+                class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+          {% for choice_val, choice_label in field.field.choices %}
+            <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == field.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
+          {% endfor %}
+        </select>
+      {% elif field.name == 'room' %}
+        <select name="{{ field.html_name }}" id="{{ field.id_for_label }}"
+                hx-get="{% url 'core:house_student_assignment' student.pk %}"
+                hx-target="#placement-form-fields"
+                hx-swap="outerHTML"
+                hx-include="[name='dormitory'], [name='room']"
+                class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+          {% for choice_val, choice_label in field.field.choices %}
+            <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == field.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
+          {% endfor %}
+        </select>
+      {% elif field.name == 'bed_number' %}
+        <select name="{{ field.html_name }}" id="{{ field.id_for_label }}"
+                class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+          {% for choice_val, choice_label in field.field.choices %}
+            <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == field.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
+          {% endfor %}
+        </select>
+      {% else %}
+        {{ field }}
+      {% endif %}
+
+      {% for error in field.errors %}<p class="mt-1 text-xs text-rose-700 dark:text-rose-400">{{ error }}</p>{% endfor %}
+    </div>
+  {% endfor %}
+</div>

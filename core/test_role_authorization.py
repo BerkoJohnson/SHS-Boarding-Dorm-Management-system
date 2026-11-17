@@ -33,6 +33,7 @@ from core.models import (
     StaffRole,
     Student,
     UserProfile,
+    get_user_profile,
 )
 from core.testing import create_active_calendar
 
@@ -413,6 +414,23 @@ class StudentPhotoAuthorizationTests(TransactionTestCase):
             404,
         )
         allowed.close()
+
+    def test_student_photo_is_accessible_to_gate_officer_across_houses(self):
+        gate_user = User.objects.create_user(
+            username="gate-photo-test", password="password123"
+        )
+        gate_profile = get_user_profile(gate_user)
+        gate_profile.role = StaffRole.GATE_OFFICER
+        gate_profile.save(update_fields=["role"])
+
+        self.client.force_login(gate_user)
+        res1 = self.client.get(reverse("core:student_photo", args=[self.student.pk]))
+        self.assertEqual(res1.status_code, 200)
+        res1.close()
+
+        res2 = self.client.get(reverse("core:student_photo", args=[self.other_student.pk]))
+        self.assertEqual(res2.status_code, 200)
+        res2.close()
 
     def test_private_student_photo_requires_staff_authentication(self):
         response = self.client.get(

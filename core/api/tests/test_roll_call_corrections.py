@@ -1,6 +1,7 @@
 """API coverage for post-closure roll-call corrections."""
 
 import json
+from unittest.mock import patch
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
@@ -84,14 +85,15 @@ class RollCallCorrectionApiTests(TestCase):
         student = (
             self.other_student if username == "other-hm" else self.student
         )
-        response = self._post(
-            username,
-            "/api/v1/roll-call/sessions/",
-            {
-                "session_type": session_type,
-                "dormitory_id": str(student.dormitory_id),
-            },
-        )
+        with patch("core.api.views.roll_call.validate_roll_call_start_time"):
+            response = self._post(
+                username,
+                "/api/v1/roll-call/sessions/",
+                {
+                    "session_type": session_type,
+                    "dormitory_id": str(student.dormitory_id),
+                },
+            )
         self.assertEqual(response.status_code, 201, response.content)
         return response.json()["data"]
 

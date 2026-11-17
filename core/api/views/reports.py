@@ -5,7 +5,11 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 
 from core.api.base import APIError, api_endpoint, paginate, success
-from core.forms import ReportFilterForm
+from core.forms import (
+    REPORTS_WITH_STUDENT_SCOPE,
+    ReportFilterForm,
+    StudentScopeFilterForm,
+)
 from core.models import AcademicTerm, AuditEvent
 from core.permissions import ADMIN_ROLES, REPORT_ROLES, get_house_scope
 
@@ -165,8 +169,21 @@ def export_boarding_kpi(request):
 def boarding_demographics(request):
     from core.services.reports import get_boarding_demographics
 
+    scope_form = StudentScopeFilterForm(request.GET)
+    if not scope_form.is_valid():
+        raise APIError(
+            "validation_error",
+            "Choose all students, boarding students, or day students.",
+            fields={
+                field: [str(error) for error in errors]
+                for field, errors in scope_form.errors.items()
+            },
+        )
     house = get_house_scope(request.api_user)
-    report = get_boarding_demographics(house_id=house.pk if house else None)
+    report = get_boarding_demographics(
+        house_id=house.pk if house else None,
+        student_scope=scope_form.cleaned_data.get("student_scope") or "all",
+    )
     return _paginated_report_response(request, report)
 
 
@@ -206,12 +223,18 @@ def _build_report(request, get_detailed_report):
     filters = _report_filters(request)
     house = get_house_scope(request.api_user)
     term = filters.get("term")
+    report_type = filters.get("report") or "housing"
     report = get_detailed_report(
-        report_type=filters.get("report") or "housing",
+        report_type=report_type,
         house_id=house.pk if house else None,
         date_from=filters.get("date_from"),
         date_to=filters.get("date_to"),
         term_id=term.pk if term else None,
+        student_scope=(
+            filters.get("student_scope") or "all"
+            if report_type in REPORTS_WITH_STUDENT_SCOPE
+            else "all"
+        ),
     )
     report["record_count"] = len(report.get("rows") or ())
     return filters, house, report
@@ -235,6 +258,7 @@ def export_report(request):
                 "academic_term": str(term) if term else "All terms",
                 "date_from": filters.get("date_from"),
                 "date_to": filters.get("date_to"),
+                "student_group": filters.get("student_scope") or "all",
             },
             purpose=request.GET.get("purpose", ""),
         )

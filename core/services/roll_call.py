@@ -3,8 +3,9 @@ Operations and domain service layer for Roll Call muster sessions and attendance
 Handles automated roster generation, active exeat reconciliation, and attendance status workflows.
 """
 
-from datetime import date
+from datetime import date, time
 from typing import Optional, List
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -23,6 +24,34 @@ from core.models import (
     ExeatMovement,
     DisciplinaryRecord,
 )
+
+ROLL_CALL_TIME_WINDOWS = {
+    RollCallSession.SessionType.MORNING: (
+        time(4, 30),
+        time(6, 30),
+        "4:30 AM and 6:30 AM",
+    ),
+    RollCallSession.SessionType.EVENING: (
+        time(17, 0),
+        time(22, 0),
+        "5:00 PM and 10:00 PM",
+    ),
+}
+
+
+def validate_roll_call_start_time(session_type, now=None):
+    """Reject scheduled roll calls outside their school-local start windows."""
+    window = ROLL_CALL_TIME_WINDOWS.get(session_type)
+    if window is None:
+        return
+
+    start, end, display_window = window
+    local_time = timezone.localtime(now or timezone.now()).time()
+    if not start <= local_time <= end:
+        label = dict(RollCallSession.SessionType.choices)[session_type]
+        raise ValidationError(
+            f"{label} can only be started between {display_window} local time."
+        )
 
 
 def _require_roll_call_entitlement():
