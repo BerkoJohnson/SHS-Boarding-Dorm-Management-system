@@ -630,6 +630,35 @@ class CeleryWorkerLifecycleTests(SimpleTestCase):
         mock_activate_public.assert_called_once()
         mock_close_old.assert_called_once()
 
+    @override_settings(TENANCY_ENABLED=True)
+    @patch("django.db.close_old_connections")
+    def test_eager_task_prerun_and_postrun_restore_caller_tenant_schema(
+        self, mock_close_old
+    ):
+        from django_pgschemas.schema import Schema, activate, activate_public, get_current_schema
+        from schoolsystem.celery import (
+            reset_connections_and_schema_on_task_postrun,
+            reset_connections_and_schema_on_task_prerun,
+        )
+
+        eager_task = Mock()
+        eager_task.request.is_eager = True
+        tenant_schema = Schema.create("atebubushs")
+
+        activate(tenant_schema)
+        try:
+            self.assertEqual(get_current_schema().schema_name, "atebubushs")
+
+            reset_connections_and_schema_on_task_prerun(task=eager_task)
+            self.assertEqual(get_current_schema().schema_name, "public")
+
+            reset_connections_and_schema_on_task_postrun(task=eager_task)
+            self.assertEqual(get_current_schema().schema_name, "atebubushs")
+
+            mock_close_old.assert_not_called()
+        finally:
+            activate_public()
+
 
 class SmsServiceNullSchemaTests(SimpleTestCase):
     @override_settings(TENANCY_ENABLED=True)
