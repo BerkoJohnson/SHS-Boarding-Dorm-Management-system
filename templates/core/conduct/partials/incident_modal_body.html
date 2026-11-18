@@ -1,0 +1,151 @@
+{% load static %}
+<div class="p-5 space-y-4">
+    <!-- Modal Header -->
+    <div class="flex items-center justify-between pb-3 border-b border-slate-200">
+        <div>
+            <h2 class="text-sm font-bold text-slate-900 tracking-tight">Record Student Incident</h2>
+            <p class="text-2xs text-slate-500">Log student infraction, severity, and disciplinary sanction</p>
+        </div>
+        <button type="button"
+                @click="createModalOpen = false"
+                class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition"
+                title="Close modal">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+            </svg>
+        </button>
+    </div>
+
+    <!-- Modal Form -->
+    <form id="incident-modal-form"
+          method="post"
+          action="{% url 'core:incident_create' %}?modal=1"
+          hx-post="{% url 'core:incident_create' %}?modal=1"
+          hx-target="#incident-modal-content"
+          hx-swap="innerHTML"
+          class="space-y-4">
+        {% csrf_token %}
+        <input type="hidden" name="student" id="modal_id_student" :value="selectedStudent ? selectedStudent.id : ''">
+
+        {% if form.errors %}
+        <div class="p-3 bg-rose-50 border border-rose-200 rounded-lg text-xs text-rose-800">
+            <div class="font-bold text-rose-900">Please correct the form errors:</div>
+            <ul class="list-disc list-inside mt-1 text-2xs space-y-0.5">
+                {% for field in form %}
+                    {% for error in field.errors %}
+                        <li><strong>{{ field.label }}:</strong> {{ error }}</li>
+                    {% endfor %}
+                {% endfor %}
+                {% for error in form.non_field_errors %}
+                    <li>{{ error }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+        {% endif %}
+
+        <!-- 1. Student Selection -->
+        <div>
+            <label class="block text-2xs font-semibold text-slate-700 mb-1">
+                Student <span class="text-rose-500">*</span>
+            </label>
+            <!-- Search Input -->
+            <div x-show="!selectedStudent" class="relative">
+                <input type="text"
+                       x-model="searchQuery"
+                       name="q"
+                       placeholder="Type student name or admission number..."
+                       hx-get="{% url 'core:student_search' %}"
+                       hx-trigger="input changed delay:250ms"
+                       hx-target="#modal-student-search-results"
+                       class="w-full pl-8 pr-3 py-1.5 bg-slate-50 text-xs rounded-lg border border-slate-200 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-500 transition">
+                <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
+                </svg>
+                <div id="modal-student-search-results" class="relative z-20"></div>
+            </div>
+
+            <!-- Selected Student Pill -->
+            <div x-show="selectedStudent" x-cloak class="p-2.5 bg-slate-50 border border-slate-200 rounded-lg flex items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <div class="w-7 h-7 rounded-full bg-gradient-to-tr from-sky-600 to-brand-600 text-white font-bold flex items-center justify-center text-xs shrink-0"
+                         x-text="selectedStudent ? selectedStudent.name.charAt(0) : 'S'"></div>
+                    <div class="min-w-0">
+                        <div class="font-bold text-slate-900 text-xs truncate" x-text="selectedStudent ? selectedStudent.name : ''"></div>
+                        <div class="text-[10px] text-slate-500 truncate" x-text="selectedStudent ? (selectedStudent.admission_no + ' · ' + selectedStudent.house + ' · ' + selectedStudent.classGroup) : ''"></div>
+                    </div>
+                </div>
+                <button type="button"
+                        @click="clearStudent()"
+                        class="px-2 py-0.5 text-[11px] font-medium text-rose-600 hover:text-rose-800 bg-rose-50 rounded transition shrink-0">
+                    Change
+                </button>
+            </div>
+        </div>
+
+        <!-- Quick Code Selector -->
+        <div>
+            <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">
+                Quick conduct category (click to populate)
+            </label>
+            <div class="flex flex-wrap gap-1 max-h-24 overflow-y-auto p-1 bg-slate-50/70 rounded-lg border border-slate-100">
+                {% for code in disciplinary_codes %}
+                <button type="button"
+                        @click="setQuickTemplate('{{ code.name|escapejs }}', '{{ code.default_action|default:''|escapejs }}', '{{ code.severity|escapejs }}')"
+                        class="px-2 py-0.5 bg-white hover:bg-brand-50 hover:text-brand-700 hover:border-brand-200 border border-slate-200 text-slate-700 rounded text-[11px] font-medium transition cursor-pointer">
+                    {{ code.name }}
+                </button>
+                {% empty %}
+                <span class="text-2xs text-slate-400 p-1">No configured conduct categories.</span>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- Offense & Severity -->
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="sm:col-span-2">
+                <label class="block text-2xs font-semibold text-slate-700 mb-1">
+                    Offense / Infraction <span class="text-rose-500">*</span>
+                </label>
+                {{ form.offense }}
+            </div>
+            <div>
+                <label class="block text-2xs font-semibold text-slate-700 mb-1">
+                    Severity Level <span class="text-rose-500">*</span>
+                </label>
+                {{ form.severity }}
+            </div>
+        </div>
+
+        <!-- Action Taken -->
+        <div>
+            <label class="block text-2xs font-semibold text-slate-700 mb-1">
+                Action Taken / Sanction <span class="text-rose-500">*</span>
+            </label>
+            {{ form.action_taken }}
+        </div>
+
+        <!-- Description -->
+        <div>
+            <label class="block text-2xs font-semibold text-slate-700 mb-1">
+                Description / Notes
+            </label>
+            {{ form.description }}
+        </div>
+
+        <!-- Actions -->
+        <div class="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+            <button type="button"
+                    @click="createModalOpen = false"
+                    class="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 rounded-lg text-xs font-medium transition">
+                Cancel
+            </button>
+            <button type="submit"
+                    class="px-3.5 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition shadow-sm cursor-pointer">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                </svg>
+                <span>Save Incident</span>
+            </button>
+        </div>
+    </form>
+</div>

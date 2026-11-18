@@ -543,6 +543,14 @@ CELERY_BEAT_SCHEDULE = {
         "task": "core.tasks.phase_out_shs3_students",
         "schedule": 24 * 60 * 60.0,
     },
+    "send-daily-boarding-digest": {
+        "task": "core.tasks.send_daily_boarding_digest",
+        "schedule": 24 * 60 * 60.0,
+    },
+    "backup-active-tenants": {
+        "task": "core.tasks.backup_active_tenants",
+        "schedule": 24 * 60 * 60.0,
+    },
 }
 if not BACKGROUND_JOBS_ENABLED:
     # The database scheduler would otherwise load periodic rows left in

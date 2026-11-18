@@ -4,16 +4,75 @@
 
 {% block content %}
 
+<!-- PENDING TEACHER REFERRALS BANNER (when unreviewed teacher incident reports exist) -->
+{% if pending_teacher_reports_count > 0 %}
+<div class="mb-3.5 p-3.5 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-500/30 rounded-xl flex items-center justify-between gap-3 shadow-2xs">
+    <div class="flex items-center gap-3">
+        <div class="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-600 flex items-center justify-center shrink-0 border border-amber-500/30">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
+            </svg>
+        </div>
+        <div>
+            <div class="text-xs font-bold text-amber-900">
+                {{ pending_teacher_reports_count }} Teacher Incident Report{{ pending_teacher_reports_count|pluralize }} Awaiting Review
+            </div>
+            <p class="text-2xs text-amber-700 mt-0.5">
+                Staff have submitted classroom observations that require housemaster evaluation or promotion to conduct records.
+            </p>
+        </div>
+    </div>
+    <a href="{% url 'core:teacher_incident_list' %}"
+       class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold transition shrink-0 shadow-2xs">
+        <span>Review Reports</span>
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+        </svg>
+    </a>
+</div>
+{% endif %}
+
 <!-- TOP INCIDENT STATS STRIP -->
 {% include "core/conduct/partials/conduct_stats.html" %}
 
 
 <!-- DISCIPLINARY REGISTER CARD -->
-<div class="bg-white border border-slate-200/90 rounded-xl shadow-2xs overflow-hidden" 
-     x-data="{ showFilters: {% if active_filters_count %}true{% else %}false{% endif %} }">
+<div class="bg-white border border-slate-200/90 rounded-xl shadow-2xs overflow-hidden mt-3.5" 
+     x-data="{ 
+         showFilters: {% if active_filters_count %}true{% else %}false{% endif %},
+         activePeriod: '{% if period_kind == 'all' and period == 'all' %}all{% elif period_kind == 'current' or not period %}current{% else %}custom{% endif %}',
+         createModalOpen: false,
+         selectedStudent: null,
+         searchQuery: '',
+         selectStudent(id, name, admission_no, house, dorm, classGroup) {
+             this.selectedStudent = { id, name, admission_no, house, dorm, classGroup };
+             this.searchQuery = '';
+             const resultsEl = document.getElementById('modal-student-search-results');
+             if (resultsEl) resultsEl.innerHTML = '';
+         },
+         clearStudent() {
+             this.selectedStudent = null;
+         },
+         setQuickTemplate(text, defaultAction = '', severity = '') {
+             const offenseInput = document.querySelector('#incident-modal-form [name=\'offense\']');
+             const actionInput = document.querySelector('#incident-modal-form [name=\'action_taken\']');
+             const severityInput = document.querySelector('#incident-modal-form [name=\'severity\']');
+             if (offenseInput) {
+                 offenseInput.value = text;
+                 offenseInput.focus();
+             }
+             if (actionInput && defaultAction && !actionInput.value.trim()) {
+                 actionInput.value = defaultAction;
+             }
+             if (severityInput && severity) {
+                 severityInput.value = severity;
+             }
+         }
+     }"
+     @open-create-modal.window="createModalOpen = true">
 
     <!-- TOOLBAR HEADER -->
-    <div class="px-4 py-3.5 border-b border-slate-200/80 flex items-center justify-between">
+    <div class="px-4 py-3.5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
         <div>
             <div class="flex items-center gap-2">
                 <h2 class="font-bold text-slate-900 text-sm tracking-tight">Conduct &amp; Logs</h2>
@@ -26,13 +85,27 @@
             </p>
         </div>
 
-        <a href="{% url 'core:incident_create' %}"
-           class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white font-medium rounded-lg text-xs transition shadow-sm">
-            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
-            </svg>
-            <span>+ Record Incident</span>
-        </a>
+        <div class="flex items-center gap-2">
+            <!-- 1-Click CSV Export Button -->
+            <a href="{% url 'core:conduct_export' %}?{{ request.GET.urlencode }}"
+               class="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-medium rounded-lg text-xs transition shadow-2xs"
+               title="Export currently filtered conduct records to CSV">
+                <svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
+                </svg>
+                <span>Export CSV</span>
+            </a>
+
+            <!-- Record Incident Action (opens in-page modal, with full-page fallback href) -->
+            <button type="button"
+                    @click="createModalOpen = true"
+                    class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white font-medium rounded-lg text-xs transition shadow-sm cursor-pointer">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+                </svg>
+                <span>Record Incident</span>
+            </button>
+        </div>
     </div>
 
     <!-- SEARCH & FILTER CONTROLS BAR -->
@@ -43,9 +116,12 @@
           hx-push-url="true"
           class="p-3 bg-slate-50/80 border-b border-slate-200/80 space-y-3">
 
-        <!-- Search Bar + Filter Toggle Button -->
-        <div class="flex items-center gap-2">
-            <div class="relative flex-1">
+        <input type="hidden" name="severity" id="filter_severity" value="{{ selected_severity }}">
+
+        <!-- Search Bar + Quick Period Scope Pills + Filter Toggle Button -->
+        <div class="flex flex-wrap items-center gap-2">
+            <!-- Search Input -->
+            <div class="relative flex-1 min-w-[240px]">
                 <input type="text"
                        name="q"
                        value="{{ query }}"
@@ -56,6 +132,22 @@
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
                           d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
                 </svg>
+            </div>
+
+            <!-- Quick Period Scope Pills -->
+            <div class="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 shadow-2xs dark:border-slate-700 dark:bg-slate-800">
+                <button type="button"
+                        @click="activePeriod = 'current'; setPeriodFilter('current')"
+                        :class="activePeriod === 'current' ? 'bg-brand-50 text-brand-700 font-semibold dark:bg-brand-900/40 dark:text-brand-300' : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'"
+                        class="px-2.5 py-1 text-2xs font-medium rounded-md transition {% if period_kind == 'current' or not period %}bg-brand-50 text-brand-700 font-semibold dark:bg-brand-900/40 dark:text-brand-300{% else %}text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200{% endif %}">
+                    Current Term
+                </button>
+                <button type="button"
+                        @click="activePeriod = 'all'; setPeriodFilter('all')"
+                        :class="activePeriod === 'all' ? 'bg-brand-50 text-brand-700 font-semibold dark:bg-brand-900/40 dark:text-brand-300' : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'"
+                        class="px-2.5 py-1 text-2xs font-medium rounded-md transition {% if period_kind == 'all' and period == 'all' %}bg-brand-50 text-brand-700 font-semibold dark:bg-brand-900/40 dark:text-brand-300{% else %}text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200{% endif %}">
+                    All Time
+                </button>
             </div>
 
             <!-- Interactive Filters Toggle Button -->
@@ -81,16 +173,18 @@
              x-transition:enter="transition ease-out duration-200"
              x-transition:enter-start="opacity-0 -translate-y-2"
              x-transition:enter-end="opacity-100 translate-y-0"
-             class="pt-2 border-t border-slate-200/70 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+             class="pt-2 border-t border-slate-200/70 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
             
             <!-- Filter: Period (Term / Academic Year) -->
             <div>
                 <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Period</label>
                 <select name="period" 
+                        id="filter_period"
+                        @change="activePeriod = $event.target.value === 'all' ? 'all' : ($event.target.value === 'current' ? 'current' : 'custom')"
                         class="w-full pl-2.5 pr-8 py-1.5 bg-white text-xs font-medium text-slate-700 rounded-lg border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer shadow-2xs">
-                    <option value="all" {% if period_kind == 'all' %}selected{% endif %}>All Time</option>
+                    <option value="all" {% if period_kind == 'all' and period == 'all' %}selected{% endif %}>All Time</option>
                     {% if current_term %}
-                    <option value="current" {% if period_kind == 'current' %}selected{% endif %}>
+                    <option value="current" {% if period_kind == 'current' or not period %}selected{% endif %}>
                         Current Term ({{ current_term.get_term_display }} · {{ current_term.academic_year.name }})
                     </option>
                     {% endif %}
@@ -115,15 +209,26 @@
                 </select>
             </div>
 
-            <!-- Filter: Severity -->
+            <!-- Filter: Status (Active vs Corrected) -->
             <div>
-                <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Severity Level</label>
-                <select name="severity" 
+                <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Record Status</label>
+                <select name="status" 
                         class="w-full pl-2.5 pr-8 py-1.5 bg-white text-xs font-medium text-slate-700 rounded-lg border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer shadow-2xs">
-                    <option value="">All Severity Levels</option>
-                    <option value="Minor" {% if selected_severity == 'Minor' %}selected{% endif %}>Minor Offenses</option>
-                    <option value="Major" {% if selected_severity == 'Major' %}selected{% endif %}>Major Offenses</option>
-                    <option value="Critical" {% if selected_severity == 'Critical' %}selected{% endif %}>Critical Infractions</option>
+                    <option value="">All Records</option>
+                    <option value="active" {% if selected_status == 'active' %}selected{% endif %}>Active (Uncorrected)</option>
+                    <option value="corrected" {% if selected_status == 'corrected' %}selected{% endif %}>Corrected Records</option>
+                </select>
+            </div>
+
+            <!-- Filter: Incident Source / Origin -->
+            <div>
+                <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Incident Origin</label>
+                <select name="source" 
+                        class="w-full pl-2.5 pr-8 py-1.5 bg-white text-xs font-medium text-slate-700 rounded-lg border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer shadow-2xs">
+                    <option value="">All Sources</option>
+                    <option value="roll_call" {% if selected_source == 'roll_call' %}selected{% endif %}>Roll Call Absence</option>
+                    <option value="teacher" {% if selected_source == 'teacher' %}selected{% endif %}>Teacher Referral</option>
+                    <option value="direct" {% if selected_source == 'direct' %}selected{% endif %}>Direct Housemaster Log</option>
                 </select>
             </div>
 
@@ -156,6 +261,38 @@
     <!-- TABLE -->
     <div id="conduct-table">
         {% include "core/conduct/partials/conduct_table.html" %}
+    </div>
+
+    <!-- IN-PAGE RECORD INCIDENT MODAL -->
+    <div x-show="createModalOpen"
+         x-cloak
+         x-transition:enter="ease-out duration-200"
+         x-transition:enter-start="opacity-0"
+         x-transition:enter-end="opacity-100"
+         x-transition:leave="ease-in duration-150"
+         x-transition:leave-start="opacity-100"
+         x-transition:leave-end="opacity-0"
+         class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+        
+        <div @click.outside="createModalOpen = false"
+             x-show="createModalOpen"
+             x-transition:enter="ease-out duration-200"
+             x-transition:enter-start="opacity-0 scale-95"
+             x-transition:enter-end="opacity-100 scale-100"
+             class="relative w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+            <div id="incident-modal-content"
+                 hx-get="{% url 'core:incident_create' %}?modal=1"
+                 hx-trigger="intersect once"
+                 hx-target="this">
+                <div class="p-8 text-center text-slate-400 text-xs">
+                    <svg class="w-5 h-5 mx-auto mb-2 animate-spin text-slate-400" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+                    </svg>
+                    Loading form...
+                </div>
+            </div>
+        </div>
     </div>
 
 </div>
@@ -209,5 +346,24 @@
     </div>
 
 </div>
+
+<script>
+function setSeverityFilter(sev) {
+    const el = document.getElementById('filter_severity');
+    const form = document.getElementById('conduct-filter-form');
+    if (el && form) {
+        el.value = (el.value === sev) ? '' : sev;
+        htmx.trigger(form, 'submit');
+    }
+}
+function setPeriodFilter(p) {
+    const el = document.getElementById('filter_period');
+    const form = document.getElementById('conduct-filter-form');
+    if (el && form) {
+        el.value = p;
+        htmx.trigger(form, 'submit');
+    }
+}
+</script>
 
 {% endblock %}

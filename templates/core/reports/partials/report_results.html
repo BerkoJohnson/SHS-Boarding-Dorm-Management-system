@@ -141,11 +141,11 @@
             {% endif %}
           </tbody>
         </table>
-        {% if report.attention %}
+        {% if report.visible_attention %}
           <div class="border-t border-slate-200 bg-amber-50/40 px-5 py-3.5 dark:border-slate-700 dark:bg-amber-950/20">
             <h3 class="text-[10px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">Needing attention</h3>
             <ul class="mt-2 space-y-2.5">
-              {% for item in report.attention %}
+              {% for item in report.visible_attention %}
                 <li class="flex items-start gap-2.5 text-xs">
                   <span class="mt-0.5 inline-flex shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold {% if item.tone == 'bad' %}bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-200{% else %}bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-200{% endif %}">{{ item.label }}</span>
                   <div class="min-w-0 flex-1">

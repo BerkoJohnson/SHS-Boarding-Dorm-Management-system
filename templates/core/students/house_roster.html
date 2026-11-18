@@ -7,15 +7,34 @@
      x-data="{
        placementModalOpen: false,
        selectedStudentIds: [],
+       getPageCheckboxes(event) {
+         const container = (event && event.target ? event.target.closest('table') : null)
+           || document.getElementById('house-roster-workspace')
+           || (this.$root ? this.$root : document);
+         return Array.from(container.querySelectorAll('input[data-boarder-checkbox]'));
+       },
+       isAllOnPageSelected() {
+         const boxes = this.getPageCheckboxes();
+         if (!boxes.length) return false;
+         return boxes.every(cb => this.selectedStudentIds.includes(cb.value));
+       },
        toggleAllOnPage(event) {
-         const boxes = this.$el.querySelectorAll('input[data-boarder-checkbox]');
-         const pageIds = Array.from(boxes).map(cb => cb.value);
+         const boxes = this.getPageCheckboxes(event);
+         const pageIds = boxes.map(cb => cb.value);
+         if (!pageIds.length) return;
          if (event.target.checked) {
            const merged = new Set([...this.selectedStudentIds, ...pageIds]);
            this.selectedStudentIds = Array.from(merged);
+           boxes.forEach(cb => { cb.checked = true; });
          } else {
            this.selectedStudentIds = this.selectedStudentIds.filter(id => !pageIds.includes(id));
+           boxes.forEach(cb => { cb.checked = false; });
          }
+       },
+       clearSelection() {
+         this.selectedStudentIds = [];
+         const boxes = this.getPageCheckboxes();
+         boxes.forEach(cb => { cb.checked = false; });
        },
        openBulkRoomModal() {
          if (!this.selectedStudentIds.length) return;
@@ -29,7 +48,7 @@
        },
        refreshRosterWorkspace() {
          this.placementModalOpen = false;
-         this.selectedStudentIds = [];
+         this.clearSelection();
          htmx.ajax('GET', window.location.pathname + window.location.search, {
            target: '#house-roster-workspace',
            swap: 'innerHTML'

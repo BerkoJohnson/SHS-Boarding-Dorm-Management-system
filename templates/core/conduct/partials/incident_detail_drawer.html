@@ -122,6 +122,59 @@
         </div>
         {% endif %}
 
+        <!-- Related teacher report -->
+        {% if record.teacher_incident_report %}
+        <div class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-2">
+            <div class="text-[10px] font-semibold uppercase tracking-wider text-emerald-800">Source · Teacher Incident Referral</div>
+            <div class="grid grid-cols-2 gap-3">
+                <div>
+                    <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Reported By</div>
+                    <div class="text-slate-800 font-medium mt-0.5">{{ record.teacher_incident_report.reported_by_name_snapshot|default:record.teacher_incident_report.reported_by.get_full_name|default:"Teacher" }}</div>
+                </div>
+                <div>
+                    <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Report Status</div>
+                    <div class="text-slate-800 font-medium mt-0.5">{{ record.teacher_incident_report.get_status_display }}</div>
+                </div>
+            </div>
+            {% if record.teacher_incident_report.immediate_action %}
+            <div>
+                <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Immediate Classroom Action</div>
+                <div class="text-slate-700 text-2xs mt-0.5">{{ record.teacher_incident_report.immediate_action }}</div>
+            </div>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        <!-- Student Conduct History / Repeat Offender Context -->
+        {% if prior_records %}
+        <div class="rounded-xl border border-slate-200 bg-slate-50/40 p-3.5 space-y-2">
+            <div class="flex items-center justify-between">
+                <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Other Disciplinary Records</div>
+                <span class="text-2xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.2 rounded-full">
+                    {{ prior_records|length }} record{{ prior_records|length|pluralize }}
+                </span>
+            </div>
+            <div class="divide-y divide-slate-100 text-2xs">
+                {% for prior in prior_records %}
+                <div class="py-1.5 flex items-center justify-between gap-2">
+                    <div class="min-w-0">
+                        <div class="font-medium text-slate-900 truncate">{{ prior.offense }}</div>
+                        <div class="text-[10px] text-slate-400">{{ prior.created_at|date:"d M Y" }} · {{ prior.severity }}</div>
+                    </div>
+                    <button type="button"
+                            hx-get="{% url 'core:incident_detail' prior.pk %}"
+                            hx-target="#incident-detail-panel"
+                            hx-swap="innerHTML"
+                            hx-indicator="#incident-detail-loading"
+                            class="text-brand-600 hover:text-brand-800 font-medium text-[11px] shrink-0 cursor-pointer">
+                        View
+                    </button>
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
         <!-- Correction trail -->
         {% if record.is_corrected or record.correction_note %}
         <div class="rounded-xl border border-sky-200 bg-sky-50/60 p-3.5 space-y-2">

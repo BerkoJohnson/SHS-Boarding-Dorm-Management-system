@@ -22,6 +22,7 @@ from .models import (
     ExeatConfirmation,
     ExeatMovement,
     GateScanLog,
+    GateVisitorLog,
     ExeatReconciliation,
     SMSConfiguration,
     SchoolConfiguration,
@@ -396,6 +397,39 @@ class GateScanLogAdmin(admin.ModelAdmin):
 
     def has_change_permission(self, request, obj=None):
         return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(GateVisitorLog)
+class GateVisitorLogAdmin(admin.ModelAdmin):
+    list_display = (
+        "checked_in_at",
+        "visitor_name",
+        "visitor_phone",
+        "relationship",
+        "student",
+        "purpose",
+        "checked_out_at",
+        "gate_station",
+    )
+    list_filter = ("relationship", "gate_station", "checked_in_at", "checked_out_at")
+    search_fields = (
+        "visitor_name",
+        "visitor_phone",
+        "visitor_id_number",
+        "student__full_name",
+        "student__admission_no",
+        "purpose",
+        "host_name",
+    )
+    readonly_fields = (
+        "created_at",
+        "updated_at",
+        "logged_by_name_snapshot",
+        "checked_out_by_name_snapshot",
+    )
 
     def has_delete_permission(self, request, obj=None):
         return False

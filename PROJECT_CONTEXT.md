@@ -6,7 +6,7 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-17
+**Last updated:** 2026-11-18
 
 ## Repository
 
@@ -18,6 +18,36 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - UI uses Django templates, Tailwind CSS, HTMX and Alpine.js where already present.
 - Read `README.md` for developer setup and the project map. `task_plan.md` currently
   tracks Guardian SMS work; keep unrelated task notes out of it.
+
+## Pilot Audit Resolutions & SHS Operational Features (2026-11-17)
+
+- **Audit Issue Resolutions:**
+  - `P-31`: Added colon-namespaced `htmx:after:settle` listeners and mutation observers in `static/js/exeat_approvals.js` to ensure bulk approval buttons and count badges synchronize on both standard and colon-namespaced HTMX events. Unit tested in `static/js/exeat_approvals.test.mjs` (all 21 JS tests passing).
+  - `P-05`: Automated scheduled database backup task `backup_active_tenants` registered in `core/tasks.py`, periodic job runner `core/management/commands/run_periodic_job.py` (`backup-active-tenants`), and `CELERY_BEAT_SCHEDULE` with failure alerts (`SYSTEM_ALERT` notifications for Superusers and Admins).
+  - `P-24`: Implemented 30-second Redis caching for `header_context` badge counts and queries (`header_alerts:{schema}:{user_id}`) in `core/context_processors.py`, alongside cache invalidation helper `invalidate_header_context_cache(user_id=None)`.
+  - `P-49`: Visible amber alert banner displayed on exeat detail (`templates/core/exeats/detail.html`) when pending exeat has no active online guardian consent link or token has expired, with direct CTA to call guardian.
+- **7 Practical Features for Ghanaian Senior High Schools:**
+  1. **Phone-Call / Verbal Guardian Consent:** Housemasters/Admins can record direct telephone consent for exeats via `core/services/guardian_decisions.py:record_guardian_phone_decision` and `exeat_record_guardian_decision_view` (`/exeats/<pk>/guardian-decision/`). Stamps `Exeat.guardian_decision_channel = PHONE_CALL`, snapshot of recording officer, logs `AuditEvent` with `Action.GUARDIAN_DECISION_RECORDED`, invalidates online token, and sends staff notification.
+  2. **Printable Roll-Call Muster Sheet:** `/operations/roll-call/print-sheet/?house=<id>` (`roll_call_print_sheet_view`) generates an A4 printable roster grouped by dormitory and room for power-outage (dumsor) roll calls and physical night lights-out inspections. Boarders on approved active exeats are pre-highlighted in green with pass reference numbers to prevent false-alarm search parties.
+  3. **Printable Gate Transit & Movement Handover Sheet:** `/operations/gate/print-sheet/` (`gate_print_sheet_view`) generates an A4 landscape transit manifest listing all students currently off-campus, expected returns, and departure officers for security guard shift changes.
+  4. **Gate Visitor Register & Visiting-Day Entry/Exit Log:** Added `GateVisitorLog` model (`core/models.py`) with admin registration and views `/operations/gate/visitors/`, `/operations/gate/visitors/<pk>/checkout/`, and `/operations/gate/visitors/print/`. Tracks visitor name, phone, Ghana Card ID, relationship (Parent, Vendor, etc.), purpose, student/host visited, badge number, and gate post with 1-click exit checkout and printable physical logbook.
+  5. **CSSPS Placement List Import Support:** Extended `core/services/student_import.py` with Ghanaian CSSPS column aliases (`beceindexno`, `candidatename`, `boardingstatus`, `placementstatus`, `course`, `sex`), flexible value resolution (`m/f`, `boarder/day`), and optional `auto_admission_from_index=True` checkbox on `/students/import/` (`templates/core/students/import.html`) for new Form 1 enrollments without prior admission numbers.
+  6. **Daily Morning Boarding Digest:** `core/services/daily_digest.py:generate_daily_boarding_digest` compiles daily boarding metrics (total boarders, off-campus, overdue, pending exeats, unplaced students, roll-call follow-ups) into notifications for Housemasters (house-scoped) and Senior Housemasters/Admins (school-wide). Executed via Celery task `send_daily_boarding_digest` and CLI `run_periodic_job send-daily-boarding-digest`.
+  7. **Progressive Web App (PWA) Manifest:** `/manifest.webmanifest` (`pwa_manifest_view`) provides a dynamic web app manifest tailored to the school's configured name and brand color, with `<link rel="manifest">` and mobile meta tags added to `templates/base.html` for home-screen installation on Android and iOS.
+- **Verification:** All 9 tests in `core.test_pilot_features_and_fixes` passed against an isolated test database (`Ran 9 tests in 39.158s - OK`). All 21 JS tests in `npm run test:js` passed. Tailwind CSS bundle compiled cleanly (`npm run build`). `manage.py check` confirmed 0 issues.
+- **Conduct Filter Pill Highlighting & Reports Template Tag Resolutions (2026-11-18):**
+  - **Conduct Quick Scope Toggle (`templates/core/conduct/list.html`):** Connected `Current Term` and `All Time` pills to Alpine.js state (`activePeriod`) with dynamic `:class` bindings and dark mode parity. Clicking either button immediately toggles the active highlight without waiting for an HTMX round-trip, staying synchronized with `#filter_period`.
+  - **Reports Filter Interpolation Bug (`templates/core/reports/partials/report_filter_fields.html`):** Fixed multi-line `{{\n field.label }}` variable tag syntax. Django's default `tag_re` regex does not match newlines inside `{{ ... }}`, which previously caused literal `{{ field.label }}` to be printed above filter inputs.
+  - **Report Navigation Spacing (`templates/core/reports/partials/report_nav.html`):** Ensured standard spacing across all `{% if active_report == '...' %}` comparison tags.
+  - **Reports Table Card Spacing & Dark Mode Parity:** Added `{% if not forloop.first %} mt-4{% endif %}` and `space-y-4` across `boarding_kpi_results.html`, `boarding_kpi.html`, `boarding_demographics_results.html`, and `config_audit_results.html` so consecutive report breakdown tables render as distinct cards with 16px gaps instead of flushing together.
+  - **Awaiting Lists Suppressed from Occupancy Report:** Suppressed redundant unassigned student lists (`Awaiting a room`, `Awaiting a bed`, `Awaiting a dormitory`) from the report attention section (`visible_attention` in `core/views.py:_reports_context`, `report_results.html`, and `print.html`). Operational student assignment workflows remain centered in Houses & Dorms (`/houses/<pk>/roster/`), preventing unpaginated lists of hundreds of students from cluttering institutional reports while preserving structural alerts (`Over capacity`, `Beds unrecorded`).
+  - **Verification:** Django `manage.py check` confirmed 0 issues. All 21 JS tests passed (`npm run test:js`). CSS compiled cleanly with `npm run build`. Verified template rendering test confirms proper label interpolation without raw tags.
+- **Pilot Hardening, Security Fixes & Operational Improvements (2026-11-18):**
+  - **Backup & Digest Semantics:** `backup_active_tenants` (`core/tasks.py`) now invokes `tenant_backup` with `schema=...` and creates failure `StaffNotification` alerts inside each tenant's schema context. `core/services/daily_digest.py` and `core/views.py:gate_print_sheet_view` restrict "currently out / overdue" counts to physically departed passes (`movement__actual_departure__isnull=False` / `reconciliation__outcome=STUDENT_OUT`) while tracking approved passes awaiting departure separately (`1B. Approved Passes Awaiting Gate Departure` in `templates/core/operations/gate_print_sheet.html`).
+  - **Cache Invalidation & Guardian Phone Templates:** Wired `invalidate_header_context_cache` across `core/context_processors.py`, `core/services/guardian_decisions.py`, and `core/views.py` (notification reads, exeat actions/bulk approve/phone consent, gate terminal movements, and room/bed placement). Fixed `detail.html` phone input field name (`phone_number`), removed nonexistent `Student.parent_phone`/`emergency_contact` template lookups across `detail.html`, `approvals_hub.html`, and `student_search_results.html` (using `guardian` and `secondary_guardian` safely), and added inline phone consent drawers to `approvals_hub.html`.
+  - **Security, CSV & Gate Visitor Enhancements:** Enforced `_is_gate_visitor_authorized` and `_safe_next_url` open-redirect validation across all gate visitor and phone-consent endpoints; added CSV formula injection sanitization (`_sanitize_csv_cell`) and `AuditEvent.Action.EXPORT` logging to `conduct_export_view`; kept unchecked-out overnight visitors visible across day boundaries with `Overnight` / `Overstay` badges, bulk checkout (`/operations/gate/visitors/bulk-checkout/`), and `?mode=visitor` HTMX student autocomplete with guardian auto-fill.
+  - **One-Step Room + Auto-Bunk & PWA Offline Readiness:** Added default-on `auto_allocate_beds` sequential bunk assignment in `house_bulk_room_assignment_view` / `bulk_room_modal.html`, generated `192x192` and `512x512` PWA icons (`static/favicons/android-chrome-*.png`), and added `/sw.js` (`pwa_service_worker_view`, registered in `templates/base.html`).
+  - **Verification:** `manage.py check` reported 0 issues; `npm run test:js` passed (21/21); `npm run build` compiled cleanly; `manage.py test core.test_pilot_features_and_fixes core.test_exeat_approvals_hub_roles --settings=shs_scratch7_settings --noinput` passed (`Ran 46 tests in 160.290s - OK`).
 
 ## Boarding Placement & Double Bed (Bunk) Convention
 
@@ -54,13 +84,22 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - **Housing & Boarding Roster Redesign & Simplification (2026-11-17):**
   - **Houses & Dorms Consolidation:** Enrolled house rosters are placed under `/houses/<house_pk>/roster/` (`core:house_roster`) with breadcrumbs (`Houses & Dorms › [House Name] › Boarding Roster`). Admin and Senior Housemaster can view and switch between all houses; Housemasters see only their assigned house in the sidebar and view.
   - **Modal-Based Placement & Bunk Map:** Single-student placement and room bunk allocations render in interactive HTMX modals (`#placement-modal-content`) with clean full-page fallbacks. Supports "Vacate bed" and "Vacate room" actions with two-phase bed swapping in `allocate_room_beds` to prevent unique constraint collisions.
-  - **Bulk Room Assignment:** Housemasters can select multiple boarders via checkboxes and bulk assign them to a dormitory room in a single step with validation against room capacity and gender matching.
+  - **Bulk Room Assignment:** Housemasters can select multiple boarders via checkboxes and bulk assign them to a dormitory room in a single step with validation against room capacity and gender matching. Selection is managed by Alpine.js scoped across table elements with `getPageCheckboxes()`, `:checked="isAllOnPageSelected()"`, and `toggleAllOnPage()`, ensuring header bulk select and "Clear selection" stay synchronized across HTMX swaps and filter states.
   - **Audit Logging:** Every placement modification (single placement, bulk room assignment, bed slot allocation, vacate) logs an `AuditEvent` with `target_type="StudentPlacement"` and full before/after state snapshots without schema alterations.
   - **Bunk Chart & Notice Board Export:** `/houses/<house_pk>/bunk-chart/` generates printable double-decker bunk charts and CSV exports for dormitory notice boards.
   - **Housing Dashboard Simplification:**
     - Campus Dashboard (`/`): Dorm occupancy card accurately distinguishes boarders placed in beds from those awaiting room/bed placement (`{{ housed_boarders }} of {{ total_capacity }} beds occupied ({{ unassigned_placement_count }} need placement)`).
     - Houses & Dorms Overview (`/houses/`): Removed duplicate warning alert; each house card provides a concise 4-metric health summary with a direct `Boarding Roster & Bunks →` CTA, removing cluttered room-by-room drawer listings.
     - House Roster Workspace (`/houses/<pk>/roster/`): Removed redundant 6-card stat bar, simplified status tabs into 4 primary views (`Needs Placement`, `Fully Placed`, `All Students`, `Day Students`) with targeted sub-filter chips, made the Room Occupancy & Bunk Allocation strip collapsible via Alpine.js, and consolidated student details into a streamlined 3-column table.
+
+- **Conduct & Disciplinary Register Redesign (2026-11-17):**
+  - **Toolbar & Actions:** Fixed the double plus CTA to `+ Record Incident`. Added 1-click `Export CSV` endpoint (`/conduct/export/` / `core:conduct_export`) that streams filtered records honoring all active search, severity, status, source, house, and period filters.
+  - **Interactive KPI Tiles:** Converted top 4 stats cards (`Active Incidents`, `Critical Infractions`, `Major Offenses`, `Minor Infractions`) into 1-click filter toggles with ring/border active state styling and instant HTMX reload.
+  - **Pending Teacher Referrals Banner:** Automatically surfaces pending classroom observations from teachers (`TeacherIncidentReport.Status.PENDING`) for eligible reviewers with a direct jump to the review queue.
+  - **Repeat Offender Indicators:** Annotates students with active infractions in the period scope with a `{{ count }}x in term` badge in the table and surfaces their prior disciplinary history in the detail drawer.
+  - **Source Attribution & Origins:** Added incident origin pills (`Roll Call`, `Teacher Referral`, `Direct Log`) in the table and expanded the slide-over detail drawer with teacher referral notes and prior infractions.
+  - **In-Page Incident Creation Modal:** Added an Alpine/HTMX modal (`templates/core/conduct/partials/incident_modal_body.html`) for fast incident logging without leaving the register, preserving `/conduct/new/` as a full-page fallback.
+  - **Verified 2026-11-17:** All 17 tests in `core.tests.ConductViewTests` passed. `manage.py check` reported 0 issues, and `npm run build` rebuilt the Tailwind CSS bundle.
 
 ## Dashboard presentation
 
@@ -215,7 +254,7 @@ Do not use this as a second task plan or copy unrelated task details into it.
 ## Neon production migrations
 
 | File | Existing responsibility / preserve |
-|---|---|
+| --- | --- |
 | `manage.py` | Defaults `migrate_neon` to production settings unless `--settings` is explicitly provided and disables background jobs for that command process because migrations do not need Redis; other command defaults are unchanged. |
 | `core/management/commands/migrate_neon.py` | Production-only migration entry point; requires production settings and the Neon profile, rejects pooled Neon hosts, and runs public plus dynamic tenant migrations when tenancy is enabled. |
 | `core/test_migrate_neon.py` | Tests settings selection, broker-check isolation, and command guards/tenancy dispatch; migrations are mocked and subprocess checks stop before database access, so tests do not connect to Neon. |
@@ -227,7 +266,7 @@ Do not use this as a second task plan or copy unrelated task details into it.
 ## Exeat request workflow
 
 | File | Existing responsibility / preserve |
-|---|---|
+| --- | --- |
 | `templates/core/exeats/create.html` | Create-request form, student search/selection, leave details and approval messaging. UI simplified on 2026-11-05 to one column and one “Submit for approval” action. |
 | `templates/core/exeats/detail.html` | Exeat review and compact printable pass; retain status-dependent actions, consent/audit details, gate records, and print behavior. Approval policy checks are shown only while pending; the slip presents student, leave-plan, and gate-activity sections in that order. |
 | `core/views.py` — `exeat_create_view` | Saves a submitted request as pending, sends request notification, and does not create gate movement at submission. |
@@ -253,6 +292,7 @@ a legacy-POST compatibility case in `core/forms.py`: bound requests that submit
 `exeat_type` without `category` now resolve the matching active category before
 validation. Django check and migration checks are clean; 26 create/night-window
 tests and 20 exeat API lifecycle tests pass.
+
 - `core/services/exeat_policy.py` treats term/semester calendar spans as context,
   not restricted periods; explicit instructional, examination, holiday, and
   other-restriction periods still participate in exeat policy evaluation.
@@ -357,7 +397,8 @@ guardian-SMS page classes then passed on an isolated PostgreSQL test database.
 - `GateScanLog` model (`core.models.GateScanLog`, migration `0069_gatescanlog.py`) tracks all scan events (officer, student, exeat, raw query, scan result, gate station). Repeat scans of completed/returned passes or students with no open pass reveal their last exeat and departure/return status via `get_student_last_exeat_summary`.
 - `templates/core/operations/partials/gate_terminal_body.html` contains the fast scanner, camera viewfinder, live verification card (`gate_verification_card.html`), and recent session scan tray.
 - Header widescreen alignment: Header user menu and quick action cluster uses `ml-auto` in `templates/base.html` so controls dock to the far right on wide displays.
-- Header navigation & alerts: `Gate Movement Log` and `Conduct & Logs` links are hidden from Gate Officers in `templates/components/header_notifications.html` and `templates/components/header_user_menu.html`. The top bar `Gate Movement` quick action button is also hidden for Gate Officers since their primary navigation provides direct workspace links.
+- Header navigation & alerts: `Gate Movement Log` and `Conduct & Logs` links are hidden from Gate Officers in `templates/components/header_notifications.html` and `templates/components/header_user_menu.html`. The top bar `Gate Movement` quick action button has been removed from `templates/base.html` for all roles (including administrators) to keep gate movement actions scoped to the dedicated Gate Officer terminal.
+- Sidebar Access Isolation (2026-11-17): Gate operations sidebar links (`Scan QR`, `Find Student`) are strictly scoped to authenticated Gate Officers (`user_profile.role == 'GATE_OFFICER' and not request.user.is_superuser`). The legacy `Gate Security` link has been removed from sidebar navigation for Administrators, Superadmins, and all other non-gate staff in `templates/base.html`, while preserving direct route authorization.
 - Focused test coverage: `core.test_gate_operations` (10 tests covering header alignment, 3 sidebar links, personal stats, referer redirects, repeat scan revelation, find student read-only restrictions, global search without house scope errors, focused scanner layout, and notification popover link hiding). Gate regression suite: `core.tests.RollCallAndGateTests`, `core.tests.HouseScopedAccessTests`, and `core.tests.HeaderComponentsTests`.
 
 ## Conduct actor-name snapshots
@@ -382,7 +423,7 @@ guardian-SMS page classes then passed on an isolated PostgreSQL test database.
 ## Roll-call session voiding (retention, DECISIONS.md D1)
 
 | File | Existing responsibility / preserve |
-|---|---|
+| --- | --- |
 | `core/models.py` — `RollCallSession.Status` | `In Progress` / `Completed` / `Expired` / `Voided`. `Voided` is a *status*, not a flag, on purpose: the two partial unique constraints are conditioned on `status="In Progress"`, so voiding releases the house/dormitory/date/type slot and a fresh muster can start for it. Report and list filters keyed on an explicit status need no change. |
 | `core/services/roll_call.py` — `void_roll_call_session(session, actor)` | Locks the row, sets `Voided`, writes one `AuditEvent` (`roll_call_session_voided`, before/after status + retained entry count). Idempotent: a second call adds no audit row. Never deletes. |
 | `core/services/roll_call.py` — `_reject_voided` | Called by `update_entry_status`, `complete_roll_call_session`, `mark_all_present`, `resolve_absence_follow_up` so a voided muster cannot be edited or resurrected into reports. Corrections already refuse it (they require `Completed`/`Expired`). |
@@ -392,7 +433,7 @@ guardian-SMS page classes then passed on an isolated PostgreSQL test database.
 | `core/migrations/0051_alter_auditevent_action_alter_rollcallsession_status.py` | Choices-only; `sqlmigrate` reports `-- (no-op)`, so no schema change and no tenant-schema dependency. |
 
 **Verified 2026-11-05** on the shared tree with a private test DB: `core.test_roll_call_session_void`
-+ `core.tests.RollCallAndGateTests` → `Ran 41 tests — FAILED (failures=3)`; the 3 are the recorded
+- `core.tests.RollCallAndGateTests` → `Ran 41 tests — FAILED (failures=3)`; the 3 are the recorded
 pre-existing template failures (corrections sidebar link, gate duty banner, `hx-trigger` regex).
 `core.test_advanced_reports core.test_audit_batch1 core.test_audit_batch2` → `Ran 78 — errors=18`,
 byte-identical to the same run at detached HEAD `0d3dcc9`, so not caused by this change.

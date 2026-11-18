@@ -10,10 +10,10 @@
         <thead>
             <tr class="bg-slate-50/75 border-b border-slate-200 text-slate-500 font-semibold text-2xs uppercase tracking-wider select-none">
                 <th class="w-[24%] px-3 py-2.5">Student & House</th>
-                <th class="w-[18%] px-3 py-2.5">Offense</th>
+                <th class="w-[22%] px-3 py-2.5">Offense & Source</th>
                 <th class="w-[10%] px-3 py-2.5">Severity</th>
-                <th class="w-[22%] px-3 py-2.5">Sanction</th>
-                <th class="w-[18%] px-3 py-2.5">Logged</th>
+                <th class="w-[20%] px-3 py-2.5">Sanction</th>
+                <th class="w-[16%] px-3 py-2.5">Logged</th>
                 <th class="w-[8%] px-3 py-2.5 text-right"></th>
             </tr>
         </thead>
@@ -25,14 +25,22 @@
                 <td class="px-3 py-2.5">
                     <div class="font-medium text-slate-900 flex items-center gap-1.5 min-w-0">
                         {% if can_view_student_records %}
-                        <a href="{% url 'core:student_record' record.student.pk %}" class="truncate hover:text-brand-700">{{ record.student.full_name }}</a>
+                        <a href="{% url 'core:student_record' record.student.pk %}" class="truncate hover:text-brand-700 font-semibold">{{ record.student.full_name }}</a>
                         {% else %}
-                        <span class="truncate">{{ record.student.full_name }}</span>
+                        <span class="truncate font-semibold">{{ record.student.full_name }}</span>
                         {% endif %}
                         {% if record.student.gender == 'male' %}
                             <span class="shrink-0 text-2xs text-blue-500 font-bold">M</span>
                         {% else %}
                             <span class="shrink-0 text-2xs text-pink-500 font-bold">F</span>
+                        {% endif %}
+
+                        <!-- Repeat Offender Indicator Badge -->
+                        {% if record.student_period_infractions > 1 %}
+                        <span class="shrink-0 inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-300"
+                              title="{{ record.student_period_infractions }} active incidents recorded in this period scope">
+                            {{ record.student_period_infractions }}x in term
+                        </span>
                         {% endif %}
                     </div>
                     <div class="text-2xs text-slate-400 flex items-center gap-1.5 mt-0.5">
@@ -50,7 +58,7 @@
                     </div>
                 </td>
 
-                <!-- Offense -->
+                <!-- Offense & Source -->
                 <td class="px-3 py-2.5">
                     <button type="button"
                             hx-get="{% url 'core:incident_detail' record.pk %}"
@@ -58,16 +66,41 @@
                             hx-swap="innerHTML"
                             hx-indicator="#incident-detail-loading"
                             @click="$dispatch('open-incident-detail')"
-                            class="block w-full truncate font-semibold text-slate-900 hover:text-brand-700 transition text-left"
+                            class="block w-full truncate font-semibold text-slate-900 hover:text-brand-700 transition text-left cursor-pointer"
                             title="View full incident: {{ record.offense }}">
                         {{ record.offense }}
                     </button>
-                    {% if record.is_corrected %}
-                    <span class="inline-flex mt-1 rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 border border-sky-200"
-                          title="Corrected {{ record.corrected_at|date:'d M Y H:i' }}">
-                        Corrected
-                    </span>
-                    {% endif %}
+                    
+                    <div class="flex flex-wrap items-center gap-1 mt-1">
+                        <!-- Origin Badge -->
+                        {% if record.roll_call_entry or record.roll_call_follow_up %}
+                            <span class="inline-flex items-center gap-1 rounded bg-purple-50 px-1.5 py-0.5 text-[10px] font-medium text-purple-700 border border-purple-200">
+                                <svg class="w-2.5 h-2.5 text-purple-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/>
+                                </svg>
+                                Roll Call
+                            </span>
+                        {% elif record.teacher_incident_report %}
+                            <span class="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 border border-emerald-200">
+                                <svg class="w-2.5 h-2.5 text-emerald-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/>
+                                </svg>
+                                Teacher Referral
+                            </span>
+                        {% else %}
+                            <span class="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 border border-slate-200">
+                                Direct Log
+                            </span>
+                        {% endif %}
+
+                        {% if record.is_corrected %}
+                        <span class="inline-flex rounded-full bg-sky-50 px-2 py-0.2 text-[10px] font-semibold text-sky-700 border border-sky-200"
+                              title="Corrected {{ record.corrected_at|date:'d M Y H:i' }}">
+                            Corrected
+                        </span>
+                        {% endif %}
+                    </div>
+
                     {% if record.description %}
                     <div class="text-2xs text-slate-400 truncate mt-0.5" title="{{ record.description }}">
                         {{ record.description }}
@@ -170,7 +203,7 @@
                                     hx-swap="innerHTML"
                                     hx-indicator="#incident-detail-loading"
                                     @click="menuOpen = false; $dispatch('open-incident-detail')"
-                                    class="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 hover:text-brand-600 transition text-left">
+                                    class="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 hover:text-brand-600 transition text-left cursor-pointer">
                                 <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/>
@@ -210,13 +243,29 @@
                         </svg>
                     </div>
                     <div class="font-medium text-slate-700 text-sm">No disciplinary records found</div>
-                    <p class="text-2xs text-slate-400 mt-1 max-w-sm mx-auto">
-                        {% if query or selected_severity or selected_house or period_scope_active %}
-                            No incidents match the active search or filters. Try resetting criteria.
+                    <p class="text-2xs text-slate-400 mt-1 max-w-sm mx-auto mb-4">
+                        {% if query or selected_severity or selected_house or selected_status or selected_source or period_scope_active %}
+                            No incidents match the active search or filters. Try resetting your criteria.
                         {% else %}
                             There are currently no conduct infractions or disciplinary records logged.
                         {% endif %}
                     </p>
+                    <div class="flex items-center justify-center gap-2">
+                        {% if query or selected_severity or selected_house or selected_status or selected_source or period_scope_active %}
+                        <a href="{% url 'core:conduct_list' %}"
+                           class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-medium transition">
+                            Reset Filters
+                        </a>
+                        {% endif %}
+                        <button type="button"
+                                @click="$dispatch('open-create-modal')"
+                                class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white rounded-lg text-xs font-semibold transition shadow-sm cursor-pointer">
+                            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+                            </svg>
+                            <span>Record Incident</span>
+                        </button>
+                    </div>
                 </td>
             </tr>
             {% endfor %}

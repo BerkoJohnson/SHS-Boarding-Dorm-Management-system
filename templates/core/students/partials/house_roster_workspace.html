@@ -276,7 +276,7 @@
     </div>
     <div class="flex items-center gap-2">
       <button type="button"
-              @click="selectedStudentIds = []"
+              @click="clearSelection()"
               class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200">
         Clear selection
       </button>
@@ -299,7 +299,9 @@
           {% if can_assign_boarders %}
           <th scope="col" class="w-10 px-4 py-3">
             <input type="checkbox"
+                   data-select-all-checkbox="true"
                    aria-label="Select all boarders on this page"
+                   :checked="isAllOnPageSelected()"
                    @change="toggleAllOnPage($event)"
                    class="h-4 w-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500 dark:border-slate-600 dark:bg-slate-800">
           </th>

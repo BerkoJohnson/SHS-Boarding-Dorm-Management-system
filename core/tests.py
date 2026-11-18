@@ -1264,14 +1264,16 @@ class ConductViewTests(TestCase):
             start_date=timezone.now().date() - timezone.timedelta(days=400),
             end_date=timezone.now().date() - timezone.timedelta(days=40),
         )
-        DisciplinaryRecord.objects.create(
-            student=self.student,
-            offense='Past Term Incident',
-            severity=DisciplinaryRecord.Severity.MAJOR,
-            action_taken='Grounding',
-            logged_by=self.housemaster,
-            academic_term=past_term,
-        )
+        DisciplinaryRecord.objects.bulk_create([
+            DisciplinaryRecord(
+                student=self.student,
+                offense='Past Term Incident',
+                severity=DisciplinaryRecord.Severity.MAJOR,
+                action_taken='Grounding',
+                logged_by=self.housemaster,
+                academic_term=past_term,
+            )
+        ])
 
         # Default scope is all time and surfaces both records.
         default_page = self.client.get('/conduct/')
@@ -1486,6 +1488,97 @@ class ConductViewTests(TestCase):
         self.assertEqual(record.offense, 'Possession of Unauthorized Electronics')
         self.assertEqual(record.severity, DisciplinaryRecord.Severity.MAJOR)
         self.assertEqual(record.academic_term, self.term)
+
+    def test_conduct_list_filters_by_status_and_source(self):
+        """Conduct register filters by active/corrected status and incident source."""
+        # 1. Direct record (active)
+        r1 = DisciplinaryRecord.objects.create(
+            student=self.student,
+            offense='Direct infraction',
+            severity=DisciplinaryRecord.Severity.MINOR,
+            action_taken='Sweeping',
+            logged_by=self.housemaster,
+            academic_term=self.term,
+        )
+        # 2. Corrected record
+        r2 = DisciplinaryRecord.objects.create(
+            student=self.student,
+            offense='Corrected infraction',
+            severity=DisciplinaryRecord.Severity.MAJOR,
+            action_taken='Detention',
+            logged_by=self.housemaster,
+            academic_term=self.term,
+            corrected_at=timezone.now(),
+            correction_note='Corrected on appeal',
+        )
+
+        # Status: active only
+        resp_active = self.client.get('/conduct/?status=active')
+        self.assertContains(resp_active, 'Direct infraction')
+        self.assertNotContains(resp_active, 'Corrected infraction')
+
+        # Status: corrected only
+        resp_corrected = self.client.get('/conduct/?status=corrected')
+        self.assertContains(resp_corrected, 'Corrected infraction')
+        self.assertNotContains(resp_corrected, 'Direct infraction')
+
+        # Source: direct only
+        resp_direct = self.client.get('/conduct/?source=direct')
+        self.assertContains(resp_direct, 'Direct infraction')
+
+    def test_conduct_export_csv_respects_filters(self):
+        """GET /conduct/export/ streams a CSV file with filtered records."""
+        DisciplinaryRecord.objects.create(
+            student=self.student,
+            offense='Exportable Offense',
+            severity=DisciplinaryRecord.Severity.CRITICAL,
+            action_taken='Disciplinary Committee referral',
+            logged_by=self.housemaster,
+            academic_term=self.term,
+        )
+        response = self.client.get('/conduct/export/?severity=Critical')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['Content-Type'], 'text/csv; charset=utf-8')
+        self.assertIn('attachment; filename="conduct_and_logs.csv"', response['Content-Disposition'])
+        content = response.content.decode('utf-8')
+        self.assertIn('Date Logged,Admission No,Student Name', content)
+        self.assertIn('Exportable Offense', content)
+        self.assertIn('Kofi Badu', content)
+        self.assertIn('Critical', content)
+
+    def test_conduct_list_annotates_repeat_offender_counts(self):
+        """Repeat offenders are annotated with their incident count in term."""
+        DisciplinaryRecord.objects.create(
+            student=self.student,
+            offense='Incident One',
+            severity=DisciplinaryRecord.Severity.MINOR,
+            action_taken='Sweeping',
+            logged_by=self.housemaster,
+            academic_term=self.term,
+        )
+        DisciplinaryRecord.objects.create(
+            student=self.student,
+            offense='Incident Two',
+            severity=DisciplinaryRecord.Severity.MAJOR,
+            action_taken='Grounding',
+            logged_by=self.housemaster,
+            academic_term=self.term,
+        )
+        response = self.client.get('/conduct/?period=current')
+        self.assertEqual(response.status_code, 200)
+        # Should render the repeat badge "2x in term"
+        self.assertContains(response, '2x in term')
+
+    def test_incident_create_modal_returns_partial(self):
+        """GET /conduct/new/?modal=1 via HTMX returns the modal body partial."""
+        response = self.client.get(
+            f'/conduct/new/?modal=1&student_id={self.student.id}',
+            HTTP_HX_REQUEST='true',
+            HTTP_HX_TARGET='incident-modal-content',
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTemplateUsed(response, 'core/conduct/partials/incident_modal_body.html')
+        self.assertContains(response, 'Record Student Incident')
 
 
 class HeaderComponentsTests(TestCase):
@@ -2396,14 +2489,16 @@ class RollCallAndGateTests(TestCase):
         self.assertTrue(home_response.context['can_access_roll_call'])
         self.assertTrue(home_response.context['can_access_gate'])
         self.assertContains(home_response, 'Roll Call Sessions')
-        self.assertContains(home_response, 'Gate Security')
+        # Gate Security sidebar link is hidden from administrators and non-gate staff
+        self.assertNotContains(home_response, 'Gate Security')
 
         roll_call_response = self.client.get('/operations/roll-call/')
         gate_response = self.client.get('/operations/gate/')
         self.assertEqual(roll_call_response.status_code, 200)
         self.assertEqual(gate_response.status_code, 200)
         self.assertContains(home_response, 'href="/operations/roll-call/"')
-        self.assertContains(home_response, 'href="/operations/gate/"')
+        self.assertNotContains(home_response, 'href="/operations/gate/"')
+        self.assertNotContains(home_response, '<span>Gate Movement</span>')
         self.assertNotContains(roll_call_response, 'Gate Security & Movement Terminal')
         self.assertNotContains(gate_response, 'Dormitory Roster')
 

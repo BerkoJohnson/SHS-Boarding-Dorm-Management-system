@@ -35,6 +35,11 @@ urlpatterns = [
         name="exeat_action",
     ),
     path(
+        "exeats/<uuid:pk>/guardian-decision/",
+        views.exeat_record_guardian_decision_view,
+        name="exeat_record_guardian_decision",
+    ),
+    path(
         "exeats/<uuid:pk>/confirmation/",
         views.exeat_confirmation_view,
         name="exeat_confirmation",
@@ -144,6 +149,7 @@ urlpatterns = [
         name="student_edit",
     ),
     path("conduct/", views.conduct_list_view, name="conduct_list"),
+    path("conduct/export/", views.conduct_export_view, name="conduct_export"),
     path("conduct/new/", views.incident_create_view, name="incident_create"),
     path(
         "conduct/<uuid:pk>/detail/", views.incident_detail_view, name="incident_detail"
@@ -168,6 +174,11 @@ urlpatterns = [
         "operations/roll-call/new/",
         views.roll_call_create_session_view,
         name="roll_call_create",
+    ),
+    path(
+        "operations/roll-call/print-sheet/",
+        views.roll_call_print_sheet_view,
+        name="roll_call_print_sheet",
     ),
     path(
         "operations/roll-call/<uuid:session_pk>/complete/",
@@ -203,6 +214,31 @@ urlpatterns = [
         "operations/gate/<uuid:exeat_pk>/<str:action>/",
         views.gate_terminal_action_view,
         name="gate_terminal_action",
+    ),
+    path(
+        "operations/gate/print-sheet/",
+        views.gate_print_sheet_view,
+        name="gate_print_sheet",
+    ),
+    path(
+        "operations/gate/visitors/",
+        views.gate_visitors_view,
+        name="gate_visitors",
+    ),
+    path(
+        "operations/gate/visitors/bulk-checkout/",
+        views.gate_visitor_bulk_checkout_view,
+        name="gate_visitor_bulk_checkout",
+    ),
+    path(
+        "operations/gate/visitors/<uuid:pk>/checkout/",
+        views.gate_visitor_checkout_view,
+        name="gate_visitor_checkout",
+    ),
+    path(
+        "operations/gate/visitors/print/",
+        views.gate_visitors_print_view,
+        name="gate_visitors_print",
     ),
     path(
         "operations/gate/verify/", views.gate_verify_pass_view, name="gate_verify_pass"
@@ -348,4 +384,6 @@ urlpatterns = [
         name="student_id_export_download",
     ),
     path("logout/", views.logout_view, name="logout"),
+    path("manifest.webmanifest", views.pwa_manifest_view, name="pwa_manifest"),
+    path("sw.js", views.pwa_service_worker_view, name="pwa_service_worker"),
 ]

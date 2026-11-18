@@ -1787,6 +1787,37 @@ class Exeat(BaseModel):
         blank=True,
         help_text="The decision link stops working at this time.",
     )
+    class GuardianDecisionChannel(models.TextChoices):
+        LINK = "link", "Online SMS link"
+        PHONE_CALL = "phone_call", "Staff phone call"
+
+    guardian_decision_channel = models.CharField(
+        max_length=20,
+        choices=GuardianDecisionChannel.choices,
+        blank=True,
+        default="",
+        help_text="Channel through which guardian consent was recorded.",
+    )
+    guardian_decision_recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="recorded_guardian_decisions",
+        help_text="Staff member who recorded guardian phone consent.",
+    )
+    guardian_decision_recorded_by_name_snapshot = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Historical display name of staff member who recorded phone consent.",
+    )
+    guardian_decision_notes = models.CharField(
+        max_length=280,
+        blank=True,
+        default="",
+        help_text="Optional staff call notes when recording verbal guardian consent.",
+    )
     is_active = models.BooleanField(
         default=False,
         db_index=True,
@@ -2319,6 +2350,90 @@ class GateScanLog(BaseModel):
 
     def __str__(self):
         return f"Scan: {self.raw_query} ({self.get_scan_result_display()}) at {self.created_at:%Y-%m-%d %H:%M}"
+
+
+class GateVisitorLog(BaseModel):
+    """
+    Campus visitor and visiting-day entry/exit tracking at the gate.
+    Logged by Gate Officers with optional student linkage and sign-out timestamps.
+    """
+
+    class Relationship(models.TextChoices):
+        PARENT = "Parent/Guardian", "Parent / Guardian"
+        RELATIVE = "Relative", "Relative / Family"
+        OFFICIAL = "Official/GES", "Official / GES / Inspectorate"
+        VENDOR = "Vendor/Contractor", "Vendor / Contractor / Supplier"
+        ALUMNI = "Old Student/Alumni", "Old Student / Alumni"
+        OTHER = "Other", "Other"
+
+    academic_term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="gate_visitors",
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="gate_visitors",
+        help_text="Student being visited, if applicable.",
+    )
+    visitor_name = models.CharField(max_length=150, help_text="Full name of visitor.")
+    visitor_phone = models.CharField(max_length=30, help_text="Contact phone number.")
+    visitor_id_number = models.CharField(
+        max_length=50, blank=True, default="", help_text="Ghana Card, Voter ID, etc."
+    )
+    relationship = models.CharField(
+        max_length=50, choices=Relationship.choices, default=Relationship.PARENT
+    )
+    purpose = models.CharField(max_length=255, help_text="Reason for campus visit.")
+    host_name = models.CharField(
+        max_length=150, blank=True, default="", help_text="Staff or department hosting the visitor."
+    )
+    badge_number = models.CharField(
+        max_length=30, blank=True, default="", help_text="Visitor pass or badge number issued."
+    )
+    checked_in_at = models.DateTimeField(default=timezone.now)
+    checked_out_at = models.DateTimeField(null=True, blank=True)
+    logged_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="logged_gate_visitors",
+    )
+    logged_by_name_snapshot = models.CharField(max_length=255, blank=True, default="")
+    checked_out_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="checked_out_gate_visitors",
+    )
+    checked_out_by_name_snapshot = models.CharField(max_length=255, blank=True, default="")
+    gate_station = models.CharField(max_length=100, default="Main Gate")
+    notes = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["-checked_in_at"]
+        verbose_name = "Gate Visitor Log"
+        verbose_name_plural = "Gate Visitor Logs"
+        indexes = [
+            models.Index(fields=["-checked_in_at"]),
+            models.Index(fields=["student", "-checked_in_at"]),
+            models.Index(fields=["checked_out_at"]),
+        ]
+
+    def __str__(self):
+        status = "On Campus" if not self.checked_out_at else "Departed"
+        return f"Visitor: {self.visitor_name} ({self.relationship}) - {status}"
+
+    @property
+    def is_on_campus(self):
+        return self.checked_out_at is None
 
 
 class MovementConcernReport(BaseModel):
@@ -2903,6 +3018,8 @@ class StaffNotification(BaseModel):
         DISPUTE = "dispute", "Dispute"
         SMS_ALERT = "sms_alert", "SMS delivery alert"
         EMERGENCY_BROADCAST = "emergency_broadcast", "Emergency guardian broadcast"
+        DAILY_DIGEST = "daily_digest", "Daily boarding digest"
+        SYSTEM_ALERT = "system_alert", "System alert"
         GENERAL = "general", "General"
 
     user = models.ForeignKey(
@@ -3384,6 +3501,10 @@ class AuditEvent(models.Model):
         EXEAT_POLICY_EVALUATED = "exeat_policy_evaluated", "Exeat policy evaluated"
         EXEAT_POLICY_OVERRIDE = "exeat_policy_override", "Exeat policy override granted"
         EMERGENCY_OVERRIDE = "emergency_override", "Emergency override used"
+        GUARDIAN_DECISION_RECORDED = (
+            "guardian_decision_recorded",
+            "Guardian decision recorded by staff",
+        )
         EXEAT_REVIEW_DECIDED = "exeat_review_decided", "Exeat review decided"
         GATE_DUTY_CHANGED = "gate_duty_changed", "Gate duty assignment changed"
         LATE_RETURN_OPENED = "late_return_opened", "Late-return incident opened"

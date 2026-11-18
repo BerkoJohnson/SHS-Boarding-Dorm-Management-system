@@ -49,11 +49,19 @@ COLUMN_ALIASES = {
     "dob": "date_of_birth",
     "programme": "programme",
     "program": "programme",
+    "course": "programme",
+    "courseofstudy": "programme",
     "class": "class_group",
     "classgroup": "class_group",
     "form": "class_group",
+    "track": "class_group",
+    "trackname": "class_group",
     "residency": "residency",
     "residencystatus": "residency",
+    "boardingstatus": "residency",
+    "boardingstatuscssps": "residency",
+    "placementstatus": "residency",
+    "boarderday": "residency",
     "house": "house",
     "boardinghouse": "house",
     "dormitory": "dormitory",
@@ -63,6 +71,15 @@ COLUMN_ALIASES = {
     "roomname": "room",
     "status": "status",
     "enrollmentstatus": "status",
+    "beceindexno": "index_number",
+    "beceindexnumber": "index_number",
+    "beceindex": "index_number",
+    "jhsindexno": "index_number",
+    "jhsindexnumber": "index_number",
+    "candidatename": "full_name",
+    "candidatesname": "full_name",
+    "student": "full_name",
+    "sex": "gender",
     "guardianname": "guardian_name",
     "parentname": "guardian_name",
     "guardianphone": "guardian_phone",
@@ -231,7 +248,19 @@ def _parse_date(value, location, errors):
 def _choice_value(value, choices, field, location, errors, default=""):
     if not value:
         return default
-    normalized = value.casefold()
+    normalized = value.casefold().strip()
+    # Normalize common abbreviations from GES / CSSPS placement lists
+    if field == "gender":
+        if normalized in {"m", "male", "boy"}:
+            return Student.Gender.MALE
+        if normalized in {"f", "female", "girl"}:
+            return Student.Gender.FEMALE
+    elif field == "residency":
+        if normalized in {"b", "boarder", "boarding", "boarding student"}:
+            return Student.ResidencyStatus.BOARDING
+        if normalized in {"d", "day", "day student"}:
+            return Student.ResidencyStatus.DAY
+
     for choice_value, label in choices:
         if normalized in {str(choice_value).casefold(), str(label).casefold()}:
             return choice_value
@@ -257,7 +286,9 @@ def _balanced_dormitory(dormitories, occupancy, limits):
     return tied[0] if len(tied) == 1 else random.choice(tied)
 
 
-def validate_student_roster(uploaded_file, progress_callback=None):
+def validate_student_roster(
+    uploaded_file, progress_callback=None, auto_admission_from_index=False
+):
     """Validate a complete CSV/XLSX roster without creating records."""
     from tenancy.entitlements import feature_enabled
 
@@ -302,7 +333,12 @@ def validate_student_roster(uploaded_file, progress_callback=None):
             available = {
                 COLUMN_ALIASES.get(_normalized_header(header)) for header in headers
             }
-            missing = REQUIRED_COLUMNS - available
+            required_cols = (
+                REQUIRED_COLUMNS - {"admission_no"}
+                if auto_admission_from_index
+                else REQUIRED_COLUMNS
+            )
+            missing = required_cols - available
             if missing:
                 errors.append(
                     f"{sheet_name}: missing required columns: "
@@ -443,6 +479,9 @@ def validate_student_roster(uploaded_file, progress_callback=None):
         row_error_count = len(errors)
         admission_no = row.get("admission_no", "").strip()
         index_number = row.get("index_number", "").strip()
+        if not admission_no and auto_admission_from_index and index_number:
+            admission_no = index_number
+            row["admission_no"] = admission_no
         for value, seen, existing, label in (
             (
                 admission_no,
@@ -1147,11 +1186,14 @@ def commit_student_roster(validation, progress_callback=None):
     return len(staged), []
 
 
-def import_student_roster(uploaded_file, progress_callback=None):
+def import_student_roster(
+    uploaded_file, progress_callback=None, auto_admission_from_index=False
+):
     """Validate a complete roster, then create it atomically."""
     validation = validate_student_roster(
         uploaded_file,
         progress_callback=progress_callback,
+        auto_admission_from_index=auto_admission_from_index,
     )
     if validation.errors:
         return 0, validation.errors

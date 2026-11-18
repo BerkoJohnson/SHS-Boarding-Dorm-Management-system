@@ -96,6 +96,14 @@
         </select>
         {% for error in form.room.errors %}<p class="mt-1 text-xs text-rose-700 dark:text-rose-400">{{ error }}</p>{% endfor %}
       </div>
+
+      <label class="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs cursor-pointer dark:border-slate-700 dark:bg-slate-900/50">
+        <input type="checkbox" name="auto_allocate_beds" value="1" checked class="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+        <span>
+          <strong class="font-semibold text-slate-800 dark:text-slate-100">Automatically assign vacant bunk beds</strong>
+          <span class="block text-[11px] text-slate-500 dark:text-slate-400">Sequentially allocates available Upper &amp; Lower double-decker bunk slots in the selected room.</span>
+        </span>
+      </label>
     </div>
 
     <div class="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-700">

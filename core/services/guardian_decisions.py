@@ -24,7 +24,7 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
-from core.models import Exeat, StaffNotification, UserProfile
+from core.models import AuditEvent, Exeat, StaffNotification, UserProfile
 from core.services.sms import normalize_phone_number
 
 logger = logging.getLogger(__name__)
@@ -224,6 +224,7 @@ def record_guardian_decision(exeat, decision, *, phone_number=None):
 
     exeat.guardian_decision = decision
     exeat.guardian_decided_at = timezone.now()
+    exeat.guardian_decision_channel = Exeat.GuardianDecisionChannel.LINK
     exeat.guardian_decision_token_hash = ""
     if phone_number:
         exeat.guardian_decision_phone = phone_number
@@ -232,12 +233,97 @@ def record_guardian_decision(exeat, decision, *, phone_number=None):
         update_fields=[
             "guardian_decision",
             "guardian_decided_at",
+            "guardian_decision_channel",
             "guardian_decision_token_hash",
             "guardian_decision_phone",
             "guardian_decision_expires_at",
             "updated_at",
         ]
     )
+    _notify_staff_of_guardian_decision(exeat, decision)
+    return exeat
+
+
+@transaction.atomic
+def record_guardian_phone_decision(
+    exeat,
+    decision,
+    *,
+    actor,
+    phone_number="",
+    notes="",
+):
+    """
+    Store guardian consent received verbally by phone call.
+    Staff member (Housemaster/Admin) records this directly from the approvals or detail view.
+    """
+    if decision not in Exeat.GuardianDecision.values:
+        raise GuardianDecisionError("Choose consent or decline consent.")
+    exeat = Exeat.objects.select_for_update().get(pk=exeat.pk)
+    if exeat.status != Exeat.Status.PENDING:
+        raise GuardianDecisionError(
+            "This request has already been decided by the school."
+        )
+    if exeat.guardian_decision:
+        raise GuardianDecisionError("This request has already been answered.")
+
+    now = timezone.now()
+    actor_name = ""
+    if actor:
+        profile = getattr(actor, "profile", None)
+        actor_name = actor.get_full_name() or actor.username
+
+    resolved_phone = phone_number.strip() or _guardian_phone(exeat)
+
+    exeat.guardian_decision = decision
+    exeat.guardian_decided_at = now
+    exeat.guardian_decision_channel = Exeat.GuardianDecisionChannel.PHONE_CALL
+    exeat.guardian_decision_recorded_by = actor
+    exeat.guardian_decision_recorded_by_name_snapshot = actor_name
+    exeat.guardian_decision_phone = resolved_phone
+    exeat.guardian_decision_notes = notes.strip()
+    # Invalidate any live online decision token so old SMS links cannot overwrite this decision
+    exeat.guardian_decision_token_hash = ""
+    exeat.guardian_decision_expires_at = None
+    exeat.save(
+        update_fields=[
+            "guardian_decision",
+            "guardian_decided_at",
+            "guardian_decision_channel",
+            "guardian_decision_recorded_by",
+            "guardian_decision_recorded_by_name_snapshot",
+            "guardian_decision_phone",
+            "guardian_decision_notes",
+            "guardian_decision_token_hash",
+            "guardian_decision_expires_at",
+            "updated_at",
+        ]
+    )
+
+    student_name = exeat.student.full_name if exeat.student else "Student"
+    decision_label = exeat.get_guardian_decision_display()
+    detail_parts = [
+        f"Guardian decision recorded by staff via phone call: {decision_label}.",
+        f"Contact: {resolved_phone or 'Not recorded'}.",
+    ]
+    if notes.strip():
+        detail_parts.append(f"Notes: {notes.strip()}")
+
+    AuditEvent.record(
+        action=AuditEvent.Action.GUARDIAN_DECISION_RECORDED,
+        actor=actor,
+        target_type="Exeat",
+        target_id=str(exeat.pk),
+        summary=f"Guardian decision recorded by staff via phone call: {decision_label}.",
+        metadata={
+            "channel": "phone_call",
+            "decision": decision,
+            "phone": resolved_phone,
+            "notes": notes.strip(),
+            "actor_name": actor_name,
+        },
+    )
+
     _notify_staff_of_guardian_decision(exeat, decision)
     return exeat
 
@@ -298,6 +384,10 @@ def _notify_staff_of_guardian_decision(exeat, decision):
                 for user in unique_users
             ]
         )
+        from core.context_processors import invalidate_header_context_cache
+
+        for user in unique_users:
+            invalidate_header_context_cache(user.pk)
     except Exception:
         logger.warning(
             "Could not notify staff about the guardian decision on exeat %s",

@@ -156,11 +156,11 @@
           </tr>
         </tbody>
       </table>
-      {% if report.attention %}
+      {% if report.visible_attention %}
         <div class="attention">
           <h2>Needing attention</h2>
           <ul>
-            {% for item in report.attention %}
+            {% for item in report.visible_attention %}
               <li>
                 <strong>{{ item.label }}:</strong> {{ item.detail }}
                 {% if item.students %}

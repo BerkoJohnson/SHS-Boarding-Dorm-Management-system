@@ -562,6 +562,82 @@ def _cleanup_expired_student_id_exports_for_current_tenant() -> int:
 
 
 @shared_task
+def send_daily_boarding_digest(tenant_schema: str | None = None) -> int:
+    """Generate daily morning boarding digest for staff."""
+    return _run_for_each_tenant(
+        send_daily_boarding_digest,
+        tenant_schema,
+        _send_daily_boarding_digest_for_current_tenant,
+    )
+
+
+def _send_daily_boarding_digest_for_current_tenant() -> int:
+    from core.services.daily_digest import generate_daily_boarding_digest
+
+    return generate_daily_boarding_digest()
+
+
+@shared_task
+def backup_active_tenants() -> int:
+    """Run scheduled database backups for active schools."""
+    from django.core.management import call_command
+    from core.models import StaffNotification, UserProfile, StaffRole
+
+    errors = []
+    if getattr(settings, "TENANCY_ENABLED", False):
+        from tenancy.models import Tenant
+
+        tenants = list(Tenant.objects.filter(is_active=True))
+        for tenant in tenants:
+            try:
+                call_command("tenant_backup", schema=tenant.schema_name, verbosity=0)
+            except Exception as e:
+                logger.exception(
+                    "Scheduled backup failed for tenant %s", tenant.schema_name
+                )
+                errors.append((tenant, f"{tenant.name} ({tenant.schema_name}): {e}"))
+    else:
+        logger.info("Single school scheduled backup checkpoint")
+
+    if errors:
+        if getattr(settings, "TENANCY_ENABLED", False):
+            for tenant, err_msg in errors:
+                try:
+                    with tenant:
+                        admin_profiles = UserProfile.objects.filter(
+                            user__is_active=True, role=StaffRole.ADMIN
+                        ).select_related("user")
+                        for profile in admin_profiles:
+                            StaffNotification.objects.create(
+                                user=profile.user,
+                                kind=StaffNotification.Kind.SYSTEM_ALERT,
+                                title="Scheduled Backup Alert",
+                                message=f"Backup completed with errors: {err_msg[:450]}",
+                            )
+                except Exception:
+                    logger.exception(
+                        "Failed to dispatch backup alert notification for tenant %s",
+                        tenant.schema_name,
+                    )
+        else:
+            try:
+                admin_profiles = UserProfile.objects.filter(
+                    user__is_active=True, role=StaffRole.ADMIN
+                ).select_related("user")
+                err_summary = "; ".join(msg for _, msg in errors)[:450]
+                for profile in admin_profiles:
+                    StaffNotification.objects.create(
+                        user=profile.user,
+                        kind=StaffNotification.Kind.SYSTEM_ALERT,
+                        title="Scheduled Backup Alert",
+                        message=f"Backup completed with errors: {err_summary}",
+                    )
+            except Exception:
+                logger.exception("Failed to dispatch backup alert notification")
+    return len(errors)
+
+
+@shared_task
 @_with_tenant_schema
 def generate_student_id_export(
     export_id: str,

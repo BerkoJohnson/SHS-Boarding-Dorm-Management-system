@@ -12,6 +12,8 @@ PERIODIC_JOBS = {
     "cleanup-expired-student-id-exports": "cleanup_expired_student_id_exports",
     "send-scheduled-report-emails": "send_scheduled_report_emails",
     "phase-out-shs3-students-after-academic-year": "phase_out_shs3_students",
+    "send-daily-boarding-digest": "send_daily_boarding_digest",
+    "backup-active-tenants": "backup_active_tenants",
 }
 
 

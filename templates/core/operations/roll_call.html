@@ -33,6 +33,15 @@
         <span>Manage Roll Call Staff</span>
       </a>
       {% endif %}
+      <a href="{% url 'core:roll_call_print_sheet' %}{% if current_session and current_session.house_id %}?house={{ current_session.house_id }}{% elif selected_house_id %}?house={{ selected_house_id }}{% endif %}"
+         target="_blank"
+         title="Print A4 roll-call muster sheet for paper roll call"
+         class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-50">
+        <svg class="h-3.5 w-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/>
+        </svg>
+        <span>Print Muster Sheet</span>
+      </a>
       <button type="button"
               @click="isNewSessionOpen = true"
               class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white font-medium rounded-lg text-xs transition shadow-xs">

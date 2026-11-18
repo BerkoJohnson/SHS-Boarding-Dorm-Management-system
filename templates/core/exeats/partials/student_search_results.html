@@ -48,11 +48,17 @@
         </div>
 
         <div>
-            {% if is_gate_lookup %}
+            {% if is_visitor_lookup %}
+            <button type="button"
+                    @click="selectVisitorStudent('{{ s.id }}', '{{ s.full_name|escapejs }}', '{{ s.admission_no|escapejs }}', '{% if s.house %}{{ s.house.name|escapejs }}{% endif %}', '{% if s.guardian %}{{ s.guardian.full_name|escapejs }}{% elif s.secondary_guardian %}{{ s.secondary_guardian.full_name|escapejs }}{% endif %}', '{% if s.guardian and s.guardian.phone_number %}{{ s.guardian.phone_number|escapejs }}{% elif s.secondary_guardian and s.secondary_guardian.phone_number %}{{ s.secondary_guardian.phone_number|escapejs }}{% endif %}')"
+                    class="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded text-2xs font-semibold transition shadow-xs">
+                Select
+            </button>
+            {% elif is_gate_lookup %}
             <span class="inline-flex items-center px-2 py-1 rounded-full bg-slate-100 text-slate-600 text-[10px] font-semibold border border-slate-200">View-only</span>
             {% elif s.residency == 'Boarding' %}
             <button type="button"
-                    @click="selectStudent('{{ s.id }}', '{{ s.full_name|escapejs }}', '{{ s.admission_no|escapejs }}', '{{ s.house.name|escapejs }}', '{{ s.dormitory.name|escapejs }}', '{{ s.class_group.name|escapejs }}', '{{ s.gender }}', '{{ s.guardian.full_name|default:''|escapejs }}', '{{ s.guardian.phone_number|default:''|escapejs }}')"
+                    @click="selectStudent('{{ s.id }}', '{{ s.full_name|escapejs }}', '{{ s.admission_no|escapejs }}', '{% if s.house %}{{ s.house.name|escapejs }}{% endif %}', '{% if s.dormitory %}{{ s.dormitory.name|escapejs }}{% endif %}', '{% if s.class_group %}{{ s.class_group.name|escapejs }}{% endif %}', '{{ s.gender }}', '{% if s.guardian %}{{ s.guardian.full_name|escapejs }}{% endif %}', '{% if s.guardian %}{{ s.guardian.phone_number|escapejs }}{% endif %}')"
                     class="px-2.5 py-1 bg-brand-600 hover:bg-brand-700 text-white rounded text-2xs font-medium transition shadow-xs">
                 Select
             </button>

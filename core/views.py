@@ -26,7 +26,19 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.db import DatabaseError, IntegrityError, connection, transaction
-from django.db.models import BooleanField, Count, F, Prefetch, Q, Sum, Value
+from django.db.models import (
+    BooleanField,
+    Count,
+    F,
+    IntegerField,
+    OuterRef,
+    Prefetch,
+    Q,
+    Subquery,
+    Sum,
+    Value,
+)
+from django.db.models.functions import Coalesce
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
@@ -76,6 +88,7 @@ from .models import (
     ClassGroup,
     DisciplinaryRecord,
     DisciplinaryCode,
+    TeacherIncidentReport,
     AcademicYear,
     AcademicTerm,
     HouseMaster,
@@ -264,6 +277,7 @@ from .services.occupancy import (
     active_students,
     format_bed_label,
 )
+from .context_processors import invalidate_header_context_cache
 from .services.placement import (
     _placement_snapshot,
     allocate_room_beds,
@@ -271,6 +285,7 @@ from .services.placement import (
     build_room_bunk_layout,
     record_placement_audit,
 )
+from .services.report_export import _safe_csv_value
 from .tasks import generate_student_id_export
 from .throttling import RateLimitUnavailable, client_ip, is_rate_limited
 
@@ -929,6 +944,7 @@ def exeat_bulk_approve_view(request):
         msg += f" {errors} request(s) could not be approved because validation failed or an active pass already exists."
 
     if count > 0:
+        invalidate_header_context_cache(request.user, request=request)
         messages.success(request, msg)
     else:
         messages.warning(request, msg)
@@ -981,6 +997,7 @@ def exeat_approvals_hub_view(request):
         "student__dormitory",
         "student__class_group",
         "student__guardian",
+        "student__secondary_guardian",
         "academic_term",
         "created_by",
     )
@@ -1956,10 +1973,56 @@ def house_bulk_room_assignment_view(request, house_pk):
                 except ValidationError as error:
                     form.add_error(None, " ".join(error.messages))
                 else:
-                    toast_msg = (
-                        f"Assigned {len(updated)} boarder(s) to {room.dormitory.name} · {room.name}. "
-                        "You can now allocate their beds individually or dually."
-                    )
+                    auto_allocated_count = 0
+                    if request.POST.get("auto_allocate_beds") == "1":
+                        room_boarders = list(
+                            active_boarders()
+                            .filter(house=house, room=room)
+                            .order_by("full_name", "admission_no")
+                        )
+                        occupied_slots = {
+                            s.bed_number
+                            for s in room_boarders
+                            if s.bed_number is not None
+                        }
+                        free_slots = [
+                            slot
+                            for slot in range(1, room.capacity + 1)
+                            if slot not in occupied_slots
+                        ]
+                        updated_ids = {s.pk for s in updated}
+                        unbedded = [
+                            s
+                            for s in room_boarders
+                            if s.pk in updated_ids and s.bed_number is None
+                        ]
+                        auto_map = {
+                            str(student.pk): slot
+                            for student, slot in zip(unbedded, free_slots)
+                        }
+                        if auto_map:
+                            try:
+                                allocate_room_beds(
+                                    room,
+                                    auto_map,
+                                    house=house,
+                                    actor=request.user,
+                                )
+                                auto_allocated_count = len(auto_map)
+                            except ValidationError:
+                                auto_allocated_count = 0
+
+                    invalidate_header_context_cache(request.user, request=request)
+                    if auto_allocated_count:
+                        toast_msg = (
+                            f"Assigned {len(updated)} boarder(s) to {room.dormitory.name} · {room.name} "
+                            f"and auto-allocated {auto_allocated_count} bunk bed(s)."
+                        )
+                    else:
+                        toast_msg = (
+                            f"Assigned {len(updated)} boarder(s) to {room.dormitory.name} · {room.name}. "
+                            "You can now allocate their beds individually or dually."
+                        )
                     if is_htmx:
                         response = HttpResponse(status=204)
                         response["HX-Trigger"] = json.dumps(
@@ -2075,6 +2138,7 @@ def house_room_bed_allocation_view(request, house_pk, room_pk):
                 " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
             )
         else:
+            invalidate_header_context_cache(request.user, request=request)
             if is_htmx:
                 response = HttpResponse(status=204)
                 response["HX-Trigger"] = json.dumps(
@@ -2483,8 +2547,14 @@ def student_roster_import_view(request):
     is_json_request = request.headers.get(
         "x-requested-with"
     ) == "XMLHttpRequest" and "application/json" in request.headers.get("accept", "")
+    auto_admission_from_index = request.POST.get("auto_admission_from_index") in {
+        "on", "1", "true", "True"
+    }
     if request.method == "POST" and form.is_valid():
-        preview = validate_student_roster(form.cleaned_data["roster_file"])
+        preview = validate_student_roster(
+            form.cleaned_data["roster_file"],
+            auto_admission_from_index=auto_admission_from_index,
+        )
         errors = preview.errors
         if request.POST.get("intent", "import") == "import" and preview.is_valid:
             imported_count, errors = commit_student_roster(preview)
@@ -2543,6 +2613,7 @@ def student_roster_import_view(request):
             "omitted_error_count": max(error_count - 200, 0),
             "imported_count": imported_count,
             "preview": preview,
+            "auto_admission_from_index": auto_admission_from_index,
         },
     )
 
@@ -2912,19 +2983,19 @@ def permission_denied_view(request, exception=None):
 
 
 @login_required
-@role_required(*CONDUCT_ROLES)
-def conduct_list_view(request):
+def _get_conduct_filtered_queryset(request):
     """
-    Displays disciplinary records with search filtering, severity breakdowns,
-    and HTMX live partial reload.
+    Builds the filtered DisciplinaryRecord queryset based on request GET parameters:
+    q, severity, house, period, status, and source.
     """
     query = request.GET.get("q", "").strip()
     severity = request.GET.get("severity", "").strip()
+    status = request.GET.get("status", "").strip().lower()  # all, active, corrected
+    source = request.GET.get("source", "").strip().lower()  # all, roll_call, teacher, direct
     house_id = parse_uuid_parameter(request.GET.get("house"), "house")
     if isinstance(house_id, HttpResponse):
-        return house_id
+        house_id = None
     period = request.GET.get("period", "").strip()
-    house_scope = get_house_scope(request.user)
 
     records_qs = (
         DisciplinaryRecord.objects.select_related(
@@ -2933,9 +3004,14 @@ def conduct_list_view(request):
             "student__dormitory",
             "student__class_group",
             "academic_term",
+            "academic_term__academic_year",
             "logged_by",
             "corrected_by",
             "roll_call_entry",
+            "roll_call_entry__session",
+            "roll_call_follow_up",
+            "teacher_incident_report",
+            "teacher_incident_report__reported_by",
         )
         .all()
         .order_by("-created_at")
@@ -2957,12 +3033,31 @@ def conduct_list_view(request):
     if severity:
         records_qs = records_qs.filter(severity=severity)
 
-    # 3. House Filter
+    # 3. Status Filter (active vs corrected)
+    if status == "active":
+        records_qs = records_qs.filter(corrected_at__isnull=True)
+    elif status == "corrected":
+        records_qs = records_qs.filter(corrected_at__isnull=False)
+
+    # 4. Source Filter
+    if source == "roll_call":
+        records_qs = records_qs.filter(
+            Q(roll_call_entry__isnull=False) | Q(roll_call_follow_up__isnull=False)
+        )
+    elif source == "teacher":
+        records_qs = records_qs.filter(teacher_incident_report__isnull=False)
+    elif source == "direct":
+        records_qs = records_qs.filter(
+            roll_call_entry__isnull=True,
+            roll_call_follow_up__isnull=True,
+            teacher_incident_report__isnull=True,
+        )
+
+    # 5. House Filter
     if house_id:
         records_qs = records_qs.filter(student__house_id=house_id)
 
-    # 4. Period scope (term / academic year). Defaults to all time so the
-    #    register always surfaces the complete audit trail until scoped.
+    # 6. Period Scope
     current_term = (
         AcademicTerm.objects.filter(is_current=True)
         .select_related("academic_year")
@@ -2983,13 +3078,50 @@ def conduct_list_view(request):
         period_term = current_term
         period_kind = "current"
 
-    period_scope_active = period_term is not None or period_year is not None
     if period_term is not None:
         records_qs = records_qs.filter(academic_term=period_term)
     elif period_year is not None:
         records_qs = records_qs.filter(academic_term__academic_year=period_year)
 
-    # Top stats aggregations (follow the same period scope)
+    return (
+        records_qs,
+        {
+            "query": query,
+            "severity": severity,
+            "status": status,
+            "source": source,
+            "house_id": house_id,
+            "period": period,
+            "current_term": current_term,
+            "period_kind": period_kind,
+            "period_term": period_term,
+            "period_year": period_year,
+        },
+    )
+
+
+@role_required(*CONDUCT_ROLES)
+def conduct_list_view(request):
+    """
+    Displays disciplinary records with search filtering, severity breakdowns,
+    repeat-offender annotations, source tracking, and HTMX live partial reload.
+    """
+    house_scope = get_house_scope(request.user)
+    records_qs, filter_meta = _get_conduct_filtered_queryset(request)
+
+    query = filter_meta["query"]
+    severity = filter_meta["severity"]
+    status = filter_meta["status"]
+    source = filter_meta["source"]
+    house_id = filter_meta["house_id"]
+    period = filter_meta["period"]
+    current_term = filter_meta["current_term"]
+    period_kind = filter_meta["period_kind"]
+    period_term = filter_meta["period_term"]
+    period_year = filter_meta["period_year"]
+    period_scope_active = period_term is not None or period_year is not None
+
+    # Top stats aggregations (follow the same period scope and exclude corrected)
     all_records = filter_queryset_by_house(
         request.user,
         DisciplinaryRecord.objects.filter(corrected_at__isnull=True),
@@ -3009,22 +3141,61 @@ def conduct_list_view(request):
     houses = House.objects.all().order_by("display_order", "name")
     if house_scope is not None:
         houses = houses.filter(pk=house_scope.pk)
-    active_filters_count = sum(1 for v in [severity, house_id] if v)
+    active_filters_count = sum(1 for v in [severity, house_id, status, source] if v)
     if period_scope_active:
         active_filters_count += 1
 
     if period_kind == "current" and current_term is not None:
-        period_label = f"Current term · {current_term.get_term_display} · {current_term.academic_year.name}"
+        period_label = f"Current term · {current_term.get_term_display()} · {current_term.academic_year.name}"
     elif period_kind == "term" and period_term is not None:
         period_label = (
-            f"{period_term.get_term_display} · {period_term.academic_year.name}"
+            f"{period_term.get_term_display()} · {period_term.academic_year.name}"
         )
     elif period_kind == "year" and period_year is not None:
         period_label = period_year.name
     else:
         period_label = "All time"
 
+    # Annotate repeat-offender count for students within the current period scope
+    repeat_filter = Q(student=OuterRef("student"), corrected_at__isnull=True)
+    if period_term is not None:
+        repeat_filter &= Q(academic_term=period_term)
+    elif period_year is not None:
+        repeat_filter &= Q(academic_term__academic_year=period_year)
+    records_qs = records_qs.annotate(
+        student_period_infractions=Coalesce(
+            Subquery(
+                DisciplinaryRecord.objects.filter(repeat_filter)
+                .values("student")
+                .annotate(cnt=Count("id"))
+                .values("cnt")[:1]
+            ),
+            Value(1),
+            output_field=IntegerField(),
+        )
+    )
+
+    # Check for pending unreviewed Teacher Incident Reports
+    profile = get_user_profile(request.user)
+    is_super = request.user.is_superuser
+    can_review_teacher_incidents = is_super or (profile and profile.role in ADMIN_ROLES) or (
+        house_scope is not None and profile and profile.role == StaffRole.HOUSEMASTER
+    )
+    pending_teacher_reports_count = 0
+    if can_review_teacher_incidents:
+        teacher_reports_qs = TeacherIncidentReport.objects.filter(
+            status=TeacherIncidentReport.Status.PENDING
+        )
+        if house_scope is not None:
+            teacher_reports_qs = teacher_reports_qs.filter(student__house_id=house_scope.pk)
+        pending_teacher_reports_count = teacher_reports_qs.count()
+
     records_page, pagination_query = paginate_queryset(records_qs, request)
+
+    # Disciplinary codes for in-page modal
+    disciplinary_codes = DisciplinaryCode.objects.filter(is_active=True).order_by(
+        "severity", "name"
+    )
 
     context = {
         "records": records_page,
@@ -3038,6 +3209,8 @@ def conduct_list_view(request):
         "minor_count": minor_count,
         "houses": houses,
         "selected_severity": severity,
+        "selected_status": status,
+        "selected_source": source,
         "selected_house": house_id,
         "active_filters_count": active_filters_count,
         "query": query,
@@ -3052,6 +3225,8 @@ def conduct_list_view(request):
         "period_scope_active": period_scope_active,
         "period_label": period_label,
         "selected_period": period,
+        "pending_teacher_reports_count": pending_teacher_reports_count,
+        "disciplinary_codes": disciplinary_codes,
     }
 
     if request.htmx:
@@ -3060,13 +3235,105 @@ def conduct_list_view(request):
     return render(request, "core/conduct/list.html", context)
 
 
+def _sanitize_csv_cell(value):
+    """Neutralize spreadsheet formula triggers before writing to CSV."""
+    if value is None:
+        return ""
+    text = str(value)
+    if text.startswith(("\t", "\r")):
+        return f"'{text}"
+    return _safe_csv_value(text)
+
+
+@login_required
+@role_required(*CONDUCT_ROLES)
+def conduct_export_view(request):
+    """
+    Exports filtered disciplinary records to CSV, respecting active query,
+    severity, status, source, house, and period filters.
+    """
+    records_qs, filter_meta = _get_conduct_filtered_queryset(request)
+    records = list(records_qs[:5000])  # Safe bound for export
+
+    response = HttpResponse(content_type="text/csv; charset=utf-8")
+    response["Content-Disposition"] = 'attachment; filename="conduct_and_logs.csv"'
+
+    writer = csv.writer(response)
+    writer.writerow([
+        "Date Logged",
+        "Admission No",
+        "Student Name",
+        "Gender",
+        "Class Group",
+        "House",
+        "Dormitory",
+        "Offense",
+        "Severity",
+        "Origin / Source",
+        "Action Taken / Sanction",
+        "Description",
+        "Logged By",
+        "Term",
+        "Corrected",
+        "Corrected At",
+        "Correction Note",
+    ])
+
+    for r in records:
+        origin = "Direct Log"
+        if r.roll_call_entry_id or getattr(r, "roll_call_follow_up", None):
+            origin = "Roll Call Absence"
+        elif getattr(r, "teacher_incident_report", None):
+            origin = "Teacher Referral"
+
+        term_display = str(r.academic_term.get_term_display()) if r.academic_term else ""
+        if r.academic_term and r.academic_term.academic_year:
+            term_display += f" ({r.academic_term.academic_year.name})"
+
+        writer.writerow([
+            _sanitize_csv_cell(r.created_at.strftime("%Y-%m-%d %H:%M") if r.created_at else ""),
+            _sanitize_csv_cell(r.student.admission_no if r.student else ""),
+            _sanitize_csv_cell(r.student.full_name if r.student else ""),
+            _sanitize_csv_cell(r.student.gender if r.student else ""),
+            _sanitize_csv_cell(r.student.class_group.name if r.student and r.student.class_group else ""),
+            _sanitize_csv_cell(r.student.house.name if r.student and r.student.house else ""),
+            _sanitize_csv_cell(r.student.dormitory.name if r.student and r.student.dormitory else "Day Student"),
+            _sanitize_csv_cell(r.offense),
+            _sanitize_csv_cell(r.severity),
+            _sanitize_csv_cell(origin),
+            _sanitize_csv_cell(r.action_taken),
+            _sanitize_csv_cell(r.description or ""),
+            _sanitize_csv_cell(r.logged_by_display),
+            _sanitize_csv_cell(term_display),
+            "Yes" if r.is_corrected else "No",
+            _sanitize_csv_cell(r.corrected_at.strftime("%Y-%m-%d %H:%M") if r.corrected_at else ""),
+            _sanitize_csv_cell(r.correction_note or ""),
+        ])
+
+    AuditEvent.objects.create(
+        actor=request.user,
+        action=AuditEvent.Action.EXPORT,
+        target_type="DisciplinaryRecord",
+        target_id="csv",
+        summary=f"Exported {len(records)} conduct record(s) to CSV.",
+        metadata={
+            "record_count": len(records),
+            "query": filter_meta.get("query", "") if isinstance(filter_meta, dict) else "",
+        },
+    )
+
+    return response
+
+
 @login_required
 @role_required(*CONDUCT_ROLES)
 def incident_create_view(request):
     """
     Records a student disciplinary incident with severity level and sanction actions.
+    Supports in-page HTMX modal submission and standard page response.
     """
     get_house_scope(request.user)
+    is_modal = request.GET.get("modal") == "1" or request.headers.get("HX-Target") == "incident-modal-content"
     selected_student_id = request.GET.get("student_id") or request.POST.get("student")
     selected_student_id = parse_uuid_parameter(
         selected_student_id, "student"
@@ -3107,6 +3374,10 @@ def incident_create_view(request):
                 request,
                 f"Incident '{record.offense}' successfully recorded for {record.student.full_name}.",
             )
+            if request.htmx:
+                response = HttpResponse(status=204)
+                response["HX-Redirect"] = reverse("core:conduct_list")
+                return response
             return redirect("core:conduct_list")
         else:
             messages.error(
@@ -3134,7 +3405,10 @@ def incident_create_view(request):
             HouseMaster.objects.select_related("house").all(),
             "house_id",
         ),
+        "is_modal": is_modal,
     }
+    if request.htmx and is_modal:
+        return render(request, "core/conduct/partials/incident_modal_body.html", context)
     return render(request, "core/conduct/create.html", context)
 
 
@@ -3144,6 +3418,7 @@ def incident_detail_view(request, pk):
     """
     HTMX drawer endpoint returning the full detail of a single disciplinary
     record (description, sanction, source roll call and correction audit).
+    Also includes student's prior disciplinary history within term.
     """
     record = get_object_or_404(
         filter_queryset_by_house(
@@ -3159,16 +3434,57 @@ def incident_detail_view(request, pk):
                 "roll_call_entry",
                 "roll_call_entry__session",
                 "roll_call_follow_up",
+                "teacher_incident_report",
+                "teacher_incident_report__reported_by",
             ),
             "student__house_id",
         ),
         pk=pk,
     )
+
+    # Fetch prior incidents for this student (excluding current record)
+    prior_records = (
+        DisciplinaryRecord.objects.filter(
+            student=record.student,
+        )
+        .exclude(pk=record.pk)
+        .select_related("academic_term")
+        .order_by("-created_at")[:5]
+    )
+
     return render(
         request,
         "core/conduct/partials/incident_detail_drawer.html",
-        {"record": record},
+        {
+            "record": record,
+            "prior_records": prior_records,
+        },
     )
+
+
+def _is_gate_visitor_authorized(user) -> bool:
+    """Return True when the user can manage or inspect gate visitor logs."""
+    if not user or not user.is_authenticated:
+        return False
+    if user.is_superuser:
+        return True
+    profile = get_user_profile(user)
+    return bool(
+        profile
+        and (profile.is_admin or profile.is_senior_housemaster or profile.is_gate_officer)
+    )
+
+
+def _safe_next_url(request, fallback_url: str) -> str:
+    """Validate next/HTTP_REFERER targets to prevent open redirects."""
+    for candidate in (request.POST.get("next"), request.META.get("HTTP_REFERER")):
+        if candidate and url_has_allowed_host_and_scheme(
+            candidate,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        ):
+            return candidate
+    return fallback_url
 
 
 @login_required
@@ -3180,11 +3496,16 @@ def student_search_view(request):
 
     Exeat creation stays house-scoped and boarding-only. Gate officers use the
     same endpoint for a read-only lookup that exposes only basic school data and
-    never creates or authorizes an exeat.
+    never creates or authorizes an exeat. Authorized gate/admin staff may also
+    pass ``?mode=visitor`` to link a campus visitor to any active student.
     """
     query = request.GET.get("q", "").strip()
     profile = get_user_profile(request.user)
     is_gate_lookup = bool(profile and profile.role == StaffRole.GATE_OFFICER)
+    is_visitor_lookup = (
+        request.GET.get("mode") == "visitor"
+        and _is_gate_visitor_authorized(request.user)
+    )
     students = []
     if len(query) >= 2:
         students_qs = (
@@ -3195,6 +3516,8 @@ def student_search_view(request):
                 "class_group",
                 "class_group__programme",
                 "programme",
+                "guardian",
+                "secondary_guardian",
             )
             .prefetch_related("house__housemasters")
             .filter(
@@ -3203,7 +3526,7 @@ def student_search_view(request):
                 | Q(index_number__icontains=query)
             )
         )
-        if is_gate_lookup:
+        if is_visitor_lookup or is_gate_lookup:
             students = students_qs[:8]
         else:
             students_qs = students_qs.filter(
@@ -3218,6 +3541,7 @@ def student_search_view(request):
             "students": students,
             "query": query,
             "is_gate_lookup": is_gate_lookup,
+            "is_visitor_lookup": is_visitor_lookup,
         },
     )
 
@@ -3941,6 +4265,8 @@ def exeat_action_view(request, pk, action):
                         request,
                         f"Exeat pass {exeat.exeat_number} was cancelled and voided.",
                     )
+
+        invalidate_header_context_cache(request.user, request=request)
 
     referer = request.META.get("HTTP_REFERER")
     if referer and url_has_allowed_host_and_scheme(
@@ -5027,6 +5353,7 @@ def roll_call_notification_read_view(request, notification_pk):
     )
     notification.read_at = timezone.now()
     notification.save(update_fields=["read_at", "updated_at"])
+    invalidate_header_context_cache(request.user, request=request)
     return redirect("core:roll_call_sessions")
 
 
@@ -5494,6 +5821,8 @@ def gate_terminal_action_view(request, exeat_pk, action):
                         f"Gate RETURN recorded for {exeat.student.full_name} ({exeat.exeat_number}).",
                     )
 
+        invalidate_header_context_cache(request.user, request=request)
+
     referer = request.META.get("HTTP_REFERER")
     if referer and url_has_allowed_host_and_scheme(
         referer,
@@ -5853,6 +6182,11 @@ def _reports_context(request, paginate=True):
     report["record_count"] = len(report["rows"])
     if paginate:
         report = paginate_report(report, request)
+    if "attention" in report:
+        report["visible_attention"] = [
+            item for item in report["attention"]
+            if not item.get("label", "").lower().startswith("awaiting")
+        ]
     REPORT_CATEGORIES = (
         {
             "id": "housing",
@@ -8120,6 +8454,7 @@ def notification_read_view(request, notification_pk):
     if notification.read_at is None:
         notification.read_at = timezone.now()
         notification.save(update_fields=["read_at", "updated_at"])
+        invalidate_header_context_cache(request.user, request=request)
     if (
         notification.kind == StaffNotification.Kind.LATE_RETURN
         and notification.title == "Late-return incident opened"
@@ -8436,3 +8771,602 @@ def dispute_detail_view(request, pk):
             "can_decide": can_decide,
         },
     )
+
+
+# =============================================================================
+# PILOT FEATURES & FIXES (PHONE CONSENT, PRINT SHEETS, VISITORS, PWA)
+# =============================================================================
+
+
+@login_required
+@require_POST
+def exeat_record_guardian_decision_view(request, pk):
+    """
+    Staff recording of guardian consent via phone call or direct verbal check.
+    Available to Admins, Senior Housemasters, and Housemasters scoped to the student's house.
+    """
+    exeat = get_object_or_404(
+        filter_exeats_for_user(
+            request.user,
+            Exeat.objects.select_related("student", "student__house", "student__guardian"),
+        ),
+        pk=pk,
+    )
+
+    profile = get_user_profile(request.user)
+    is_admin_or_senior = request.user.is_superuser or (
+        profile and (profile.is_admin or profile.is_senior_housemaster)
+    )
+    is_house_hm = False
+    if profile and profile.role == StaffRole.HOUSEMASTER:
+        hm = getattr(request.user, "housemaster", None)
+        if hm and exeat.student and hm.house_id == exeat.student.house_id:
+            is_house_hm = True
+
+    if not (is_admin_or_senior or is_house_hm):
+        messages.error(
+            request, "You do not have permission to record guardian consent for this student."
+        )
+        return redirect("core:exeat_detail", pk=pk)
+
+    decision = request.POST.get("decision", "").strip().lower()
+    phone_number = (
+        request.POST.get("phone_number") or request.POST.get("phone") or ""
+    ).strip()
+    notes = request.POST.get("notes", "").strip()
+
+    if decision not in (Exeat.GuardianDecision.APPROVED, Exeat.GuardianDecision.REJECTED):
+        messages.error(request, "Invalid decision selected. Choose Consented or Declined.")
+        return redirect("core:exeat_detail", pk=pk)
+
+    from core.services.guardian_decisions import (
+        GuardianDecisionError,
+        record_guardian_phone_decision,
+    )
+
+    try:
+        record_guardian_phone_decision(
+            exeat,
+            decision,
+            actor=request.user,
+            phone_number=phone_number,
+            notes=notes,
+        )
+        invalidate_header_context_cache(request.user, request=request)
+        decision_label = exeat.get_guardian_decision_display()
+        messages.success(
+            request,
+            f"Recorded phone guardian consent for {exeat.student.full_name}: {decision_label}.",
+        )
+    except GuardianDecisionError as err:
+        messages.error(request, str(err))
+
+    return redirect(_safe_next_url(request, reverse("core:exeat_detail", args=[pk])))
+
+
+@login_required
+def roll_call_print_sheet_view(request):
+    """
+    Renders an A4 print-optimized muster sheet for roll call inspection.
+    Includes active students grouped by Dormitory and Room, sorted by Bed/Bunk,
+    with tick boxes for lights-out attendance and students on approved exeat pre-marked.
+    """
+    house_id = parse_uuid_parameter(request.GET.get("house"), "house")
+    if isinstance(house_id, HttpResponse):
+        return house_id
+
+    house_scope = get_house_scope(request.user)
+    profile = get_user_profile(request.user)
+    is_admin = request.user.is_superuser or (
+        profile and (profile.is_admin or profile.is_senior_housemaster)
+    )
+
+    target_house = None
+    if house_id:
+        target_house = get_object_or_404(House, pk=house_id)
+        if not is_admin and house_scope and target_house.pk != house_scope.pk:
+            messages.error(request, "You can only view muster sheets for your assigned house.")
+            return redirect("core:dashboard")
+    elif house_scope:
+        target_house = house_scope
+    else:
+        target_house = House.objects.first()
+
+    if not target_house:
+        messages.error(request, "No boarding houses configured.")
+        return redirect("core:dashboard")
+
+    students = (
+        Student.objects.filter(
+            house=target_house,
+            residency=Student.ResidencyStatus.BOARDING,
+            status=Student.EnrollmentStatus.ENROLLED,
+        )
+        .select_related("dormitory", "room", "class_group")
+        .order_by("dormitory__name", "room__name", "bed_number", "full_name")
+    )
+
+    # Active exeats tonight
+    active_exeat_student_ids = set(
+        Exeat.objects.filter(
+            is_active=True,
+            student__house=target_house,
+        ).values_list("student_id", flat=True)
+    )
+
+    for student in students:
+        student.is_on_approved_exeat = student.pk in active_exeat_student_ids
+
+    # Group students by dormitory and room
+    from collections import defaultdict
+
+    dorm_groups = defaultdict(lambda: defaultdict(list))
+    for s in students:
+        dorm_name = s.dormitory.name if s.dormitory else "Unassigned Dormitory"
+        room_name = s.room.name if s.room else "Unassigned Room"
+        dorm_groups[dorm_name][room_name].append(s)
+
+    session_type = request.GET.get("type", "Evening Roll Call (Lights Out)")
+    date_str = request.GET.get("date") or timezone.localdate().strftime("%A, %d %B %Y")
+
+    return render(
+        request,
+        "core/operations/roll_call_print_sheet.html",
+        {
+            "house": target_house,
+            "dorm_groups": {dorm: dict(rooms) for dorm, rooms in dorm_groups.items()},
+            "student_count": len(students),
+            "exeat_count": len(active_exeat_student_ids),
+            "session_type": session_type,
+            "date_str": date_str,
+            "generated_at": timezone.now(),
+            "generated_by": request.user.get_full_name() or request.user.username,
+        },
+    )
+
+
+@login_required
+def gate_print_sheet_view(request):
+    """
+    Renders an A4 print-optimized daily gate movement handover sheet.
+    Separates boarders physically off-campus from approved passes awaiting gate departure.
+    """
+    if not _is_gate_visitor_authorized(request.user):
+        messages.error(request, "Permission denied.")
+        return redirect("core:dashboard")
+
+    now = timezone.now()
+    today = timezone.localdate()
+
+    departed_q = Q(
+        movement__actual_departure__isnull=False,
+        movement__actual_return__isnull=True,
+    ) | Q(
+        reconciliation__outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+        reconciliation__actual_return__isnull=True,
+    )
+
+    currently_out_exeats = list(
+        Exeat.objects.filter(status=Exeat.Status.APPROVED, is_active=True)
+        .filter(departed_q)
+        .select_related(
+            "student",
+            "student__house",
+            "student__dormitory",
+            "student__guardian",
+            "movement",
+        )
+        .order_by("expected_return")
+    )
+
+    for exeat in currently_out_exeats:
+        exeat.is_overdue = bool(exeat.expected_return and exeat.expected_return <= now)
+
+    awaiting_departure_exeats = list(
+        Exeat.objects.filter(
+            status=Exeat.Status.APPROVED,
+            is_active=True,
+            movement__actual_departure__isnull=True,
+            movement__actual_return__isnull=True,
+            reconciliation__isnull=True,
+        )
+        .select_related(
+            "student",
+            "student__house",
+            "student__dormitory",
+            "student__guardian",
+            "movement",
+        )
+        .order_by("expected_departure")
+    )
+
+    movements_today = (
+        ExeatMovement.objects.filter(
+            Q(actual_departure__date=today) | Q(actual_return__date=today)
+        )
+        .select_related(
+            "exeat__student",
+            "exeat__student__house",
+            "departure_recorded_by_user",
+            "return_recorded_by_user",
+        )
+        .order_by("-actual_departure")
+    )
+
+    return render(
+        request,
+        "core/operations/gate_print_sheet.html",
+        {
+            "currently_out": currently_out_exeats,
+            "out_count": len(currently_out_exeats),
+            "awaiting_departure": awaiting_departure_exeats,
+            "awaiting_departure_count": len(awaiting_departure_exeats),
+            "movements_today": movements_today,
+            "today_date": today,
+            "now": now,
+            "printed_by": request.user.get_full_name() or request.user.username,
+        },
+    )
+
+
+@login_required
+def gate_visitors_view(request):
+    """
+    Gate Officer campus visitor and visiting-day entry/exit management.
+    """
+    if not _is_gate_visitor_authorized(request.user):
+        messages.error(request, "Access restricted to gate officers and administration.")
+        return redirect("core:dashboard")
+
+    from core.models import GateVisitorLog
+    from core.services.calendar_guard import resolve_operational_term
+
+    now = timezone.now()
+    today = timezone.localdate()
+
+    if request.method == "POST":
+        visitor_name = request.POST.get("visitor_name", "").strip()
+        visitor_phone = request.POST.get("visitor_phone", "").strip()
+        visitor_id_number = request.POST.get("visitor_id_number", "").strip()
+        relationship = request.POST.get(
+            "relationship", GateVisitorLog.Relationship.PARENT
+        ).strip()
+        if relationship not in dict(GateVisitorLog.Relationship.choices):
+            relationship = GateVisitorLog.Relationship.PARENT
+        purpose = request.POST.get("purpose", "").strip()
+        host_name = request.POST.get("host_name", "").strip()
+        badge_number = request.POST.get("badge_number", "").strip()
+        gate_station = request.POST.get("gate_station", "Main Gate").strip() or "Main Gate"
+        notes = request.POST.get("notes", "").strip()
+        student_id = request.POST.get("student_id", "").strip()
+
+        if not visitor_name or not visitor_phone or not purpose:
+            messages.error(
+                request, "Visitor name, phone number, and purpose of visit are required."
+            )
+            return redirect("core:gate_visitors")
+
+        student = None
+        if student_id:
+            try:
+                parsed_student_id = uuid.UUID(student_id)
+            except (ValueError, TypeError):
+                parsed_student_id = None
+            if parsed_student_id:
+                student = Student.objects.filter(pk=parsed_student_id).first()
+
+        logged_by_name = request.user.get_full_name() or request.user.username
+
+        visitor_log = GateVisitorLog(
+            student=student,
+            visitor_name=visitor_name,
+            visitor_phone=visitor_phone,
+            visitor_id_number=visitor_id_number,
+            relationship=relationship,
+            purpose=purpose,
+            host_name=host_name,
+            badge_number=badge_number,
+            gate_station=gate_station,
+            notes=notes,
+            logged_by=request.user,
+            logged_by_name_snapshot=logged_by_name,
+            checked_in_at=now,
+        )
+        try:
+            resolve_operational_term(visitor_log, student=student)
+        except Exception:
+            pass
+        visitor_log.save()
+
+        messages.success(
+            request,
+            f"Checked in visitor: {visitor_log.visitor_name} ({visitor_log.relationship}).",
+        )
+        return redirect("core:gate_visitors")
+
+    view_tab = request.GET.get("tab", "on_campus")
+    search_q = request.GET.get("q", "").strip()
+
+    def _apply_visitor_search(qs):
+        if not search_q:
+            return qs
+        return qs.filter(
+            Q(visitor_name__icontains=search_q)
+            | Q(visitor_phone__icontains=search_q)
+            | Q(visitor_id_number__icontains=search_q)
+            | Q(badge_number__icontains=search_q)
+            | Q(student__full_name__icontains=search_q)
+            | Q(student__admission_no__icontains=search_q)
+            | Q(purpose__icontains=search_q)
+        )
+
+    base_related = ("student", "student__house", "logged_by", "checked_out_by")
+    if view_tab == "checked_out":
+        active_qs = _apply_visitor_search(
+            GateVisitorLog.objects.filter(checked_out_at__date=today)
+            .select_related(*base_related)
+            .order_by("-checked_out_at")
+        )
+    elif view_tab == "all_today":
+        active_qs = _apply_visitor_search(
+            GateVisitorLog.objects.filter(checked_in_at__date=today)
+            .select_related(*base_related)
+            .order_by("-checked_in_at")
+        )
+    else:
+        view_tab = "on_campus"
+        active_qs = _apply_visitor_search(
+            GateVisitorLog.objects.filter(checked_out_at__isnull=True)
+            .select_related(*base_related)
+            .order_by("-checked_in_at")
+        )
+
+    visitors = list(active_qs)
+    for visitor in visitors:
+        if visitor.is_on_campus:
+            local_checkin_date = timezone.localtime(visitor.checked_in_at).date()
+            elapsed_seconds = max((now - visitor.checked_in_at).total_seconds(), 0)
+            visitor.is_overnight = local_checkin_date < today
+            visitor.duration_hours = round(elapsed_seconds / 3600, 1)
+            visitor.is_overstay = bool(
+                visitor.is_overnight or elapsed_seconds >= 4 * 3600
+            )
+        else:
+            visitor.is_overnight = False
+            visitor.duration_hours = 0
+            visitor.is_overstay = False
+
+    on_campus_count = GateVisitorLog.objects.filter(checked_out_at__isnull=True).count()
+    checked_out_count = GateVisitorLog.objects.filter(checked_out_at__date=today).count()
+    total_today_count = GateVisitorLog.objects.filter(checked_in_at__date=today).count()
+    overstay_cutoff = now - timezone.timedelta(hours=4)
+    overstay_count = GateVisitorLog.objects.filter(
+        checked_out_at__isnull=True,
+        checked_in_at__lte=overstay_cutoff,
+    ).count()
+
+    relationship_choices = GateVisitorLog.Relationship.choices
+
+    return render(
+        request,
+        "core/operations/gate_visitors.html",
+        {
+            "visitors": visitors,
+            "on_campus_count": on_campus_count,
+            "checked_out_count": checked_out_count,
+            "total_today_count": total_today_count,
+            "overstay_count": overstay_count,
+            "current_tab": view_tab,
+            "search_query": search_q,
+            "relationships": relationship_choices,
+            "today_date": today,
+        },
+    )
+
+
+@login_required
+@require_POST
+def gate_visitor_checkout_view(request, pk):
+    """Log exit timestamp for a visitor leaving campus."""
+    if not _is_gate_visitor_authorized(request.user):
+        messages.error(request, "Access restricted to gate officers and administration.")
+        return redirect("core:dashboard")
+
+    from core.models import GateVisitorLog
+
+    visitor = get_object_or_404(GateVisitorLog, pk=pk)
+    if visitor.checked_out_at:
+        messages.info(request, f"{visitor.visitor_name} was already checked out.")
+    else:
+        officer_name = request.user.get_full_name() or request.user.username
+        visitor.checked_out_at = timezone.now()
+        visitor.checked_out_by = request.user
+        visitor.checked_out_by_name_snapshot = officer_name
+        visitor.save(
+            update_fields=[
+                "checked_out_at",
+                "checked_out_by",
+                "checked_out_by_name_snapshot",
+                "updated_at",
+            ]
+        )
+        messages.success(request, f"Checked out visitor: {visitor.visitor_name}.")
+
+    return redirect(_safe_next_url(request, reverse("core:gate_visitors")))
+
+
+@login_required
+@require_POST
+def gate_visitor_bulk_checkout_view(request):
+    """Bulk check out all remaining on-campus visitors at end-of-day closure."""
+    if not _is_gate_visitor_authorized(request.user):
+        messages.error(request, "Access restricted to gate officers and administration.")
+        return redirect("core:dashboard")
+
+    from core.models import GateVisitorLog
+
+    now = timezone.now()
+    officer_name = request.user.get_full_name() or request.user.username
+    qs = GateVisitorLog.objects.filter(checked_out_at__isnull=True)
+    if request.POST.get("only_overstay") == "1":
+        qs = qs.filter(checked_in_at__lte=now - timezone.timedelta(hours=4))
+
+    updated_count = qs.update(
+        checked_out_at=now,
+        checked_out_by=request.user,
+        checked_out_by_name_snapshot=officer_name,
+        updated_at=now,
+    )
+    if updated_count:
+        messages.success(
+            request, f"Checked out {updated_count} remaining visitor(s)."
+        )
+    else:
+        messages.info(request, "No unchecked-out visitors remaining on campus.")
+
+    return redirect(_safe_next_url(request, reverse("core:gate_visitors")))
+
+
+@login_required
+def gate_visitors_print_view(request):
+    """Printable daily visitor log sheet."""
+    if not _is_gate_visitor_authorized(request.user):
+        messages.error(request, "Access restricted to gate officers and administration.")
+        return redirect("core:dashboard")
+
+    from core.models import GateVisitorLog
+
+    today = timezone.localdate()
+    visitors = (
+        GateVisitorLog.objects.filter(
+            Q(checked_in_at__date=today) | Q(checked_out_at__isnull=True)
+        )
+        .select_related("student", "student__house", "logged_by", "checked_out_by")
+        .order_by("checked_in_at")
+    )
+
+    return render(
+        request,
+        "core/operations/gate_visitors_print.html",
+        {
+            "visitors": visitors,
+            "today_date": today,
+            "printed_at": timezone.now(),
+            "printed_by": request.user.get_full_name() or request.user.username,
+        },
+    )
+
+
+def pwa_manifest_view(request):
+    """Serve dynamic PWA webmanifest configured for the school tenant."""
+    from django.http import JsonResponse
+    from core.models import SchoolConfiguration
+
+    config = SchoolConfiguration.objects.first()
+    school_name = (
+        config.name if config and config.name else "SHS Boarding System"
+    )
+    short_name = config.short_name if config and config.short_name else "Boarding"
+
+    manifest = {
+        "name": f"{school_name} - SHS Boarding",
+        "short_name": short_name,
+        "description": "Boarding house, exeat pass, and gate attendance management system.",
+        "start_url": "/",
+        "scope": "/",
+        "display": "standalone",
+        "orientation": "portrait",
+        "background_color": "#0b1120",
+        "theme_color": "#0b1120",
+        "icons": [
+            {
+                "src": "/static/favicons/android-chrome-192x192.png",
+                "sizes": "192x192",
+                "type": "image/png",
+                "purpose": "any maskable",
+            },
+            {
+                "src": "/static/favicons/android-chrome-512x512.png",
+                "sizes": "512x512",
+                "type": "image/png",
+                "purpose": "any maskable",
+            },
+            {
+                "src": "/static/favicons/apple-touch-icon.png",
+                "sizes": "180x180",
+                "type": "image/png",
+                "purpose": "any",
+            },
+            {
+                "src": "/static/favicons/favicon-32x32.png",
+                "sizes": "32x32",
+                "type": "image/png",
+            },
+        ],
+    }
+    return JsonResponse(manifest, content_type="application/manifest+json")
+
+
+@require_GET
+def pwa_service_worker_view(request):
+    """Serve a lightweight Service Worker for offline static assets and print sheets."""
+    sw_script = """const CACHE_NAME = 'shs-boarding-pwa-v1';
+const OFFLINE_PRINT_PATHS = [
+  '/operations/roll-call/print-sheet/',
+  '/operations/gate/print-sheet/',
+  '/operations/gate/visitors/print/',
+];
+
+self.addEventListener('install', (event) => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  if (event.request.method !== 'GET') return;
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin) return;
+
+  if (url.pathname.startsWith('/static/')) {
+    event.respondWith(
+      caches.match(event.request).then((cached) => {
+        if (cached) return cached;
+        return fetch(event.request).then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return response;
+        });
+      })
+    );
+    return;
+  }
+
+  const isPrintableSheet = OFFLINE_PRINT_PATHS.some((path) => url.pathname.startsWith(path));
+  if (isPrintableSheet) {
+    event.respondWith(
+      fetch(event.request)
+        .then((response) => {
+          if (response && response.ok) {
+            const copy = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+          }
+          return response;
+        })
+        .catch(() => caches.match(event.request))
+    );
+  }
+});
+"""
+    response = HttpResponse(sw_script, content_type="application/javascript; charset=utf-8")
+    response["Service-Worker-Allowed"] = "/"
+    response["Cache-Control"] = "no-cache"
+    return response
