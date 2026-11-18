@@ -1,12 +1,23 @@
 <div class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-800">
   <header class="flex items-start justify-between gap-4 border-b border-slate-200 bg-slate-50/80 px-5 py-4 dark:border-slate-700 dark:bg-slate-900/60">
     <div>
-      <p class="text-[11px] font-semibold uppercase tracking-wider text-brand-700 dark:text-sky-300">{{ house.name }} · Bulk Room Placement</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <p class="text-[11px] font-semibold uppercase tracking-wider text-brand-700 dark:text-sky-300">{{ house.name }} · Bulk Room Placement</p>
+        {% if mixed_gender %}
+          <span class="rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-900/60 dark:text-sky-200">
+            Gender-Split Routing ({{ male_students|length }} Boys · {{ female_students|length }} Girls)
+          </span>
+        {% elif single_gender_label %}
+          <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200">
+            {{ single_gender_label }}
+          </span>
+        {% endif %}
+      </div>
       <h2 id="placement-modal-title" class="mt-0.5 text-lg font-bold text-slate-900 dark:text-white">
-        Assign {{ students|length }} boarder{{ students|length|pluralize }} to a room
+        Assign {{ students|length }} boarder{{ students|length|pluralize }} to {{ mixed_gender|yesno:"gender-segregated rooms,a room" }}
       </h2>
       <p class="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-        Step 1: Place selected boarders into a dormitory room. Step 2: Allocate beds individually or dually (Upper &amp; Lower bunk).
+        Boys are routed exclusively to Boys Dormitories and Girls exclusively to Girls Dormitories, with optional automatic bunk bed allocation.
       </p>
     </div>
     <button type="button"
@@ -28,82 +39,217 @@
     <input type="hidden" name="save_bulk" value="1">
     <input type="hidden" name="student_ids" value="{{ student_ids_csv }}">
 
-    {% if form.non_field_errors %}
+    {% if form and form.non_field_errors %}
       <div role="alert" class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
         {{ form.non_field_errors }}
       </div>
     {% endif %}
-
-    {% if mixed_gender %}
-      <div role="alert" class="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
-        The current selection includes both Male and Female boarders. Dormitories are gender-specific—please select boarders of a single gender.
+    {% if male_form and male_form.non_field_errors %}
+      <div role="alert" class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
+        {{ male_form.non_field_errors }}
+      </div>
+    {% endif %}
+    {% if female_form and female_form.non_field_errors %}
+      <div role="alert" class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs font-medium text-rose-800 dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-200">
+        {{ female_form.non_field_errors }}
       </div>
     {% endif %}
 
-    <div>
-      <p class="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-        Selected Boarders ({{ students|length }})
-      </p>
-      <div class="max-h-36 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-700 dark:bg-slate-900/50">
-        {% if students %}
-        <div class="flex flex-wrap gap-1.5">
-          {% for s in students %}
-            <span class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
-              <span class="font-semibold">{{ s.full_name }}</span>
-              <span class="font-mono text-[10px] text-slate-500 dark:text-slate-400">{{ s.admission_no }}</span>
-              {% if s.class_group %}<span class="text-[10px] text-brand-700 dark:text-sky-300">· {{ s.class_group }}</span>{% endif %}
-            </span>
-          {% endfor %}
+    {% if mixed_gender %}
+      <div role="status" class="rounded-lg border border-sky-200 bg-sky-50/90 p-3 text-xs font-medium text-sky-900 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200">
+        Mixed selection detected (<strong>{{ male_students|length }} Boys</strong> and <strong>{{ female_students|length }} Girls</strong>). To prevent mixing boys and girls in the same dorm or room, assign each group to its own gender-locked block below.
+      </div>
+
+      <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <!-- Boys Block Panel -->
+        <div class="space-y-3 rounded-xl border border-sky-200 bg-sky-50/40 p-3.5 dark:border-sky-800/70 dark:bg-sky-950/20">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-sky-900 dark:text-sky-200">
+              Boys Selection ({{ male_students|length }})
+            </h3>
+            <span class="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-bold text-sky-800 dark:bg-sky-900/70 dark:text-sky-200">Boys Dorms Only</span>
+          </div>
+          <div class="max-h-24 overflow-y-auto rounded-lg border border-sky-200/70 bg-white/80 p-2 dark:border-slate-700 dark:bg-slate-900/50">
+            <div class="flex flex-wrap gap-1">
+              {% for s in male_students %}
+                <span class="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                  {{ s.full_name }}{% if s.class_group %} <span class="text-[10px] text-slate-500">({{ s.class_group }})</span>{% endif %}
+                </span>
+              {% endfor %}
+            </div>
+          </div>
+
+          <div>
+            <label for="{{ male_form.dormitory.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              Boys Dormitory <span class="text-rose-500">*</span>
+            </label>
+            <select name="{{ male_form.dormitory.html_name }}"
+                    id="{{ male_form.dormitory.id_for_label }}"
+                    hx-get="{% url 'core:house_bulk_room_assignment' house.pk %}"
+                    hx-target="#placement-modal-content"
+                    hx-swap="innerHTML"
+                    hx-include="[name='student_ids'], [name='male-dormitory'], [name='male-room'], [name='female-dormitory'], [name='female-room'], [name='bunk_strategy']"
+                    class="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+              {% for choice_val, choice_label in male_form.dormitory.field.choices %}
+                <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == male_form.dormitory.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
+              {% endfor %}
+            </select>
+            {% for error in male_form.dormitory.errors %}<p class="mt-1 text-xs text-rose-700 dark:text-rose-400">{{ error }}</p>{% endfor %}
+          </div>
+
+          <div>
+            <div class="mb-1 flex items-center justify-between">
+              <label for="{{ male_form.room.id_for_label }}" class="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Boys Room <span class="text-rose-500">*</span>
+              </label>
+              <span class="text-[10px] text-slate-500 dark:text-slate-400">&ge; {{ male_students|length }} free</span>
+            </div>
+            <select name="{{ male_form.room.html_name }}"
+                    id="{{ male_form.room.id_for_label }}"
+                    class="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+              {% for choice_val, choice_label in male_form.room.field.choices %}
+                <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == male_form.room.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
+              {% endfor %}
+            </select>
+            {% for error in male_form.room.errors %}<p class="mt-1 text-xs text-rose-700 dark:text-rose-400">{{ error }}</p>{% endfor %}
+          </div>
         </div>
-        {% else %}
-          <p class="text-xs text-slate-500">No active boarding students selected.</p>
-        {% endif %}
-      </div>
-    </div>
 
-    <div class="space-y-3">
+        <!-- Girls Block Panel -->
+        <div class="space-y-3 rounded-xl border border-fuchsia-200 bg-fuchsia-50/40 p-3.5 dark:border-fuchsia-900/70 dark:bg-fuchsia-950/20">
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-fuchsia-900 dark:text-fuchsia-200">
+              Girls Selection ({{ female_students|length }})
+            </h3>
+            <span class="rounded bg-fuchsia-100 px-1.5 py-0.5 text-[10px] font-bold text-fuchsia-800 dark:bg-fuchsia-900/70 dark:text-fuchsia-200">Girls Dorms Only</span>
+          </div>
+          <div class="max-h-24 overflow-y-auto rounded-lg border border-fuchsia-200/70 bg-white/80 p-2 dark:border-slate-700 dark:bg-slate-900/50">
+            <div class="flex flex-wrap gap-1">
+              {% for s in female_students %}
+                <span class="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                  {{ s.full_name }}{% if s.class_group %} <span class="text-[10px] text-slate-500">({{ s.class_group }})</span>{% endif %}
+                </span>
+              {% endfor %}
+            </div>
+          </div>
+
+          <div>
+            <label for="{{ female_form.dormitory.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-200">
+              Girls Dormitory <span class="text-rose-500">*</span>
+            </label>
+            <select name="{{ female_form.dormitory.html_name }}"
+                    id="{{ female_form.dormitory.id_for_label }}"
+                    hx-get="{% url 'core:house_bulk_room_assignment' house.pk %}"
+                    hx-target="#placement-modal-content"
+                    hx-swap="innerHTML"
+                    hx-include="[name='student_ids'], [name='male-dormitory'], [name='male-room'], [name='female-dormitory'], [name='female-room'], [name='bunk_strategy']"
+                    class="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+              {% for choice_val, choice_label in female_form.dormitory.field.choices %}
+                <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == female_form.dormitory.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
+              {% endfor %}
+            </select>
+            {% for error in female_form.dormitory.errors %}<p class="mt-1 text-xs text-rose-700 dark:text-rose-400">{{ error }}</p>{% endfor %}
+          </div>
+
+          <div>
+            <div class="mb-1 flex items-center justify-between">
+              <label for="{{ female_form.room.id_for_label }}" class="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Girls Room <span class="text-rose-500">*</span>
+              </label>
+              <span class="text-[10px] text-slate-500 dark:text-slate-400">&ge; {{ female_students|length }} free</span>
+            </div>
+            <select name="{{ female_form.room.html_name }}"
+                    id="{{ female_form.room.id_for_label }}"
+                    class="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+              {% for choice_val, choice_label in female_form.room.field.choices %}
+                <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == female_form.room.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
+              {% endfor %}
+            </select>
+            {% for error in female_form.room.errors %}<p class="mt-1 text-xs text-rose-700 dark:text-rose-400">{{ error }}</p>{% endfor %}
+          </div>
+        </div>
+      </div>
+    {% else %}
       <div>
-        <label for="{{ form.dormitory.id_for_label }}" class="mb-1 block text-sm font-semibold text-slate-700 dark:text-slate-200">
-          {{ form.dormitory.label }} <span class="text-rose-500">*</span>
-        </label>
-        <select name="dormitory"
-                id="{{ form.dormitory.id_for_label }}"
-                hx-get="{% url 'core:house_bulk_room_assignment' house.pk %}"
-                hx-target="#placement-modal-content"
-                hx-swap="innerHTML"
-                hx-include="[name='dormitory'], [name='student_ids']"
-                class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
-          {% for choice_val, choice_label in form.dormitory.field.choices %}
-            <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == form.dormitory.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
-          {% endfor %}
-        </select>
-        {% for error in form.dormitory.errors %}<p class="mt-1 text-xs text-rose-700 dark:text-rose-400">{{ error }}</p>{% endfor %}
+        <p class="mb-1.5 text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+          Selected Boarders ({{ students|length }})
+        </p>
+        <div class="max-h-36 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-700 dark:bg-slate-900/50">
+          {% if students %}
+          <div class="flex flex-wrap gap-1.5">
+            {% for s in students %}
+              <span class="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                <span class="font-semibold">{{ s.full_name }}</span>
+                <span class="font-mono text-[10px] text-slate-500 dark:text-slate-400">{{ s.admission_no }}</span>
+                {% if s.class_group %}<span class="text-[10px] text-brand-700 dark:text-sky-300">· {{ s.class_group }}</span>{% endif %}
+              </span>
+            {% endfor %}
+          </div>
+          {% else %}
+            <p class="text-xs text-slate-500">No active boarding students selected.</p>
+          {% endif %}
+        </div>
       </div>
 
-      <div>
-        <div class="mb-1 flex items-center justify-between">
-          <label for="{{ form.room.id_for_label }}" class="block text-sm font-semibold text-slate-700 dark:text-slate-200">
-            {{ form.room.label }} <span class="text-rose-500">*</span>
+      <div class="space-y-3">
+        <div>
+          <label for="{{ form.dormitory.id_for_label }}" class="mb-1 block text-sm font-semibold text-slate-700 dark:text-slate-200">
+            {{ form.dormitory.label }} <span class="text-rose-500">*</span>
           </label>
-          <span class="text-[11px] text-slate-500 dark:text-slate-400">Shows rooms with &ge; {{ students|length }} free place{{ students|length|pluralize }}</span>
+          <select name="dormitory"
+                  id="{{ form.dormitory.id_for_label }}"
+                  hx-get="{% url 'core:house_bulk_room_assignment' house.pk %}"
+                  hx-target="#placement-modal-content"
+                  hx-swap="innerHTML"
+                  hx-include="[name='dormitory'], [name='student_ids'], [name='bunk_strategy']"
+                  class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+            {% for choice_val, choice_label in form.dormitory.field.choices %}
+              <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == form.dormitory.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
+            {% endfor %}
+          </select>
+          {% for error in form.dormitory.errors %}<p class="mt-1 text-xs text-rose-700 dark:text-rose-400">{{ error }}</p>{% endfor %}
         </div>
-        <select name="room"
-                id="{{ form.room.id_for_label }}"
-                class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
-          {% for choice_val, choice_label in form.room.field.choices %}
-            <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == form.room.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
-          {% endfor %}
-        </select>
-        {% for error in form.room.errors %}<p class="mt-1 text-xs text-rose-700 dark:text-rose-400">{{ error }}</p>{% endfor %}
-      </div>
 
+        <div>
+          <div class="mb-1 flex items-center justify-between">
+            <label for="{{ form.room.id_for_label }}" class="block text-sm font-semibold text-slate-700 dark:text-slate-200">
+              {{ form.room.label }} <span class="text-rose-500">*</span>
+            </label>
+            <span class="text-[11px] text-slate-500 dark:text-slate-400">Rooms with &ge; {{ students|length }} free place{{ students|length|pluralize }} (shows current Form 3/2/1 mix)</span>
+          </div>
+          <select name="room"
+                  id="{{ form.room.id_for_label }}"
+                  class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-500/30 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+            {% for choice_val, choice_label in form.room.field.choices %}
+              <option value="{{ choice_val }}" {% if choice_val|stringformat:"s" == form.room.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
+            {% endfor %}
+          </select>
+          {% for error in form.room.errors %}<p class="mt-1 text-xs text-rose-700 dark:text-rose-400">{{ error }}</p>{% endfor %}
+        </div>
+      </div>
+    {% endif %}
+
+    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <label class="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs cursor-pointer dark:border-slate-700 dark:bg-slate-900/50">
         <input type="checkbox" name="auto_allocate_beds" value="1" checked class="mt-0.5 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
         <span>
           <strong class="font-semibold text-slate-800 dark:text-slate-100">Automatically assign vacant bunk beds</strong>
-          <span class="block text-[11px] text-slate-500 dark:text-slate-400">Sequentially allocates available Upper &amp; Lower double-decker bunk slots in the selected room.</span>
+          <span class="block text-[11px] text-slate-500 dark:text-slate-400">Allocates Upper &amp; Lower bunks immediately inside each assigned room.</span>
         </span>
       </label>
+
+      <div class="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 dark:border-slate-700 dark:bg-slate-900/50">
+        <label for="bulk-bunk-strategy" class="mb-1 block text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+          Bunk Pairing Mode
+        </label>
+        <select id="bulk-bunk-strategy"
+                name="bunk_strategy"
+                class="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+          {% for val, label in bunk_strategy_choices %}
+            <option value="{{ val }}" {% if bunk_strategy == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
     </div>
 
     <div class="flex flex-wrap items-center justify-end gap-2 border-t border-slate-200 pt-4 dark:border-slate-700">
@@ -113,9 +259,13 @@
         Cancel
       </button>
       <button type="submit"
-              {% if not students or mixed_gender %}disabled{% endif %}
+              {% if not students %}disabled{% endif %}
               class="inline-flex min-h-10 items-center rounded-lg bg-brand-700 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-800 disabled:opacity-50 dark:bg-sky-600 dark:hover:bg-sky-500">
-        Assign {{ students|length }} to Room
+        {% if mixed_gender %}
+          Assign {{ male_students|length }} Boys &amp; {{ female_students|length }} Girls to Respective Rooms
+        {% else %}
+          Assign {{ students|length }} to Room
+        {% endif %}
       </button>
     </div>
   </form>

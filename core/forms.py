@@ -1239,10 +1239,12 @@ class BulkRoomAssignmentForm(forms.Form):
             expected_block = DORMITORY_GENDER_BY_STUDENT_GENDER.get(only_gender)
             if expected_block:
                 dormitories = dormitories.filter(gender=expected_block)
+        elif len(genders) > 1:
+            dormitories = Dormitory.objects.none()
         self.fields["dormitory"].queryset = dormitories
 
         raw_dorm = (
-            self.data.get("dormitory")
+            self.data.get(self.add_prefix("dormitory"))
             if self.is_bound
             else self.initial.get("dormitory")
         )
@@ -1256,29 +1258,53 @@ class BulkRoomAssignmentForm(forms.Form):
         if selected_dormitory is None:
             rooms = DormitoryRoom.objects.none()
         else:
+            active_boarder_filter = Q(
+                students__residency=Student.ResidencyStatus.BOARDING,
+                students__status__in=(
+                    Student.EnrollmentStatus.ENROLLED,
+                    Student.EnrollmentStatus.APPROVED,
+                    Student.EnrollmentStatus.IN_PROGRESS,
+                ),
+            )
             rooms = (
                 DormitoryRoom.objects.select_related("dormitory")
                 .filter(dormitory=selected_dormitory)
                 .annotate(
                     other_occupied=Count(
                         "students",
-                        filter=Q(
-                            students__residency=Student.ResidencyStatus.BOARDING,
-                            students__status__in=(
-                                Student.EnrollmentStatus.ENROLLED,
-                                Student.EnrollmentStatus.APPROVED,
-                                Student.EnrollmentStatus.IN_PROGRESS,
-                            ),
-                        )
-                        & ~Q(students__pk__in=student_ids),
-                    )
+                        filter=active_boarder_filter & ~Q(students__pk__in=student_ids),
+                    ),
+                    form3_occupied=Count(
+                        "students",
+                        filter=active_boarder_filter
+                        & Q(students__class_group__name__istartswith="3"),
+                    ),
+                    form2_occupied=Count(
+                        "students",
+                        filter=active_boarder_filter
+                        & Q(students__class_group__name__istartswith="2"),
+                    ),
+                    form1_occupied=Count(
+                        "students",
+                        filter=active_boarder_filter
+                        & (
+                            Q(students__class_group__name__istartswith="1")
+                            | Q(students__class_group__isnull=True)
+                        ),
+                    ),
                 )
                 .filter(capacity__gte=F("other_occupied") + required_count)
                 .order_by("name")
             )
         self.fields["room"].queryset = rooms
         self.fields["room"].label_from_instance = (
-            lambda obj: f"{obj.name} ({max(obj.capacity - getattr(obj, 'other_occupied', 0), 0)} of {obj.capacity} places free)"
+            lambda obj: (
+                f"{obj.name} "
+                f"({max(obj.capacity - getattr(obj, 'other_occupied', 0), 0)} of {obj.capacity} free · "
+                f"F3:{getattr(obj, 'form3_occupied', 0)} "
+                f"F2:{getattr(obj, 'form2_occupied', 0)} "
+                f"F1:{getattr(obj, 'form1_occupied', 0)})"
+            )
         )
 
 
@@ -1764,14 +1790,85 @@ class HouseForm(forms.ModelForm):
 class DormitoryForm(forms.ModelForm):
     class Meta:
         model = Dormitory
-        fields = ("house", "name", "gender", "capacity")
+        fields = (
+            "house",
+            "name",
+            "gender",
+            "capacity",
+            "form3_per_room",
+            "form2_per_room",
+            "form1_per_room",
+            "strict_form_quota",
+            "bunk_pairing_strategy",
+        )
         widgets = {
             "house": forms.Select(attrs={"class": _INPUT_CLASS}),
             "name": forms.TextInput(attrs={"class": _INPUT_CLASS}),
             "gender": forms.Select(attrs={"class": _INPUT_CLASS}),
             "capacity": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1}),
+            "form3_per_room": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 0}),
+            "form2_per_room": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 0}),
+            "form1_per_room": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 0}),
+            "strict_form_quota": forms.CheckboxInput(
+                attrs={"class": "h-4 w-4 rounded border-slate-300"}
+            ),
+            "bunk_pairing_strategy": forms.Select(attrs={"class": _INPUT_CLASS}),
         }
-        labels = {"house": "House", "name": "Dormitory name", "gender": "Students", "capacity": "Number of places"}
+        labels = {
+            "house": "House",
+            "name": "Dormitory name",
+            "gender": "Students",
+            "capacity": "Number of places",
+            "form3_per_room": "Form 3 target per room",
+            "form2_per_room": "Form 2 target per room",
+            "form1_per_room": "Form 1 target per room",
+            "strict_form_quota": "Strict form quota (do not overflow)",
+            "bunk_pairing_strategy": "Auto-bunk pairing strategy",
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for fname in (
+            "form3_per_room",
+            "form2_per_room",
+            "form1_per_room",
+            "strict_form_quota",
+            "bunk_pairing_strategy",
+        ):
+            self.fields[fname].required = False
+
+    def clean(self):
+        cleaned_data = super().clean()
+        defaults = {
+            "form3_per_room": getattr(self.instance, "form3_per_room", 2)
+            if self.instance and self.instance.pk
+            else 2,
+            "form2_per_room": getattr(self.instance, "form2_per_room", 2)
+            if self.instance and self.instance.pk
+            else 2,
+            "form1_per_room": getattr(self.instance, "form1_per_room", 4)
+            if self.instance and self.instance.pk
+            else 4,
+            "bunk_pairing_strategy": (
+                getattr(
+                    self.instance,
+                    "bunk_pairing_strategy",
+                    Dormitory.BunkPairingStrategy.SENIOR_LOWER,
+                )
+                if self.instance and self.instance.pk
+                else Dormitory.BunkPairingStrategy.SENIOR_LOWER
+            ),
+        }
+        for fname, fallback in defaults.items():
+            if cleaned_data.get(fname) in (None, ""):
+                cleaned_data[fname] = fallback
+        if cleaned_data.get("strict_form_quota") is None:
+            cleaned_data["strict_form_quota"] = (
+                bool(self.instance.strict_form_quota)
+                if self.instance and self.instance.pk
+                else False
+            )
+        return cleaned_data
 
 
 class DormitoryRoomForm(forms.ModelForm):

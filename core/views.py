@@ -283,6 +283,9 @@ from .services.placement import (
     allocate_room_beds,
     assign_students_to_room,
     build_room_bunk_layout,
+    choose_bunk_slots_for_room,
+    execute_auto_placement,
+    plan_auto_placement,
     record_placement_audit,
 )
 from .services.report_export import _safe_csv_value
@@ -1643,27 +1646,39 @@ def house_student_roster_view(request, house_pk=None):
     )
 
     # Build room occupancy summary for quick bed allocation & room overview
+    active_room_boarder = Q(
+        students__residency=Student.ResidencyStatus.BOARDING,
+        students__status__in=ACTIVE_ENROLLMENT_STATUSES,
+    )
     house_rooms_summary = list(
         DormitoryRoom.objects.filter(dormitory__house=house)
         .select_related("dormitory")
         .annotate(
-            occupied_count=Count(
-                "students",
-                filter=Q(
-                    students__residency=Student.ResidencyStatus.BOARDING,
-                    students__status__in=ACTIVE_ENROLLMENT_STATUSES,
-                ),
-            ),
+            occupied_count=Count("students", filter=active_room_boarder),
             needs_bed_count=Count(
                 "students",
-                filter=Q(
-                    students__residency=Student.ResidencyStatus.BOARDING,
-                    students__status__in=ACTIVE_ENROLLMENT_STATUSES,
-                    students__bed_number__isnull=True,
+                filter=active_room_boarder & Q(students__bed_number__isnull=True),
+            ),
+            form3_count=Count(
+                "students",
+                filter=active_room_boarder
+                & Q(students__class_group__name__istartswith="3"),
+            ),
+            form2_count=Count(
+                "students",
+                filter=active_room_boarder
+                & Q(students__class_group__name__istartswith="2"),
+            ),
+            form1_count=Count(
+                "students",
+                filter=active_room_boarder
+                & (
+                    Q(students__class_group__name__istartswith="1")
+                    | Q(students__class_group__isnull=True)
                 ),
             ),
         )
-        .order_by("dormitory__name", "name")
+        .order_by("dormitory__gender", "dormitory__name", "name")
     )
     for rm in house_rooms_summary:
         rm.free_places = max(rm.capacity - rm.occupied_count, 0)
@@ -1889,11 +1904,73 @@ def house_student_assignment_view(request, student_pk):
     )
 
 
+def _auto_allocate_beds_for_assigned_room(
+    room,
+    updated_students,
+    *,
+    house,
+    actor,
+    bunk_strategy=Dormitory.BunkPairingStrategy.SEQUENTIAL,
+):
+    """Auto-allocate available bunk slots for recently room-assigned boarders."""
+    room_boarders = list(
+        active_boarders()
+        .select_related("class_group")
+        .filter(house=house, room=room)
+        .order_by("full_name", "admission_no")
+    )
+    occupied_slots = {
+        s.bed_number for s in room_boarders if s.bed_number is not None
+    }
+    updated_ids = {s.pk for s in updated_students}
+    unbedded = [
+        s
+        for s in room_boarders
+        if s.pk in updated_ids and s.bed_number is None
+    ]
+    if not unbedded:
+        return 0
+    auto_map = choose_bunk_slots_for_room(
+        room.capacity,
+        occupied_slots,
+        unbedded,
+        strategy=bunk_strategy,
+    )
+    if not auto_map:
+        return 0
+    try:
+        allocate_room_beds(
+            room,
+            auto_map,
+            house=house,
+            actor=actor,
+        )
+        return len(auto_map)
+    except ValidationError:
+        return 0
+
+
+def _parse_nonneg_int(raw_value, default):
+    if raw_value in (None, ""):
+        return default
+    try:
+        parsed = int(raw_value)
+    except (TypeError, ValueError):
+        return default
+    return max(parsed, 0)
+
+
 @login_required
 @role_required(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.ADMIN)
 @require_http_methods(["GET", "POST"])
 def house_bulk_room_assignment_view(request, house_pk):
-    """Modal/view to assign multiple selected boarders in a house to a room."""
+    """Modal/view to assign multiple selected boarders in a house to rooms.
+
+    Strictly enforces gender segregation: single-gender selections filter to
+    matching-gender dormitories, while mixed Male + Female selections are
+    automatically split into separate Boys Dormitory/Room and Girls
+    Dormitory/Room selectors so boys and girls are never mixed.
+    """
     house, _, _ = _resolve_house_for_roster(request, house_pk=house_pk)
     if house is None:
         raise PermissionDenied("Select a house before assigning boarding students.")
@@ -1921,116 +1998,94 @@ def house_bulk_room_assignment_view(request, house_pk):
         .order_by("full_name", "admission_no")
     )
 
-    initial_data = {}
-    if request.method == "GET" and "dormitory" in request.GET:
-        initial_data["dormitory"] = request.GET.get("dormitory")
-    if request.method == "GET" and "room" in request.GET:
-        initial_data["room"] = request.GET.get("room")
-
-    form = BulkRoomAssignmentForm(
-        request.POST if (request.method == "POST" and "save_bulk" in request.POST) else None,
-        initial=initial_data if initial_data else None,
-        house=house,
-        students=students,
-    )
-    if request.method == "GET" and "dormitory" in request.GET and not form.is_bound:
-        # Re-bind queryset for dynamic HTMX dormitory change
-        form = BulkRoomAssignmentForm(
-            initial={"dormitory": request.GET.get("dormitory"), "room": request.GET.get("room")},
-            house=house,
-            students=students,
-        )
+    male_students = [s for s in students if s.gender == Student.Gender.MALE]
+    female_students = [s for s in students if s.gender == Student.Gender.FEMALE]
+    mixed_gender = bool(male_students and female_students)
 
     is_htmx = bool(
         request.headers.get("HX-Request") and not request.headers.get("HX-Boosted")
     )
-    genders = {s.get_gender_display() for s in students}
-    mixed_gender = len(genders) > 1
+    bunk_strategy = (
+        request.POST.get("bunk_strategy")
+        or request.GET.get("bunk_strategy")
+        or Dormitory.BunkPairingStrategy.SEQUENTIAL
+    )
+    if bunk_strategy not in Dormitory.BunkPairingStrategy.values:
+        bunk_strategy = Dormitory.BunkPairingStrategy.SEQUENTIAL
 
-    if request.method == "POST":
-        if not students:
-            form.add_error(None, "Select at least one active boarder in this house.")
-        elif mixed_gender:
-            form.add_error(
-                None,
-                "Selected boarders include both Male and Female students. Please select students of the same gender for a dormitory room.",
-            )
-        else:
-            form = BulkRoomAssignmentForm(
+    form = None
+    male_form = None
+    female_form = None
+
+    if mixed_gender:
+        if request.method == "POST" and "save_bulk" in request.POST:
+            male_form = BulkRoomAssignmentForm(
                 request.POST,
+                prefix="male",
                 house=house,
-                students=students,
+                students=male_students,
             )
-            if form.is_valid():
-                room = form.cleaned_data["room"]
+            female_form = BulkRoomAssignmentForm(
+                request.POST,
+                prefix="female",
+                house=house,
+                students=female_students,
+            )
+            male_valid = male_form.is_valid()
+            female_valid = female_form.is_valid()
+            if male_valid and female_valid:
+                male_room = male_form.cleaned_data["room"]
+                female_room = female_form.cleaned_data["room"]
+                auto_beds = request.POST.get("auto_allocate_beds") == "1"
                 try:
-                    updated = assign_students_to_room(
-                        students,
-                        room,
-                        house=house,
-                        actor=request.user,
-                    )
+                    with transaction.atomic():
+                        updated_male = assign_students_to_room(
+                            male_students,
+                            male_room,
+                            house=house,
+                            actor=request.user,
+                        )
+                        updated_female = assign_students_to_room(
+                            female_students,
+                            female_room,
+                            house=house,
+                            actor=request.user,
+                        )
+                        allocated_beds = 0
+                        if auto_beds:
+                            allocated_beds += _auto_allocate_beds_for_assigned_room(
+                                male_room,
+                                updated_male,
+                                house=house,
+                                actor=request.user,
+                                bunk_strategy=bunk_strategy,
+                            )
+                            allocated_beds += _auto_allocate_beds_for_assigned_room(
+                                female_room,
+                                updated_female,
+                                house=house,
+                                actor=request.user,
+                                bunk_strategy=bunk_strategy,
+                            )
                 except ValidationError as error:
-                    form.add_error(None, " ".join(error.messages))
+                    male_form.add_error(None, " ".join(error.messages))
                 else:
-                    auto_allocated_count = 0
-                    if request.POST.get("auto_allocate_beds") == "1":
-                        room_boarders = list(
-                            active_boarders()
-                            .filter(house=house, room=room)
-                            .order_by("full_name", "admission_no")
-                        )
-                        occupied_slots = {
-                            s.bed_number
-                            for s in room_boarders
-                            if s.bed_number is not None
-                        }
-                        free_slots = [
-                            slot
-                            for slot in range(1, room.capacity + 1)
-                            if slot not in occupied_slots
-                        ]
-                        updated_ids = {s.pk for s in updated}
-                        unbedded = [
-                            s
-                            for s in room_boarders
-                            if s.pk in updated_ids and s.bed_number is None
-                        ]
-                        auto_map = {
-                            str(student.pk): slot
-                            for student, slot in zip(unbedded, free_slots)
-                        }
-                        if auto_map:
-                            try:
-                                allocate_room_beds(
-                                    room,
-                                    auto_map,
-                                    house=house,
-                                    actor=request.user,
-                                )
-                                auto_allocated_count = len(auto_map)
-                            except ValidationError:
-                                auto_allocated_count = 0
-
                     invalidate_header_context_cache(request.user, request=request)
-                    if auto_allocated_count:
-                        toast_msg = (
-                            f"Assigned {len(updated)} boarder(s) to {room.dormitory.name} · {room.name} "
-                            f"and auto-allocated {auto_allocated_count} bunk bed(s)."
-                        )
+                    toast_msg = (
+                        f"Assigned {len(updated_male)} boy(s) to {male_room.dormitory.name} · {male_room.name} "
+                        f"and {len(updated_female)} girl(s) to {female_room.dormitory.name} · {female_room.name}"
+                    )
+                    if allocated_beds:
+                        toast_msg += f" with {allocated_beds} bunk bed(s) auto-allocated."
                     else:
-                        toast_msg = (
-                            f"Assigned {len(updated)} boarder(s) to {room.dormitory.name} · {room.name}. "
-                            "You can now allocate their beds individually or dually."
-                        )
+                        toast_msg += "."
                     if is_htmx:
                         response = HttpResponse(status=204)
                         response["HX-Trigger"] = json.dumps(
                             {
                                 "placementSaved": {
                                     "houseId": str(house.pk),
-                                    "roomId": str(room.pk),
-                                    "count": len(updated),
+                                    "count": len(updated_male) + len(updated_female),
                                 },
                                 "showToast": {"message": toast_msg, "level": "success"},
                             }
@@ -2038,17 +2093,299 @@ def house_bulk_room_assignment_view(request, house_pk):
                         return response
                     messages.success(request, toast_msg)
                     return redirect("core:house_roster", house_pk=house.pk)
+        else:
+            male_initial = {}
+            female_initial = {}
+            if request.GET.get("male-dormitory"):
+                male_initial["dormitory"] = request.GET.get("male-dormitory")
+            if request.GET.get("male-room"):
+                male_initial["room"] = request.GET.get("male-room")
+            if request.GET.get("female-dormitory"):
+                female_initial["dormitory"] = request.GET.get("female-dormitory")
+            if request.GET.get("female-room"):
+                female_initial["room"] = request.GET.get("female-room")
+            male_form = BulkRoomAssignmentForm(
+                initial=male_initial or None,
+                prefix="male",
+                house=house,
+                students=male_students,
+            )
+            female_form = BulkRoomAssignmentForm(
+                initial=female_initial or None,
+                prefix="female",
+                house=house,
+                students=female_students,
+            )
+    else:
+        initial_data = {}
+        if request.method == "GET" and "dormitory" in request.GET:
+            initial_data["dormitory"] = request.GET.get("dormitory")
+        if request.method == "GET" and "room" in request.GET:
+            initial_data["room"] = request.GET.get("room")
+
+        form = BulkRoomAssignmentForm(
+            request.POST if (request.method == "POST" and "save_bulk" in request.POST) else None,
+            initial=initial_data if initial_data else None,
+            house=house,
+            students=students,
+        )
+        if request.method == "GET" and "dormitory" in request.GET and not form.is_bound:
+            form = BulkRoomAssignmentForm(
+                initial={"dormitory": request.GET.get("dormitory"), "room": request.GET.get("room")},
+                house=house,
+                students=students,
+            )
+
+        if request.method == "POST":
+            if not students:
+                form.add_error(None, "Select at least one active boarder in this house.")
+            else:
+                form = BulkRoomAssignmentForm(
+                    request.POST,
+                    house=house,
+                    students=students,
+                )
+                if form.is_valid():
+                    room = form.cleaned_data["room"]
+                    try:
+                        updated = assign_students_to_room(
+                            students,
+                            room,
+                            house=house,
+                            actor=request.user,
+                        )
+                    except ValidationError as error:
+                        form.add_error(None, " ".join(error.messages))
+                    else:
+                        auto_allocated_count = 0
+                        if request.POST.get("auto_allocate_beds") == "1":
+                            auto_allocated_count = _auto_allocate_beds_for_assigned_room(
+                                room,
+                                updated,
+                                house=house,
+                                actor=request.user,
+                                bunk_strategy=bunk_strategy,
+                            )
+
+                        invalidate_header_context_cache(request.user, request=request)
+                        if auto_allocated_count:
+                            toast_msg = (
+                                f"Assigned {len(updated)} boarder(s) to {room.dormitory.name} · {room.name} "
+                                f"and auto-allocated {auto_allocated_count} bunk bed(s)."
+                            )
+                        else:
+                            toast_msg = (
+                                f"Assigned {len(updated)} boarder(s) to {room.dormitory.name} · {room.name}. "
+                                "You can now allocate their beds individually or dually."
+                            )
+                        if is_htmx:
+                            response = HttpResponse(status=204)
+                            response["HX-Trigger"] = json.dumps(
+                                {
+                                    "placementSaved": {
+                                        "houseId": str(house.pk),
+                                        "roomId": str(room.pk),
+                                        "count": len(updated),
+                                    },
+                                    "showToast": {"message": toast_msg, "level": "success"},
+                                }
+                            )
+                            return response
+                        messages.success(request, toast_msg)
+                        return redirect("core:house_roster", house_pk=house.pk)
+
+    single_gender_label = ""
+    if not mixed_gender and students:
+        single_gender_label = (
+            "Boys Dormitories Only"
+            if male_students
+            else "Girls Dormitories Only"
+        )
 
     context = {
         "house": house,
         "students": students,
+        "male_students": male_students,
+        "female_students": female_students,
         "student_ids_csv": ",".join(str(s.pk) for s in students),
         "form": form,
+        "male_form": male_form,
+        "female_form": female_form,
         "mixed_gender": mixed_gender,
+        "single_gender_label": single_gender_label,
+        "bunk_strategy": bunk_strategy,
+        "bunk_strategy_choices": Dormitory.BunkPairingStrategy.choices,
     }
     return render(
         request,
         "core/students/partials/bulk_room_modal.html",
+        context,
+    )
+
+
+@login_required
+@role_required(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.ADMIN)
+@require_http_methods(["GET", "POST"])
+def house_auto_placement_view(request, house_pk):
+    """Modal/view for configuring form-mix quotas and running automatic placement."""
+    house, _, _ = _resolve_house_for_roster(request, house_pk=house_pk)
+    if house is None:
+        raise PermissionDenied("Select a house before running automatic placement.")
+
+    dormitories = list(
+        Dormitory.objects.filter(house=house).order_by("gender", "name")
+    )
+    params = request.POST if request.method == "POST" else request.GET
+
+    raw_dorm_id = (params.get("dormitory") or "").strip()
+    selected_dorm = None
+    if raw_dorm_id:
+        try:
+            parsed_dorm_id = uuid.UUID(raw_dorm_id)
+        except (TypeError, ValueError):
+            parsed_dorm_id = None
+        if parsed_dorm_id:
+            selected_dorm = next(
+                (d for d in dormitories if d.pk == parsed_dorm_id), None
+            )
+
+    ref_dorm = selected_dorm or (dormitories[0] if dormitories else None)
+    form3_per_room = _parse_nonneg_int(
+        params.get("form3_per_room"),
+        ref_dorm.form3_per_room if ref_dorm else 2,
+    )
+    form2_per_room = _parse_nonneg_int(
+        params.get("form2_per_room"),
+        ref_dorm.form2_per_room if ref_dorm else 2,
+    )
+    form1_per_room = _parse_nonneg_int(
+        params.get("form1_per_room"),
+        ref_dorm.form1_per_room if ref_dorm else 4,
+    )
+
+    config_submitted = params.get("config_submitted") == "1"
+    if config_submitted:
+        strict_form_quota = params.get("strict_form_quota") == "1"
+        auto_allocate_beds = params.get("auto_allocate_beds") == "1"
+        save_config = params.get("save_config") == "1"
+    else:
+        strict_form_quota = ref_dorm.strict_form_quota if ref_dorm else False
+        auto_allocate_beds = True
+        save_config = True
+
+    scope = (params.get("scope") or "unplaced").strip()
+    if scope not in ("unplaced", "needs_room"):
+        scope = "unplaced"
+
+    bunk_strategy = (
+        params.get("bunk_strategy")
+        or (
+            ref_dorm.bunk_pairing_strategy
+            if ref_dorm
+            else Dormitory.BunkPairingStrategy.SENIOR_LOWER
+        )
+    )
+    if bunk_strategy not in Dormitory.BunkPairingStrategy.values:
+        bunk_strategy = Dormitory.BunkPairingStrategy.SENIOR_LOWER
+
+    is_htmx = bool(
+        request.headers.get("HX-Request") and not request.headers.get("HX-Boosted")
+    )
+    error_message = ""
+
+    if request.method == "POST" and params.get("intent") == "execute":
+        try:
+            plan = execute_auto_placement(
+                house,
+                dormitory=selected_dorm,
+                scope=scope,
+                form3_per_room=form3_per_room,
+                form2_per_room=form2_per_room,
+                form1_per_room=form1_per_room,
+                strict_form_quota=strict_form_quota,
+                bunk_strategy=bunk_strategy,
+                auto_allocate_beds=auto_allocate_beds,
+                save_config=save_config,
+                actor=request.user,
+            )
+        except ValidationError as exc:
+            error_message = " ".join(exc.messages)
+            plan = plan_auto_placement(
+                house,
+                dormitory=selected_dorm,
+                scope=scope,
+                form3_per_room=form3_per_room,
+                form2_per_room=form2_per_room,
+                form1_per_room=form1_per_room,
+                strict_form_quota=strict_form_quota,
+                bunk_strategy=bunk_strategy,
+                auto_allocate_beds=auto_allocate_beds,
+            )
+        else:
+            invalidate_header_context_cache(request.user, request=request)
+            if plan["total_affected"] > 0:
+                toast_msg = (
+                    f"Auto-placed {plan['total_room_assignments']} boarder(s) into rooms "
+                    f"({plan['male_placed_count']} Boys, {plan['female_placed_count']} Girls)"
+                )
+                if plan["total_bed_assignments"]:
+                    toast_msg += f" and allocated {plan['total_bed_assignments']} bunk bed(s)."
+                else:
+                    toast_msg += "."
+                toast_level = "success"
+            else:
+                toast_msg = (
+                    "No eligible boarders could be auto-placed under the current "
+                    "room capacities and form quotas."
+                )
+                toast_level = "warning"
+
+            if is_htmx:
+                response = HttpResponse(status=204)
+                response["HX-Trigger"] = json.dumps(
+                    {
+                        "placementSaved": {
+                            "houseId": str(house.pk),
+                            "count": plan["total_affected"],
+                        },
+                        "showToast": {"message": toast_msg, "level": toast_level},
+                    }
+                )
+                return response
+            messages.success(request, toast_msg)
+            return redirect("core:house_roster", house_pk=house.pk)
+    else:
+        plan = plan_auto_placement(
+            house,
+            dormitory=selected_dorm,
+            scope=scope,
+            form3_per_room=form3_per_room,
+            form2_per_room=form2_per_room,
+            form1_per_room=form1_per_room,
+            strict_form_quota=strict_form_quota,
+            bunk_strategy=bunk_strategy,
+            auto_allocate_beds=auto_allocate_beds,
+        )
+
+    context = {
+        "house": house,
+        "dormitories": dormitories,
+        "selected_dorm": selected_dorm,
+        "scope": scope,
+        "form3_per_room": form3_per_room,
+        "form2_per_room": form2_per_room,
+        "form1_per_room": form1_per_room,
+        "strict_form_quota": strict_form_quota,
+        "bunk_strategy": bunk_strategy,
+        "bunk_strategy_choices": Dormitory.BunkPairingStrategy.choices,
+        "auto_allocate_beds": auto_allocate_beds,
+        "save_config": save_config,
+        "plan": plan,
+        "error_message": error_message,
+    }
+    return render(
+        request,
+        "core/students/partials/auto_placement_modal.html",
         context,
     )
 

@@ -82,6 +82,11 @@ urlpatterns = [
         name="house_bulk_room_assignment",
     ),
     path(
+        "houses/<uuid:house_pk>/roster/auto-place/",
+        views.house_auto_placement_view,
+        name="house_auto_placement",
+    ),
+    path(
         "houses/<uuid:house_pk>/rooms/<uuid:room_pk>/beds/",
         views.house_room_bed_allocation_view,
         name="house_room_bed_allocation",

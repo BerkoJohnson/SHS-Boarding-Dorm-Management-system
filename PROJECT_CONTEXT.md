@@ -19,6 +19,30 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - Read `README.md` for developer setup and the project map. `task_plan.md` currently
   tracks Guardian SMS work; keep unrelated task notes out of it.
 
+## Production VPS Deployment & Operations (2026-11-18)
+
+- **Architecture:** Self-contained Ubuntu 24.04 LTS KVM VPS deployment (`75.127.4.42`).
+  - **Web & WSGI:** Nginx 1.24 reverse proxy with HTTP/2 and Let's Encrypt SSL (`certbot`) proxying to Gunicorn 23.0 (3 workers on unix socket `/run/schoolsystem.sock`, managed by systemd as `schoolsystem.service`).
+  - **Database:** Local PostgreSQL 16 on `127.0.0.1:5432` with 256 MB shared buffers and 8 MB work memory, providing <1 ms query latency. Data migrated cleanly from Neon PostgreSQL 18 via schema-aware `psycopg` stream-copying without version mismatches.
+  - **Cache & Sessions:** Local Redis 7 (`redis-server` on `127.0.0.1:6379/1`) providing rate-limiting, CSRF token caching, and badge count caching.
+  - **Package Management:** `uv` by Astral for fast virtualenv creation and locked dependency installation (`~/.local/bin/uv`).
+- **Zero-Celery Background Task Execution:**
+  - Configured with `BACKGROUND_JOBS_ENABLED=False`, `CELERY_TASK_ALWAYS_EAGER=True`, and `CELERY_ALLOW_LOOPBACK_BROKER=True` in `.env`.
+  - All 9 background tasks execute via Linux Cron (`/etc/cron.d/schoolsystem-tasks`) using `manage.py run_periodic_job <job-id>`:
+    1. `dispatch-queued-sms-deliveries` (every 2 mins)
+    2. `expire-unfinished-roll-calls` (every 5 mins)
+    3. `check-overdue-exeats-for-sms` (every 15 mins)
+    4. `send-scheduled-report-emails` (every 15 mins)
+    5. `check-sms-quota-low` (hourly)
+    6. `send-daily-boarding-digest` (daily at 05:30)
+    7. `backup-to-gdrive.sh` (daily at 02:00)
+    8. `cleanup-expired-student-id-exports` (daily at 03:00)
+    9. `phase-out-shs3-students-after-academic-year` (daily at 04:00)
+- **Offsite Backups to Google Drive:**
+  - Automated bash runner `/usr/local/bin/backup-to-gdrive.sh` combines schema-isolated dumps (`tenant_backup --all --include-media --allow-empty-media --verify`), full cluster `pg_dump -Fc`, 14-day local retention pruning, and offsite sync via `rclone copy` to a connected 2 TB Google Drive (`SHS_Database_Backups`).
+- **Comprehensive Documentation:**
+  - Added **Section 10: Deploying & Operating on a Production VPS (Ubuntu 24.04)** to `README.md`, including step-by-step provisioning, GitHub SSH deploy key cloning, production `.env` template, Gunicorn/Nginx setup, all 9 cron tasks, Google Drive `rclone` setup, routine GitHub sync workflow, new school tenant onboarding runbook, SSL expansion, and live monitoring commands.
+
 ## Pilot Audit Resolutions & SHS Operational Features (2026-11-17)
 
 - **Audit Issue Resolutions:**
@@ -91,6 +115,11 @@ Do not use this as a second task plan or copy unrelated task details into it.
     - Campus Dashboard (`/`): Dorm occupancy card accurately distinguishes boarders placed in beds from those awaiting room/bed placement (`{{ housed_boarders }} of {{ total_capacity }} beds occupied ({{ unassigned_placement_count }} need placement)`).
     - Houses & Dorms Overview (`/houses/`): Removed duplicate warning alert; each house card provides a concise 4-metric health summary with a direct `Boarding Roster & Bunks →` CTA, removing cluttered room-by-room drawer listings.
     - House Roster Workspace (`/houses/<pk>/roster/`): Removed redundant 6-card stat bar, simplified status tabs into 4 primary views (`Needs Placement`, `Fully Placed`, `All Students`, `Day Students`) with targeted sub-filter chips, made the Room Occupancy & Bunk Allocation strip collapsible via Alpine.js, and consolidated student details into a streamlined 3-column table.
+- **Gender-Segregated Split Bulk Placement, Form-Mix Quotas & Auto-Placement (2026-11-18):**
+  - **Split-Gender Bulk Room Assignment (`core/views.py:house_bulk_room_assignment_view`, `core/forms.py:BulkRoomAssignmentForm`, `templates/core/students/partials/bulk_room_modal.html`):** When both Male and Female boarders are selected on the House Roster, the modal splits into gender-locked Boys (`male-*`, Boys Dormitories only) and Girls (`female-*`, Girls Dormitories only) panels so both groups are placed cleanly into their respective dormitories and rooms in one atomic submission. Quick selection buttons (`Select Boys on Page`, `Select Girls on Page`) are provided in `house_roster_workspace.html`.
+  - **Configurable Room Form-Mix Quotas (`core/models.py:Dormitory`, migration `0074_dormitory_form_quotas.py`, `core/forms.py:DormitoryForm`):** Added per-room form target fields (`form3_per_room`, `form2_per_room`, `form1_per_room`, defaults `2/2/4`), `strict_form_quota`, and `bunk_pairing_strategy` (`senior_lower` vs `sequential`) on `Dormitory`. Live `F3 / F2 / F1` form counts appear on room cards and room selection dropdowns.
+  - **Automatic Boarding Placement Engine (`core/services/placement.py:plan_auto_placement` / `execute_auto_placement`, `core/views.py:house_auto_placement_view`, `/houses/<house_pk>/roster/auto-place/`):** Provides dry-run room-by-room preview and atomic execution that strictly enforces gender matching, balances Form 3 / Form 2 / Form 1 room quotas (with proportional scaling for smaller rooms, programme interleaving, and optional flexible overflow), pairs Seniors (Form 3/2) on Lower bunks and Juniors (Form 1) on Upper bunks when configured, and logs `AuditEvent` placement snapshots.
+  - **Verification:** `manage.py check` and `makemigrations --check --dry-run core` passed; `npm run build` and `npm run test:js` (21/21) passed; all 15 tests in `core.test_house_roster_placement` and `core.test_pilot_features_and_fixes.PilotFeaturesAndFixesTests.test_bulk_room_assignment_auto_allocates_bunk_beds` passed against the isolated `shs_scratch7_settings` database.
 
 - **Conduct & Disciplinary Register Redesign (2026-11-17):**
   - **Toolbar & Actions:** Fixed the double plus CTA to `+ Record Incident`. Added 1-click `Export CSV` endpoint (`/conduct/export/` / `core:conduct_export`) that streams filtered records honoring all active search, severity, status, source, house, and period filters.

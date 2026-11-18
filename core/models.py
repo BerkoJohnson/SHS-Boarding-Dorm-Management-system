@@ -497,6 +497,10 @@ class Dormitory(BaseModel):
         MALE = "M", "Boys Dormitory"
         FEMALE = "F", "Girls Dormitory"
 
+    class BunkPairingStrategy(models.TextChoices):
+        SENIOR_LOWER = "senior_lower", "Senior (Form 3/2) Lower · Junior (Form 1) Upper"
+        SEQUENTIAL = "sequential", "Sequential (Slot 1, Slot 2, ...)"
+
     house = models.ForeignKey(
         House, on_delete=models.CASCADE, related_name="dormitories"
     )
@@ -505,6 +509,28 @@ class Dormitory(BaseModel):
     )
     gender = models.CharField(max_length=1, choices=GenderBlock.choices)
     capacity = models.PositiveIntegerField(default=100)
+    form3_per_room = models.PositiveSmallIntegerField(
+        default=2,
+        help_text="Target number of Form 3 (SHS 3) boarders per room.",
+    )
+    form2_per_room = models.PositiveSmallIntegerField(
+        default=2,
+        help_text="Target number of Form 2 (SHS 2) boarders per room.",
+    )
+    form1_per_room = models.PositiveSmallIntegerField(
+        default=4,
+        help_text="Target number of Form 1 (SHS 1) boarders per room.",
+    )
+    strict_form_quota = models.BooleanField(
+        default=False,
+        help_text="When enabled, rooms will not exceed per-form quotas even if vacant beds remain.",
+    )
+    bunk_pairing_strategy = models.CharField(
+        max_length=20,
+        choices=BunkPairingStrategy.choices,
+        default=BunkPairingStrategy.SENIOR_LOWER,
+        help_text="Default bunk slot assignment strategy during automatic placement.",
+    )
 
     class Meta:
         ordering = ["house", "gender", "name"]

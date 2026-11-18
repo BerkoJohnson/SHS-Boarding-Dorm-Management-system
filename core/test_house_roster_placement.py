@@ -11,6 +11,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.models import (
+    AuditEvent,
     ClassGroup,
     Dormitory,
     DormitoryRoom,
@@ -25,6 +26,9 @@ from core.services.placement import (
     allocate_room_beds,
     assign_students_to_room,
     build_room_bunk_layout,
+    execute_auto_placement,
+    get_room_form_counts,
+    plan_auto_placement,
 )
 
 
@@ -447,3 +451,337 @@ class HouseRosterAndPlacementWorkflowTests(TestCase):
         self.assertContains(roster_res, "Student &amp; Class")
 
 
+class GenderSegregatedAndAutoPlacementTests(TestCase):
+    """Tests for mixed-gender split bulk assignment, form-mix quotas, and auto-placement."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.prog_arts = Programme.objects.create(name="General Arts", code="GA")
+        cls.prog_sci = Programme.objects.create(name="General Science", code="GS")
+        cls.prog_he = Programme.objects.create(name="Home Economics", code="HE")
+
+        cls.cls_1a = ClassGroup.objects.create(name="1A4", programme=cls.prog_arts)
+        cls.cls_1s = ClassGroup.objects.create(name="1S1", programme=cls.prog_sci)
+        cls.cls_1h = ClassGroup.objects.create(name="1HE2", programme=cls.prog_he)
+        cls.cls_2a = ClassGroup.objects.create(name="2A1", programme=cls.prog_arts)
+        cls.cls_2s = ClassGroup.objects.create(name="2S1", programme=cls.prog_sci)
+        cls.cls_3a = ClassGroup.objects.create(name="3A1", programme=cls.prog_arts)
+        cls.cls_3s = ClassGroup.objects.create(name="3S1", programme=cls.prog_sci)
+
+        cls.house = House.objects.create(name="House Two (Blue)", display_order=2)
+        cls.boys_dorm = Dormitory.objects.create(
+            house=cls.house,
+            name="BOYS BLOCK",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=16,
+            form3_per_room=2,
+            form2_per_room=2,
+            form1_per_room=4,
+            strict_form_quota=False,
+            bunk_pairing_strategy=Dormitory.BunkPairingStrategy.SENIOR_LOWER,
+        )
+        cls.girls_dorm = Dormitory.objects.create(
+            house=cls.house,
+            name="GIRLS BLOCK",
+            gender=Dormitory.GenderBlock.FEMALE,
+            capacity=16,
+            form3_per_room=2,
+            form2_per_room=2,
+            form1_per_room=4,
+            strict_form_quota=False,
+            bunk_pairing_strategy=Dormitory.BunkPairingStrategy.SENIOR_LOWER,
+        )
+        cls.boys_room_1 = DormitoryRoom.objects.create(
+            dormitory=cls.boys_dorm, name="Boys Room 1", capacity=8
+        )
+        cls.girls_room_1 = DormitoryRoom.objects.create(
+            dormitory=cls.girls_dorm, name="Girls Room 1", capacity=8
+        )
+
+        cls.hm_user = User.objects.create_user(
+            username="hm_blue", password="secure-password-123"
+        )
+        UserProfile.objects.update_or_create(
+            user=cls.hm_user, defaults={"role": StaffRole.HOUSEMASTER}
+        )
+        HouseMaster.objects.create(
+            user=cls.hm_user,
+            full_name="Housemaster Blue",
+            staff_id="HM-BLUE",
+            phone_number="+233200000011",
+            house=cls.house,
+        )
+
+        cls.tutor_user = User.objects.create_user(
+            username="tutor_blue", password="secure-password-123"
+        )
+        UserProfile.objects.update_or_create(
+            user=cls.tutor_user, defaults={"role": StaffRole.HOUSE_TUTOR}
+        )
+        HouseMaster.objects.create(
+            user=cls.tutor_user,
+            full_name="Tutor Blue",
+            staff_id="TU-BLUE",
+            phone_number="+233200000012",
+            house=cls.house,
+        )
+
+    def _make_boarder(self, idx, *, gender, class_group, dorm=None, room=None, bed=None):
+        return Student.objects.create(
+            admission_no=f"ATS-2026-{idx:03d}",
+            index_number=f"IDX-2026-{idx:03d}",
+            full_name=f"Student {gender.upper()} {idx:03d}",
+            gender=gender,
+            programme=class_group.programme,
+            class_group=class_group,
+            house=self.house,
+            dormitory=dorm,
+            room=room,
+            bed_number=bed,
+            residency=Student.ResidencyStatus.BOARDING,
+        )
+
+    def test_mixed_gender_bulk_room_assignment_splits_boys_and_girls_cleanly(self):
+        boy1 = self._make_boarder(101, gender=Student.Gender.MALE, class_group=self.cls_1a, dorm=self.boys_dorm)
+        boy2 = self._make_boarder(102, gender=Student.Gender.MALE, class_group=self.cls_2s, dorm=self.boys_dorm)
+        girl1 = self._make_boarder(103, gender=Student.Gender.FEMALE, class_group=self.cls_1h, dorm=self.girls_dorm)
+        girl2 = self._make_boarder(104, gender=Student.Gender.FEMALE, class_group=self.cls_3a, dorm=self.girls_dorm)
+
+        self.client.force_login(self.hm_user)
+        bulk_url = reverse("core:house_bulk_room_assignment", args=[self.house.pk])
+        ids_csv = ",".join(str(s.pk) for s in (boy1, boy2, girl1, girl2))
+
+        # 1. GET with mixed selection renders split Boys & Girls selectors
+        get_res = self.client.get(bulk_url, {"student_ids": ids_csv}, HTTP_HX_REQUEST="true")
+        self.assertEqual(get_res.status_code, 200)
+        self.assertContains(get_res, "Gender-Split Routing (2 Boys · 2 Girls)")
+        self.assertContains(get_res, 'name="male-dormitory"')
+        self.assertContains(get_res, 'name="female-dormitory"')
+        self.assertContains(get_res, "Boys Room 1")
+        self.assertContains(get_res, "Girls Room 1")
+        # Boys selector must only contain Boys dorm, Girls selector must only contain Girls dorm
+        male_dorm_field = get_res.context["male_form"].fields["dormitory"]
+        female_dorm_field = get_res.context["female_form"].fields["dormitory"]
+        self.assertEqual(list(male_dorm_field.queryset), [self.boys_dorm])
+        self.assertEqual(list(female_dorm_field.queryset), [self.girls_dorm])
+
+        # 2. Attempting to pass Girls room into male-room fails validation
+        bad_post = self.client.post(
+            bulk_url,
+            {
+                "save_bulk": "1",
+                "student_ids": ids_csv,
+                "male-dormitory": str(self.boys_dorm.pk),
+                "male-room": str(self.girls_room_1.pk),
+                "female-dormitory": str(self.girls_dorm.pk),
+                "female-room": str(self.girls_room_1.pk),
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(bad_post.status_code, 200)
+        self.assertTrue(bad_post.context["male_form"].errors)
+        boy1.refresh_from_db()
+        self.assertIsNone(boy1.room)
+
+        # 3. Valid split POST assigns boys to Boys Room 1 and girls to Girls Room 1 + auto bunks
+        good_post = self.client.post(
+            bulk_url,
+            {
+                "save_bulk": "1",
+                "student_ids": ids_csv,
+                "male-dormitory": str(self.boys_dorm.pk),
+                "male-room": str(self.boys_room_1.pk),
+                "female-dormitory": str(self.girls_dorm.pk),
+                "female-room": str(self.girls_room_1.pk),
+                "auto_allocate_beds": "1",
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(good_post.status_code, 204)
+        triggers = json.loads(good_post["HX-Trigger"])
+        self.assertIn("placementSaved", triggers)
+        for s in (boy1, boy2):
+            s.refresh_from_db()
+            self.assertEqual(s.dormitory, self.boys_dorm)
+            self.assertEqual(s.room, self.boys_room_1)
+            self.assertIsNotNone(s.bed_number)
+        for s in (girl1, girl2):
+            s.refresh_from_db()
+            self.assertEqual(s.dormitory, self.girls_dorm)
+            self.assertEqual(s.room, self.girls_room_1)
+            self.assertIsNotNone(s.bed_number)
+
+    def test_auto_placement_enforces_gender_form_mix_and_senior_lower_bunk_pairing(self):
+        # Create 3 Boys F3, 3 Boys F2, 5 Boys F1 (11 boys, 1 room cap 8)
+        boys = []
+        for i in range(1, 4):
+            boys.append(self._make_boarder(200 + i, gender=Student.Gender.MALE, class_group=self.cls_3a if i % 2 else self.cls_3s, dorm=self.boys_dorm))
+        for i in range(1, 4):
+            boys.append(self._make_boarder(210 + i, gender=Student.Gender.MALE, class_group=self.cls_2a if i % 2 else self.cls_2s, dorm=self.boys_dorm))
+        for i in range(1, 6):
+            boys.append(self._make_boarder(220 + i, gender=Student.Gender.MALE, class_group=self.cls_1a if i % 2 else self.cls_1s, dorm=self.boys_dorm))
+        # Also simulate legacy/imported boarders with dormitory=None via queryset update
+        Student.objects.filter(pk__in=[s.pk for s in boys[-2:]]).update(dormitory=None)
+
+        # Create 2 Girls F3, 2 Girls F2, 4 Girls F1 (8 girls, 1 room cap 8)
+        for i in range(1, 3):
+            self._make_boarder(300 + i, gender=Student.Gender.FEMALE, class_group=self.cls_3a, dorm=self.girls_dorm)
+        for i in range(1, 3):
+            self._make_boarder(310 + i, gender=Student.Gender.FEMALE, class_group=self.cls_2a, dorm=self.girls_dorm)
+        girls_f1 = []
+        for i in range(1, 5):
+            girls_f1.append(self._make_boarder(320 + i, gender=Student.Gender.FEMALE, class_group=self.cls_1h, dorm=self.girls_dorm))
+        Student.objects.filter(pk__in=[s.pk for s in girls_f1[-2:]]).update(dormitory=None)
+
+        # Dry run with strict_form_quota=True and 2/2/4 target
+        plan = plan_auto_placement(
+            self.house,
+            form3_per_room=2,
+            form2_per_room=2,
+            form1_per_room=4,
+            strict_form_quota=True,
+            bunk_strategy=Dormitory.BunkPairingStrategy.SENIOR_LOWER,
+            auto_allocate_beds=True,
+        )
+        self.assertEqual(plan["total_room_assignments"], 16)
+        self.assertEqual(plan["male_placed_count"], 8)
+        self.assertEqual(plan["female_placed_count"], 8)
+        self.assertEqual(plan["form_breakdown"], {"form3": 4, "form2": 4, "form1": 8})
+        self.assertEqual(len(plan["unplaced_remaining"]), 3)
+
+        # Execute atomically
+        execute_auto_placement(
+            self.house,
+            form3_per_room=2,
+            form2_per_room=2,
+            form1_per_room=4,
+            strict_form_quota=True,
+            bunk_strategy=Dormitory.BunkPairingStrategy.SENIOR_LOWER,
+            auto_allocate_beds=True,
+            actor=self.hm_user,
+        )
+
+        # Verify strict gender isolation & exact 2/2/4 room mix
+        self.assertEqual(
+            get_room_form_counts(self.boys_room_1),
+            {"form3": 2, "form2": 2, "form1": 4, "total": 8},
+        )
+        self.assertEqual(
+            get_room_form_counts(self.girls_room_1),
+            {"form3": 2, "form2": 2, "form1": 4, "total": 8},
+        )
+        self.assertFalse(
+            Student.objects.filter(room=self.boys_room_1, gender=Student.Gender.FEMALE).exists()
+        )
+        self.assertFalse(
+            Student.objects.filter(room=self.girls_room_1, gender=Student.Gender.MALE).exists()
+        )
+
+        # Verify Senior (F3/F2) on Lower bunks (even slots) and Junior (F1) on Upper bunks (odd slots)
+        for occ in Student.objects.filter(room=self.boys_room_1).select_related("class_group"):
+            if occ.level in ("SHS3", "SHS2"):
+                self.assertEqual(occ.bed_number % 2, 0)
+            else:
+                self.assertEqual(occ.bed_number % 2, 1)
+
+        # Audit trail created
+        self.assertEqual(
+            AuditEvent.objects.filter(target_type="StudentPlacement").count(), 16
+        )
+
+    def test_auto_placement_respects_existing_occupants_and_flexible_overflow(self):
+        boys_room_2 = DormitoryRoom.objects.create(
+            dormitory=self.boys_dorm, name="Boys Room 2", capacity=4
+        )
+        # Pre-place 1 Form 3 and 1 Form 1 in Boys Room 1
+        self._make_boarder(401, gender=Student.Gender.MALE, class_group=self.cls_3a, dorm=self.boys_dorm, room=self.boys_room_1, bed=2)
+        self._make_boarder(402, gender=Student.Gender.MALE, class_group=self.cls_1a, dorm=self.boys_dorm, room=self.boys_room_1, bed=1)
+
+        # Add unplaced boys: 1 F3, 2 F2, 7 F1 -> total 10 new boys + 2 existing = 12 (fills 8+4)
+        self._make_boarder(403, gender=Student.Gender.MALE, class_group=self.cls_3s, dorm=self.boys_dorm)
+        self._make_boarder(404, gender=Student.Gender.MALE, class_group=self.cls_2a, dorm=self.boys_dorm)
+        self._make_boarder(405, gender=Student.Gender.MALE, class_group=self.cls_2s, dorm=self.boys_dorm)
+        for i in range(1, 8):
+            self._make_boarder(410 + i, gender=Student.Gender.MALE, class_group=self.cls_1s, dorm=self.boys_dorm)
+
+        plan = execute_auto_placement(
+            self.house,
+            dormitory=self.boys_dorm,
+            form3_per_room=2,
+            form2_per_room=2,
+            form1_per_room=4,
+            strict_form_quota=False,
+            auto_allocate_beds=True,
+            actor=self.hm_user,
+        )
+        self.assertEqual(plan["total_room_assignments"], 10)
+        # Boys Room 1 reaches exact 2/2/4 mix by topping up +1 F3, +2 F2, +3 F1
+        self.assertEqual(
+            get_room_form_counts(self.boys_room_1),
+            {"form3": 2, "form2": 2, "form1": 4, "total": 8},
+        )
+        # Boys Room 2 receives the remaining 4 Form 1 boys via flexible overflow
+        self.assertEqual(
+            get_room_form_counts(boys_room_2),
+            {"form3": 0, "form2": 0, "form1": 4, "total": 4},
+        )
+
+    def test_house_auto_placement_view_preview_and_execute_htmx(self):
+        b1 = self._make_boarder(501, gender=Student.Gender.MALE, class_group=self.cls_3a, dorm=self.boys_dorm)
+        g1 = self._make_boarder(502, gender=Student.Gender.FEMALE, class_group=self.cls_1h, dorm=self.girls_dorm)
+
+        url = reverse("core:house_auto_placement", args=[self.house.pk])
+
+        # House tutor is redirected to dashboard by @role_required
+        self.client.force_login(self.tutor_user)
+        forbidden = self.client.get(url)
+        self.assertRedirects(forbidden, reverse("core:dashboard"))
+
+        # Housemaster previews and executes
+        self.client.force_login(self.hm_user)
+        preview_res = self.client.get(
+            url,
+            {
+                "config_submitted": "1",
+                "form3_per_room": "1",
+                "form2_per_room": "2",
+                "form1_per_room": "5",
+                "auto_allocate_beds": "1",
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(preview_res.status_code, 200)
+        self.assertContains(preview_res, b1.full_name)
+        self.assertContains(preview_res, g1.full_name)
+        self.assertContains(preview_res, "Boys &rarr; Boys Dorm")
+
+        exec_res = self.client.post(
+            url,
+            {
+                "config_submitted": "1",
+                "intent": "execute",
+                "form3_per_room": "1",
+                "form2_per_room": "2",
+                "form1_per_room": "5",
+                "auto_allocate_beds": "1",
+                "save_config": "1",
+                "bunk_strategy": Dormitory.BunkPairingStrategy.SENIOR_LOWER,
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(exec_res.status_code, 204)
+        triggers = json.loads(exec_res["HX-Trigger"])
+        self.assertIn("placementSaved", triggers)
+        self.assertIn("showToast", triggers)
+
+        b1.refresh_from_db()
+        g1.refresh_from_db()
+        self.assertEqual(b1.room, self.boys_room_1)
+        self.assertEqual(b1.bed_number, 2)  # Senior -> Lower bunk
+        self.assertEqual(g1.room, self.girls_room_1)
+        self.assertEqual(g1.bed_number, 1)  # Junior -> Upper bunk
+
+        self.boys_dorm.refresh_from_db()
+        self.assertEqual(self.boys_dorm.form3_per_room, 1)
+        self.assertEqual(self.boys_dorm.form2_per_room, 2)
+        self.assertEqual(self.boys_dorm.form1_per_room, 5)
