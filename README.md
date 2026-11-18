@@ -2341,6 +2341,7 @@ Create `/etc/cron.d/schoolsystem-tasks`:
 cat << 'EOF' > /etc/cron.d/schoolsystem-tasks
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin
+DJANGO_SETTINGS_MODULE=schoolsystem.settings.production
 CELERY_TASK_ALWAYS_EAGER=True
 
 # 1. Outbound SMS Queue Dispatch (Every 2 minutes)

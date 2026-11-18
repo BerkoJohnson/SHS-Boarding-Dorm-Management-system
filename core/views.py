@@ -8028,7 +8028,11 @@ def set_sms_enabled_view(request):
             "SMS notifications are not included in this school's subscription.",
         )
         return redirect("core:configuration")
-    if enabled_value == "true" and not settings.BACKGROUND_JOBS_ENABLED:
+    if (
+        enabled_value == "true"
+        and not settings.BACKGROUND_JOBS_ENABLED
+        and not getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False)
+    ):
         messages.error(
             request,
             "Cannot enable SMS while background jobs are disabled. Add a worker and Beat service first.",

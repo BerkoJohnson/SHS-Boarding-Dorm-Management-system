@@ -123,7 +123,7 @@ Do not use this as a second task plan or copy unrelated task details into it.
     - Houses & Dorms Overview (`/houses/`): Removed duplicate warning alert; each house card provides a concise 4-metric health summary with a direct `Boarding Roster & Bunks →` CTA, removing cluttered room-by-room drawer listings.
     - House Roster Workspace (`/houses/<pk>/roster/`): Removed redundant 6-card stat bar, simplified status tabs into 4 primary views (`Needs Placement`, `Fully Placed`, `All Students`, `Day Students`) with targeted sub-filter chips, made the Room Occupancy & Bunk Allocation strip collapsible via Alpine.js, and consolidated student details into a streamlined 3-column table.
 - **Gender-Segregated Split Bulk Placement, Form-Mix Quotas & Auto-Placement (2026-11-18):**
-  - **Split-Gender Bulk Room Assignment (`core/views.py:house_bulk_room_assignment_view`, `core/forms.py:BulkRoomAssignmentForm`, `templates/core/students/partials/bulk_room_modal.html`):** When both Male and Female boarders are selected on the House Roster, the modal splits into gender-locked Boys (`male-*`, Boys Dormitories only) and Girls (`female-*`, Girls Dormitories only) panels so both groups are placed cleanly into their respective dormitories and rooms in one atomic submission. Quick selection buttons (`Select Boys on Page`, `Select Girls on Page`) are provided in `house_roster_workspace.html`.
+  - **Split-Gender Bulk Room Assignment (`core/views.py:house_bulk_room_assignment_view`, `core/forms.py:BulkRoomAssignmentForm`, `templates/core/students/partials/bulk_room_modal.html`):** When both Male and Female boarders are selected on the House Roster, the modal splits into gender-locked Boys (`male-*`, Boys Dormitories only) and Girls (`female-*`, Girls Dormitories only) panels so both groups are placed cleanly into their respective dormitories and rooms in one atomic submission. Quick selection buttons (`Select Boys on Page`, `Select Girls on Page`) are provided in the Quick Select bar of `house_roster_workspace.html` (duplicate `Only Boys` / `Only Girls` buttons removed from the active selection toolbar).
   - **Configurable Room Form-Mix Quotas (`core/models.py:Dormitory`, migration `0074_dormitory_form_quotas.py`, `core/forms.py:DormitoryForm`):** Added per-room form target fields (`form3_per_room`, `form2_per_room`, `form1_per_room`, defaults `2/2/4`), `strict_form_quota`, and `bunk_pairing_strategy` (`senior_lower` vs `sequential`) on `Dormitory`. Live `F3 / F2 / F1` form counts appear on room cards and room selection dropdowns.
   - **Automatic Boarding Placement Engine (`core/services/placement.py:plan_auto_placement` / `execute_auto_placement`, `core/views.py:house_auto_placement_view`, `/houses/<house_pk>/roster/auto-place/`):** Provides dry-run room-by-room preview and atomic execution that strictly enforces gender matching, balances Form 3 / Form 2 / Form 1 room quotas (with proportional scaling for smaller rooms, programme interleaving, and optional flexible overflow), pairs Seniors (Form 3/2) on Lower bunks and Juniors (Form 1) on Upper bunks when configured, and logs `AuditEvent` placement snapshots.
   - **Verification:** `manage.py check` and `makemigrations --check --dry-run core` passed; `npm run build` and `npm run test:js` (21/21) passed; all 15 tests in `core.test_house_roster_placement` and `core.test_pilot_features_and_fixes.PilotFeaturesAndFixesTests.test_bulk_room_assignment_auto_allocates_bunk_beds` passed against the isolated `shs_scratch7_settings` database.
@@ -286,6 +286,16 @@ Do not use this as a second task plan or copy unrelated task details into it.
   `core.test_run_periodic_job` passed. `manage.py check` passed with staging eager mode
   and SMS enabled (warning `core.W003`, no `core.E004`); no real SMS or periodic job
   was sent/run during validation.
+- **Single-VPS Cron & Eager SMS Mode (2026-11-18):** `core/views.py:set_sms_enabled_view` and
+  `core/api/views/configuration.py:sms_configuration` permit enabling SMS when either
+  `BACKGROUND_JOBS_ENABLED` or `CELERY_TASK_ALWAYS_EAGER` is `True` (and reject when both are `False`).
+  `/etc/cron.d/schoolsystem-tasks` (`README.md` §10.5) must export
+  `DJANGO_SETTINGS_MODULE=schoolsystem.settings.production` alongside `CELERY_TASK_ALWAYS_EAGER=True`
+  because `manage.py` runs `select_settings()` before `.env` is loaded.
+  **Verified 2026-11-18:** `manage.py check` passed (0 issues); 64 of 65 tests across
+  `core.test_sms`, `core.api.tests.test_configuration`, `core.test_run_periodic_job`, and
+  `core.test_deployment_checks` passed against `shs_scratch7_settings` (1 unrelated pre-existing
+  failure in `ExeatSMSTests.test_group_sms_denies_senior_housemaster_without_headmaster_role`).
 
 ## Neon production migrations
 

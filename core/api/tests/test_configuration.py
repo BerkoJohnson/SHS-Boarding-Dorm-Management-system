@@ -326,7 +326,10 @@ class ConfigurationApiTests(TestCase):
         )
         self.assertEqual(invalid.status_code, 400)
 
-        with override_settings(BACKGROUND_JOBS_ENABLED=False):
+        with override_settings(
+            BACKGROUND_JOBS_ENABLED=False,
+            CELERY_TASK_ALWAYS_EAGER=False,
+        ):
             unavailable = self._request(
                 "put",
                 "/api/v1/configuration/sms/",
@@ -334,6 +337,20 @@ class ConfigurationApiTests(TestCase):
             )
         self.assertEqual(unavailable.status_code, 409)
         self.assertFalse(SMSConfiguration.objects.get(pk=1).enabled)
+
+        with override_settings(
+            BACKGROUND_JOBS_ENABLED=False,
+            CELERY_TASK_ALWAYS_EAGER=True,
+        ):
+            eager_ok = self._request(
+                "put",
+                "/api/v1/configuration/sms/",
+                {"enabled": True},
+            )
+        self.assertEqual(eager_ok.status_code, 200, eager_ok.content)
+        self.assertTrue(eager_ok.json()["data"]["enabled"])
+        self.assertTrue(eager_ok.json()["data"]["background_jobs_enabled"])
+        self.assertTrue(SMSConfiguration.objects.get(pk=1).enabled)
 
     @patch("tenancy.entitlements.feature_enabled", return_value=False)
     def test_sms_configuration_cannot_enable_without_entitlement(self, feature_enabled):

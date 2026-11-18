@@ -151,7 +151,10 @@ def _sms_configuration_payload():
             else bool(getattr(settings, "SMS_ENABLED", False))
         ),
         "sms_dispatch_available": feature_enabled("sms_dispatch"),
-        "background_jobs_enabled": bool(settings.BACKGROUND_JOBS_ENABLED),
+        "background_jobs_enabled": bool(
+            settings.BACKGROUND_JOBS_ENABLED
+            or getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False)
+        ),
     }
 
 
@@ -177,7 +180,11 @@ def sms_configuration(request):
             "SMS notifications are not included in this school's subscription.",
             status=403,
         )
-    if enabled and not settings.BACKGROUND_JOBS_ENABLED:
+    if (
+        enabled
+        and not settings.BACKGROUND_JOBS_ENABLED
+        and not getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False)
+    ):
         raise APIError(
             "background_jobs_unavailable",
             "Cannot enable SMS while background jobs are disabled.",

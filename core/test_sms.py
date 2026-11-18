@@ -851,7 +851,7 @@ class SMSConfigurationViewTests(TestCase):
         audit_response = self.client.get(reverse("core:configuration"))
         self.assertContains(audit_response, "SMS notifications disabled.")
 
-    @override_settings(BACKGROUND_JOBS_ENABLED=False)
+    @override_settings(BACKGROUND_JOBS_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=False)
     def test_sms_cannot_be_enabled_when_background_jobs_are_disabled(self):
         self.configuration.enabled = False
         self.configuration.save(update_fields=["enabled", "updated_at"])
@@ -874,6 +874,27 @@ class SMSConfigurationViewTests(TestCase):
         self.assertContains(
             response,
             "Cannot enable SMS while background jobs are disabled.",
+        )
+
+    @override_settings(BACKGROUND_JOBS_ENABLED=False, CELERY_TASK_ALWAYS_EAGER=True)
+    def test_sms_can_be_enabled_in_eager_cron_mode(self):
+        self.configuration.enabled = False
+        self.configuration.save(update_fields=["enabled", "updated_at"])
+        self.client.force_login(self.admin_user)
+
+        response = self.client.post(
+            reverse("core:set_sms_enabled"),
+            {"enabled": "true"},
+        )
+
+        self.assertRedirects(response, reverse("core:configuration"))
+        self.configuration.refresh_from_db()
+        self.assertTrue(self.configuration.enabled)
+        self.assertTrue(
+            ConfigurationAuditLog.objects.filter(
+                event=ConfigurationAuditLog.Event.SMS_STATE_CHANGED,
+                actor=self.admin_user,
+            ).exists()
         )
 
     @patch("core.views.feature_enabled", return_value=False)
