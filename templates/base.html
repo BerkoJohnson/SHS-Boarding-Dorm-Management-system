@@ -54,6 +54,10 @@
   <link rel="stylesheet" href="{% static 'css/output.css' %}">
   
   <!-- Interactive UI Libraries -->
+  {# includeIndicatorCSS=false: htmx 4 otherwise injects CSS via `new CSSStyleSheet()` / #}
+  {# adoptedStyleSheets, which throws on iOS < 16.4 (e.g. iPhone 7/7 Plus, all iOS browsers #}
+  {# use WebKit) and aborts htmx init, breaking global search. Indicator CSS lives below. #}
+  <meta name="htmx-config" content='{"includeIndicatorCSS": false}'>
   <script src="{% static 'js/htmx.min.js' %}" defer></script>
   <script src="{% static 'js/alpine.min.js' %}" defer></script>
   <script src="{% static 'js/form_drafts.js' %}" defer></script>

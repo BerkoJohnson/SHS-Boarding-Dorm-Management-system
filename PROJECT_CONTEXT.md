@@ -18,6 +18,13 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - UI uses Django templates, Tailwind CSS, HTMX and Alpine.js where already present.
 - Read `README.md` for developer setup and the project map. `task_plan.md` currently
   tracks Guardian SMS work; keep unrelated task notes out of it.
+- **htmx 4 / older iOS invariant:** `static/js/htmx.min.js` is htmx 4.0.0, whose constructor
+  injects indicator CSS via `new CSSStyleSheet()` + `adoptedStyleSheets` — this throws on
+  iOS WebKit < 16.4 (iPhone 7/7 Plus max iOS 15.8; Chrome/Firefox on iOS are WebKit) and kills
+  all `hx-*` behaviour, including global search. Every template loading htmx must include
+  `<meta name="htmx-config" content='{"includeIndicatorCSS": false}'>` before the script
+  (`base.html`, `registration/login.html`); `base.html` supplies its own `.htmx-indicator` CSS.
+  Guarded by `static/js/htmx_ios_compat.test.mjs` (`npm run test:js`).
 
 ## Production VPS Deployment & Operations (2026-11-18)
 
