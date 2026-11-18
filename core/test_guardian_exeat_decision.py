@@ -543,7 +543,7 @@ class GuardianDecisionCreateTests(TestCase):
             house=self.house,
             guardian=self.guardian,
         )
-        create_staff("hm", role=StaffRole.HOUSEMASTER, house=self.house)
+        self.hm = create_staff("hm", role=StaffRole.HOUSEMASTER, house=self.house)
 
     def test_creating_a_request_queues_a_guardian_link_on_the_school_host(self):
         now = timezone.now()
@@ -573,6 +573,50 @@ class GuardianDecisionCreateTests(TestCase):
         self.assertIn("https://unity.example.gh/gd/", guardian_message)
         token_in_link = guardian_message.rsplit("/gd/", 1)[1].split("/")[0]
         self.assertEqual(resolve_decision_link(token_in_link).pk, exeat.pk)
+
+    def test_web_create_warns_about_domain_when_no_public_origin(self):
+        now = timezone.now()
+        self.client.force_login(self.hm)
+        response = self.client.post(
+            "/exeats/new/",
+            data={
+                "student": str(self.student.pk),
+                "exeat_type": Exeat.ExeatType.TOWN,
+                "expected_departure": (now + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M"),
+                "expected_return": (now + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M"),
+                "destination": "Cape Coast",
+                "reason": "Dental appointment",
+            },
+            HTTP_HOST="localhost:8000",
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        messages_text = " ".join(str(m) for m in response.context["messages"])
+        self.assertIn("verified public HTTPS school domain", messages_text)
+
+    def test_web_create_warns_about_past_departure_when_origin_is_valid(self):
+        now = timezone.now()
+        self.client.force_login(self.hm)
+        response = self.client.post(
+            "/exeats/new/",
+            data={
+                "student": str(self.student.pk),
+                "exeat_type": Exeat.ExeatType.TOWN,
+                "expected_departure": (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M"),
+                "expected_return": (now + timedelta(hours=4)).strftime("%Y-%m-%dT%H:%M"),
+                "destination": "Cape Coast",
+                "reason": "Dental appointment",
+            },
+            secure=True,
+            HTTP_HOST="unity.example.gh",
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        messages_text = " ".join(str(m) for m in response.context["messages"])
+        self.assertIn("scheduled departure time has already passed", messages_text)
+        self.assertNotIn("verified public HTTPS school domain", messages_text)
 
 
 class _AnsweredRequest:

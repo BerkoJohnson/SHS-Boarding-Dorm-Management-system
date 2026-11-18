@@ -57,7 +57,6 @@ class StudentInformationCompletenessTests(SimpleTestCase):
                 "gender",
                 "programme",
                 "residency",
-                "status",
             ),
         )
 
@@ -69,7 +68,6 @@ class StudentInformationCompletenessTests(SimpleTestCase):
             gender="",
             programme_id=None,
             residency="",
-            status="",
         )
 
         self.assertEqual(student_information_completeness_percentage(student), 0)
@@ -77,12 +75,11 @@ class StudentInformationCompletenessTests(SimpleTestCase):
         student.admission_no = "ADM-001"
         student.index_number = "IDX-001"
         student.full_name = "Student Example"
-        self.assertEqual(student_information_completeness_percentage(student), 43)
+        self.assertEqual(student_information_completeness_percentage(student), 50)
 
         student.gender = Student.Gender.FEMALE
         student.programme_id = UUID("00000000-0000-0000-0000-000000000001")
         student.residency = Student.ResidencyStatus.DAY
-        student.status = Student.EnrollmentStatus.ENROLLED
         self.assertEqual(student_information_completeness_percentage(student), 100)
 
 
@@ -791,9 +788,11 @@ class StudentRegistryTests(TestCase):
         self.assertContains(response, "JavaScript is turned off.")
         self.assertContains(response, "data-student-registration-options=")
         form = response.context["form"]
-        self.assertIn(self.class_group, form.fields["class_group"].queryset)
+        # With strict parent-first cascade, child fields are empty/disabled until parent is selected
+        self.assertEqual(list(form.fields["class_group"].queryset), [])
+        self.assertTrue(form.fields["class_group"].disabled)
 
-    def test_new_registration_form_offers_options_without_javascript(self):
+    def test_new_registration_form_enforces_cascading_selection_order(self):
         DormitoryRoom.objects.create(
             dormitory=self.male_dorm,
             name="Fallback Room",
@@ -802,10 +801,26 @@ class StudentRegistryTests(TestCase):
 
         form = StudentRegistrationForm()
 
-        self.assertIn(self.class_group, form.fields["class_group"].queryset)
-        self.assertIn(self.male_dorm, form.fields["dormitory"].queryset)
-        self.assertIn(self.female_dorm, form.fields["dormitory"].queryset)
-        self.assertTrue(form.fields["room"].queryset.exists())
+        self.assertEqual(list(form.fields["class_group"].queryset), [])
+        self.assertTrue(form.fields["class_group"].disabled)
+        self.assertEqual(list(form.fields["dormitory"].queryset), [])
+        self.assertTrue(form.fields["dormitory"].disabled)
+        self.assertEqual(list(form.fields["room"].queryset), [])
+        self.assertTrue(form.fields["room"].disabled)
+        self.assertEqual(form.fields["bed_number"].choices, [("", "Select a bed")])
+        self.assertTrue(form.fields["bed_number"].disabled)
+
+        # When parents are selected:
+        bound_form = StudentRegistrationForm(
+            data={
+                "programme": self.programme.pk,
+                "house": self.house.pk,
+                "gender": Student.Gender.MALE,
+            }
+        )
+        self.assertIn(self.class_group, bound_form.fields["class_group"].queryset)
+        self.assertIn(self.male_dorm, bound_form.fields["dormitory"].queryset)
+        self.assertNotIn(self.female_dorm, bound_form.fields["dormitory"].queryset)
 
     def test_registration_form_keeps_a_class_group_whose_programme_is_unset(self):
         legacy_class = ClassGroup.objects.create(name="LEG1", programme=None)
@@ -900,7 +915,6 @@ class StudentRegistryTests(TestCase):
                 "residency": student.residency,
                 "house": self.house.pk,
                 "dormitory": self.female_dorm.pk,
-                "status": student.status,
                 "guardian_name": guardian.full_name,
                 "guardian_phone": guardian.phone_number,
                 "guardian_alt_phone": "+233240000003",
@@ -912,6 +926,156 @@ class StudentRegistryTests(TestCase):
         form.save()
         guardian.refresh_from_db()
         self.assertEqual(guardian.alt_phone_number, "+233240000003")
+
+    def test_guardian_lookup_options_endpoint_finds_existing_guardian(self):
+        guardian = Guardian.objects.create(
+            full_name="Kofi Mensah",
+            phone_number="+233248160391",
+            alt_phone_number="+233201112233",
+        )
+        Student.objects.create(
+            admission_no="ADM-SIBLING-1",
+            index_number="IDX-SIBLING-1",
+            full_name="Abena Mensah",
+            gender=Student.Gender.FEMALE,
+            programme=self.programme,
+            class_group=self.class_group,
+            house=self.house,
+            dormitory=self.female_dorm,
+            guardian=guardian,
+        )
+
+        # Lookup by local 10-digit number 0248160391
+        response = self.client.get(
+            reverse("core:student_registration_options"),
+            {"type": "guardian_lookup", "phone": "0248160391"},
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()
+        self.assertTrue(data["found"])
+        self.assertEqual(data["guardian"]["id"], str(guardian.pk))
+        self.assertEqual(data["guardian"]["full_name"], "Kofi Mensah")
+        self.assertEqual(data["guardian"]["phone_number"], "+233248160391")
+        self.assertEqual(data["guardian"]["alt_phone_number"], "+233201112233")
+        self.assertTrue(any("Abena Mensah" in s for s in data["guardian"]["dependents"]))
+
+    def test_registration_form_links_sibling_to_existing_guardian(self):
+        guardian = Guardian.objects.create(
+            full_name="Kofi Mensah",
+            phone_number="+233248160391",
+        )
+        Student.objects.create(
+            admission_no="ADM-SIBLING-FIRST",
+            index_number="IDX-SIBLING-FIRST",
+            full_name="First Sibling",
+            gender=Student.Gender.MALE,
+            programme=self.programme,
+            class_group=self.class_group,
+            house=self.house,
+            dormitory=self.male_dorm,
+            guardian=guardian,
+        )
+
+        form = StudentRegistrationForm(
+            data={
+                "admission_no": "ADM-SIBLING-NEW",
+                "index_number": "IDX-SIBLING-NEW",
+                "full_name": "Second Sibling",
+                "gender": Student.Gender.MALE,
+                "programme": self.programme.pk,
+                "class_group": self.class_group.pk,
+                "residency": Student.ResidencyStatus.DAY,
+                "guardian_name": "Kofi Mensah",
+                "guardian_phone": "0248160391",
+                "existing_guardian_id": str(guardian.pk),
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        saved = form.save()
+        self.assertEqual(saved.guardian, guardian)
+        self.assertEqual(Guardian.objects.filter(phone_number="+233248160391").count(), 1)
+        self.assertEqual(saved.status, Student.EnrollmentStatus.ENROLLED)
+
+    def test_registration_form_rejects_same_person_for_both_guardians(self):
+        guardian = Guardian.objects.create(
+            full_name="Kofi Mensah",
+            phone_number="+233248160391",
+        )
+        form = StudentRegistrationForm(
+            data={
+                "admission_no": "ADM-COLLISION",
+                "index_number": "IDX-COLLISION",
+                "full_name": "Collision Student",
+                "gender": Student.Gender.MALE,
+                "programme": self.programme.pk,
+                "class_group": self.class_group.pk,
+                "residency": Student.ResidencyStatus.DAY,
+                "guardian_name": "Kofi Mensah",
+                "guardian_phone": "0248160391",
+                "existing_guardian_id": str(guardian.pk),
+                "secondary_guardian_name": "Kofi Mensah",
+                "secondary_guardian_phone": "0248160391",
+                "existing_secondary_guardian_id": str(guardian.pk),
+            }
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("secondary_guardian_phone", form.errors)
+
+    def test_beds_options_endpoint_returns_available_slots_and_excludes_occupied(self):
+        room = DormitoryRoom.objects.create(
+            dormitory=self.male_dorm,
+            name="Bed Room 1",
+            capacity=2,
+        )
+        Student.objects.create(
+            admission_no="ADM-BED-OCCUPIED",
+            index_number="IDX-BED-OCCUPIED",
+            full_name="Occupant Student",
+            gender=Student.Gender.MALE,
+            programme=self.programme,
+            class_group=self.class_group,
+            residency=Student.ResidencyStatus.BOARDING,
+            house=self.house,
+            dormitory=self.male_dorm,
+            room=room,
+            bed_number=1,
+            status=Student.EnrollmentStatus.ENROLLED,
+        )
+
+        response = self.client.get(
+            reverse("core:student_registration_options"),
+            {"type": "beds", "room_id": str(room.pk)},
+        )
+        self.assertEqual(response.status_code, 200)
+        results = response.json()["results"]
+        # Only bed slot 2 should be available
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["id"], 2)
+
+    def test_registration_form_assigns_and_saves_bed_number(self):
+        room = DormitoryRoom.objects.create(
+            dormitory=self.male_dorm,
+            name="Bed Room 2",
+            capacity=2,
+        )
+        form = StudentRegistrationForm(
+            data={
+                "admission_no": "ADM-BED-SAVE",
+                "index_number": "IDX-BED-SAVE",
+                "full_name": "Bed Student",
+                "gender": Student.Gender.MALE,
+                "programme": self.programme.pk,
+                "class_group": self.class_group.pk,
+                "residency": Student.ResidencyStatus.BOARDING,
+                "house": self.house.pk,
+                "dormitory": self.male_dorm.pk,
+                "room": room.pk,
+                "bed_number": 1,
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        student = form.save()
+        self.assertEqual(student.bed_number, 1)
 
     def test_photo_upload_rejects_fake_image_content(self):
         invalid_photo = SimpleUploadedFile(

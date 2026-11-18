@@ -87,7 +87,8 @@ def _is_public_hostname(hostname):
     return False
 
 
-def _guardian_decision_origin(request):
+def guardian_decision_origin(request):
+    """Return the verified public HTTPS origin for guardian decision links, or ``""``."""
     if getattr(settings, "TENANCY_ENABLED", False):
         tenant_id = getattr(getattr(request, "tenant", None), "pk", None)
         if tenant_id is None:
@@ -110,6 +111,9 @@ def _guardian_decision_origin(request):
         return ""
     hostname = urlsplit(f"//{request.get_host()}").hostname
     return f"https://{hostname}" if _is_public_hostname(hostname) else ""
+
+
+_guardian_decision_origin = guardian_decision_origin
 
 
 def issue_decision_link(exeat, *, origin, ttl_hours=None):

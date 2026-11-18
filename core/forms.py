@@ -751,6 +751,22 @@ class DisciplinaryRecordForm(forms.ModelForm):
 
 
 class StudentRegistrationForm(forms.ModelForm):
+    existing_guardian_id = forms.CharField(
+        required=False,
+        widget=forms.HiddenInput(),
+    )
+    existing_secondary_guardian_id = forms.CharField(
+        required=False,
+        widget=forms.HiddenInput(),
+    )
+    bed_number = forms.TypedChoiceField(
+        choices=(),
+        coerce=int,
+        empty_value=None,
+        required=False,
+        label="Bed",
+        widget=forms.Select(attrs={"class": "student-form-control"}),
+    )
     guardian_name = forms.CharField(
         max_length=150,
         required=False,
@@ -796,7 +812,7 @@ class StudentRegistrationForm(forms.ModelForm):
             "house",
             "dormitory",
             "room",
-            "status",
+            "bed_number",
             "photo",
         )
         widgets = {
@@ -813,7 +829,6 @@ class StudentRegistrationForm(forms.ModelForm):
             "house": forms.Select(attrs={"class": "student-form-control"}),
             "dormitory": forms.Select(attrs={"class": "student-form-control"}),
             "room": forms.Select(attrs={"class": "student-form-control"}),
-            "status": forms.Select(attrs={"class": "student-form-control"}),
             "photo": PrivateStudentPhotoInput(
                 attrs={
                     "accept": "image/jpeg,image/png",
@@ -852,10 +867,11 @@ class StudentRegistrationForm(forms.ModelForm):
             self.fields["class_group"].queryset = ClassGroup.objects.filter(
                 class_group_filter
             ).order_by("name")
-        elif is_new_create_form:
-            self.fields["class_group"].queryset = ClassGroup.objects.order_by("name")
         else:
             self.fields["class_group"].queryset = ClassGroup.objects.none()
+            if self.instance._state.adding:
+                self.fields["class_group"].disabled = True
+
         self.fields["house"].queryset = House.objects.order_by("display_order", "name")
         selected_dormitory = (
             self.data.get("dormitory")
@@ -878,22 +894,21 @@ class StudentRegistrationForm(forms.ModelForm):
         dormitory_queryset = Dormitory.objects.select_related("house")
         if selected_house:
             dormitory_queryset = dormitory_queryset.filter(house_id=selected_house)
-        elif not is_new_create_form:
+            dormitory_gender = DORMITORY_GENDER_BY_STUDENT_GENDER.get(selected_gender)
+            if dormitory_gender:
+                gender_filter = Q(gender=dormitory_gender)
+                if (
+                    not self.instance._state.adding
+                    and self.instance.dormitory_id
+                    and (not selected_house or self.instance.house_id == selected_house)
+                ):
+                    gender_filter |= Q(pk=self.instance.dormitory_id)
+                dormitory_queryset = dormitory_queryset.filter(gender_filter)
+        else:
             dormitory_queryset = dormitory_queryset.none()
-        dormitory_gender = DORMITORY_GENDER_BY_STUDENT_GENDER.get(selected_gender)
-        if dormitory_gender:
-            gender_filter = Q(gender=dormitory_gender)
-            # Keep the record's current dormitory selectable so editing a legacy
-            # or imported gender mismatch surfaces the model's validation error
-            # instead of silently clearing the placement. Only retain it while it
-            # still belongs to the selected house.
-            if (
-                not self.instance._state.adding
-                and self.instance.dormitory_id
-                and (not selected_house or self.instance.house_id == selected_house)
-            ):
-                gender_filter |= Q(pk=self.instance.dormitory_id)
-            dormitory_queryset = dormitory_queryset.filter(gender_filter)
+            if self.instance._state.adding:
+                self.fields["dormitory"].disabled = True
+
         self.fields["dormitory"].queryset = dormitory_queryset.order_by(
             "house__display_order", "house__name", "name"
         )
@@ -906,29 +921,78 @@ class StudentRegistrationForm(forms.ModelForm):
                     else None
                 ),
             )
-        elif is_new_create_form:
-            # No-JavaScript fallback: show every room that still has a bed.
-            room_queryset = available_dormitory_rooms()
         else:
             room_queryset = DormitoryRoom.objects.none()
+            if self.instance._state.adding:
+                self.fields["room"].disabled = True
         self.fields["room"].queryset = room_queryset
+
+        selected_room_id = (
+            self.data.get("room")
+            if self.is_bound
+            else self.initial.get("room") or getattr(self.instance, "room_id", None)
+        )
+        selected_room_id = _uuid_or_none(selected_room_id)
+        selected_room = (
+            room_queryset.filter(pk=selected_room_id).first()
+            if selected_room_id
+            else None
+        )
+        bed_choices = [("", "Select a bed")]
+        if selected_room is not None:
+            other_boarders = Student.objects.filter(
+                room=selected_room,
+                residency=Student.ResidencyStatus.BOARDING,
+            ).exclude(status=Student.EnrollmentStatus.COMPLETED)
+            if self.instance.pk:
+                other_boarders = other_boarders.exclude(pk=self.instance.pk)
+            occupied_beds = set(
+                other_boarders.exclude(bed_number__isnull=True).values_list(
+                    "bed_number", flat=True
+                )
+            )
+            places_available = max(
+                selected_room.capacity - other_boarders.count(), 0
+            )
+            free_beds = [
+                number
+                for number in range(1, selected_room.capacity + 1)
+                if number not in occupied_beds
+            ][:places_available]
+            if (
+                self.instance.pk
+                and self.instance.bed_number
+                and self.instance.bed_number not in free_beds
+                and self.instance.room_id == selected_room.pk
+            ):
+                free_beds.append(self.instance.bed_number)
+                free_beds.sort()
+            bed_choices.extend(
+                (
+                    number,
+                    format_bed_label(
+                        number, selected_room.capacity, include_slot=True
+                    ),
+                )
+                for number in free_beds
+            )
+        else:
+            if self.instance._state.adding:
+                self.fields["bed_number"].disabled = True
+        self.fields["bed_number"].choices = bed_choices
+        if self.instance and self.instance.pk and self.instance.bed_number:
+            self.initial.setdefault("bed_number", self.instance.bed_number)
+
         # Lock the class selector only when editing a stored record; a new form
         # must let the user choose a class. BaseModel assigns a UUID at
         # construction, so ``_state.adding`` (not ``pk``) marks a new record.
         if not self.instance._state.adding:
             self.fields["class_group"].disabled = True
-        if self.instance.status == Student.EnrollmentStatus.COMPLETED:
-            self.fields["status"].disabled = True
-        else:
-            self.fields["status"].choices = [
-                choice
-                for choice in self.fields["status"].choices
-                if choice[0] != Student.EnrollmentStatus.COMPLETED
-            ]
         self.fields["class_group"].required = False
         self.fields["house"].required = False
         self.fields["dormitory"].required = False
         self.fields["room"].required = False
+        self.fields["bed_number"].required = False
 
         if self.instance and self.instance.pk and self.instance.guardian_id:
             guardian = self.instance.guardian
@@ -964,8 +1028,26 @@ class StudentRegistrationForm(forms.ModelForm):
         residency = cleaned_data.get("residency")
         dormitory = cleaned_data.get("dormitory")
         room = cleaned_data.get("room")
+        bed_number = cleaned_data.get("bed_number")
         if residency == Student.ResidencyStatus.DAY:
-            self.instance.bed_number = None
+            cleaned_data["bed_number"] = None
+            student_obj = getattr(self, "instance", None)
+            if student_obj:
+                student_obj.bed_number = None
+        elif residency == Student.ResidencyStatus.BOARDING and room:
+            if bed_number:
+                other_boarders = Student.objects.filter(
+                    room=room,
+                    residency=Student.ResidencyStatus.BOARDING,
+                    bed_number=bed_number,
+                ).exclude(status=Student.EnrollmentStatus.COMPLETED)
+                if self.instance.pk:
+                    other_boarders = other_boarders.exclude(pk=self.instance.pk)
+                if other_boarders.exists():
+                    self.add_error(
+                        "bed_number",
+                        "This bed slot is already assigned to another student in this room.",
+                    )
         if (
             residency == Student.ResidencyStatus.BOARDING
             and dormitory
@@ -1026,12 +1108,36 @@ class StudentRegistrationForm(forms.ModelForm):
                 "guardian_phone",
                 "Enter the primary parent's phone before adding a second parent.",
             )
-        for field_name, phone_number, full_name, current_guardian_id in (
+        existing_guardian_id = (cleaned_data.get("existing_guardian_id") or "").strip()
+        existing_secondary_guardian_id = (
+            cleaned_data.get("existing_secondary_guardian_id") or ""
+        ).strip()
+        validated_existing_guardian = None
+        validated_existing_secondary_guardian = None
+
+        if existing_guardian_id:
+            try:
+                validated_existing_guardian = Guardian.objects.filter(
+                    pk=UUID(existing_guardian_id)
+                ).first()
+            except (ValueError, TypeError):
+                validated_existing_guardian = None
+
+        if existing_secondary_guardian_id:
+            try:
+                validated_existing_secondary_guardian = Guardian.objects.filter(
+                    pk=UUID(existing_secondary_guardian_id)
+                ).first()
+            except (ValueError, TypeError):
+                validated_existing_secondary_guardian = None
+
+        for field_name, phone_number, full_name, current_guardian_id, selected_guardian in (
             (
                 "guardian_phone",
                 guardian_phone,
                 guardian_name,
                 self.instance.guardian_id if self.instance.pk else None,
+                validated_existing_guardian,
             ),
             (
                 "secondary_guardian_phone",
@@ -1042,6 +1148,7 @@ class StudentRegistrationForm(forms.ModelForm):
                     if self.instance.pk
                     else None
                 ),
+                validated_existing_secondary_guardian,
             ),
         ):
             if not phone_number:
@@ -1050,9 +1157,25 @@ class StudentRegistrationForm(forms.ModelForm):
                 Guardian.phone_regex(phone_number)
             except ValidationError as error:
                 self.add_error(field_name, error)
+                continue
+
+            # If the user explicitly selected/confirmed an existing guardian:
+            if selected_guardian is not None:
+                continue
+
+            normalized = normalize_phone_number(phone_number)
+            phone_candidates = [phone_number]
+            if normalized and normalized != phone_number:
+                phone_candidates.append(normalized)
+            if phone_number.startswith("+233") and len(phone_number) == 13:
+                phone_candidates.append("0" + phone_number[4:])
+            elif phone_number.startswith("0") and len(phone_number) == 10:
+                phone_candidates.append("+233" + phone_number[1:])
+
             matching_guardians = Guardian.objects.filter(
-                phone_number=phone_number
+                Q(phone_number__in=phone_candidates) | Q(alt_phone_number__in=phone_candidates)
             ).exclude(pk=current_guardian_id)
+
             if matching_guardians.exists() and not matching_guardians.filter(
                 full_name__iexact=full_name
             ).exists():
@@ -1060,10 +1183,35 @@ class StudentRegistrationForm(forms.ModelForm):
                     field_name,
                     "This phone number is already linked to a different guardian.",
                 )
+
+        # Check collision: primary and secondary guardian cannot be the same guardian
+        if validated_existing_guardian and validated_existing_secondary_guardian:
+            if validated_existing_guardian.pk == validated_existing_secondary_guardian.pk:
+                self.add_error(
+                    "secondary_guardian_phone",
+                    "The primary and second guardian cannot be the exact same person.",
+                )
+        elif (
+            guardian_phone
+            and secondary_guardian_phone
+            and normalize_phone_number(guardian_phone) == normalize_phone_number(secondary_guardian_phone)
+        ):
+            self.add_error(
+                "secondary_guardian_phone",
+                "The primary and second guardian cannot have the same phone number.",
+            )
+
+        cleaned_data["_validated_existing_guardian"] = validated_existing_guardian
+        cleaned_data["_validated_existing_secondary_guardian"] = validated_existing_secondary_guardian
         return cleaned_data
 
     def save(self, commit=True):
         student = super().save(commit=False)
+        bed_number = self.cleaned_data.get("bed_number")
+        if self.cleaned_data.get("residency") == Student.ResidencyStatus.DAY:
+            student.bed_number = None
+        else:
+            student.bed_number = bed_number
         if not commit:
             return student
 
@@ -1076,10 +1224,29 @@ class StudentRegistrationForm(forms.ModelForm):
         secondary_guardian_phone = self.cleaned_data.get(
             "secondary_guardian_phone", ""
         ).strip()
+        validated_existing_guardian = self.cleaned_data.get("_validated_existing_guardian")
+        validated_existing_secondary_guardian = self.cleaned_data.get(
+            "_validated_existing_secondary_guardian"
+        )
 
-        def find_or_create_guardian(name, phone, *, alt_phone=None):
+        def find_or_create_guardian(name, phone, *, alt_phone=None, existing=None):
+            if existing is not None:
+                if alt_phone is not None and existing.alt_phone_number != alt_phone:
+                    existing.alt_phone_number = alt_phone
+                    existing.save(update_fields=["alt_phone_number", "updated_at"])
+                return existing
+
+            normalized = normalize_phone_number(phone)
+            phone_candidates = [phone]
+            if normalized and normalized != phone:
+                phone_candidates.append(normalized)
+            if phone.startswith("+233") and len(phone) == 13:
+                phone_candidates.append("0" + phone[4:])
+            elif phone.startswith("0") and len(phone) == 10:
+                phone_candidates.append("+233" + phone[1:])
+
             guardian = Guardian.objects.filter(
-                phone_number=phone,
+                Q(phone_number__in=phone_candidates) | Q(alt_phone_number__in=phone_candidates),
                 full_name__iexact=name,
             ).first()
             if guardian is None:
@@ -1099,6 +1266,7 @@ class StudentRegistrationForm(forms.ModelForm):
                     guardian_name,
                     guardian_phone,
                     alt_phone=guardian_alt_phone or None,
+                    existing=validated_existing_guardian,
                 )
             else:
                 student.guardian = None
@@ -1106,6 +1274,7 @@ class StudentRegistrationForm(forms.ModelForm):
                 student.secondary_guardian = find_or_create_guardian(
                     secondary_guardian_name,
                     secondary_guardian_phone,
+                    existing=validated_existing_secondary_guardian,
                 )
             else:
                 student.secondary_guardian = None

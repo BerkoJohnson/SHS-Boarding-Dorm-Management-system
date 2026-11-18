@@ -29,8 +29,10 @@
     <p class="mt-1 text-xs text-slate-500">Student identifiers must be unique. Boarding placement is checked against house, dormitory gender, room assignment, and room capacity.</p>
   </header>
 
-  <form method="post" enctype="multipart/form-data" data-dirty-form data-student-registration-options="{% url 'core:student_registration_options' %}" data-current-room-id="{{ student.room_id|default:'' }}" class="space-y-5 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
+  <form method="post" enctype="multipart/form-data" data-dirty-form data-student-registration-options="{% url 'core:student_registration_options' %}" data-current-room-id="{{ student.room_id|default:'' }}" data-current-student-id="{{ student.pk|default:'' }}" class="space-y-5 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-6">
     {% csrf_token %}
+    {{ form.existing_guardian_id }}
+    {{ form.existing_secondary_guardian_id }}
     <noscript>
       <p class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
         JavaScript is turned off. Every class group, dormitory, and room is listed so you can
@@ -47,12 +49,12 @@
       <h2 class="mb-3 border-b border-slate-100 pb-2 text-xs font-bold uppercase tracking-wide text-slate-600">Student details</h2>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {% for field in form %}
-          {% if field.name != "guardian_name" and field.name != "guardian_phone" and field.name != "guardian_alt_phone" and field.name != "secondary_guardian_name" and field.name != "secondary_guardian_phone" %}
+          {% if field.name != "guardian_name" and field.name != "guardian_phone" and field.name != "guardian_alt_phone" and field.name != "secondary_guardian_name" and field.name != "secondary_guardian_phone" and field.name != "existing_guardian_id" and field.name != "existing_secondary_guardian_id" %}
           <div class="{% if field.name == 'full_name' or field.name == 'photo' %}sm:col-span-2{% endif %}">
             <label for="{{ field.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">{{ field.label }}{% if field.field.required %} <span class="text-rose-600">*</span>{% endif %}</label>
             {{ field }}
             {% if field.help_text %}<p class="mt-1 text-[10px] text-slate-500">{{ field.help_text }}</p>{% endif %}
-            {% if field.name == "class_group" or field.name == "dormitory" or field.name == "room" %}<p data-options-status="{{ field.name }}" role="status" aria-live="polite" class="mt-1 text-[10px] text-rose-700"></p>{% endif %}
+            {% if field.name == "class_group" or field.name == "dormitory" or field.name == "room" or field.name == "bed_number" %}<p data-options-status="{{ field.name }}" role="status" aria-live="polite" class="mt-1 text-[10px] text-rose-700"></p>{% endif %}
             {% for error in field.errors %}<p class="mt-1 text-[10px] text-rose-700">{{ error }}</p>{% endfor %}
           </div>
           {% endif %}
@@ -74,12 +76,47 @@
           <div>
             <label for="{{ field.id_for_label }}" class="mb-1 block text-xs font-semibold text-slate-700">{{ field.label }}</label>
             {{ field }}
+            {% if field.name == "guardian_phone" %}
+              <div id="guardian-match-card" class="mt-2 hidden rounded-lg border border-emerald-200 bg-emerald-50/80 p-2.5 text-xs text-emerald-900 shadow-xs">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <span class="inline-flex items-center gap-1 font-semibold text-emerald-800">
+                      <svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.857-9.809a.75.75 0 00-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 10-1.06 1.061l2.5 2.5a.75.75 0 001.137-.089l4-5.5z" clip-rule="evenodd" /></svg>
+                      Recognized Guardian:
+                    </span>
+                    <span id="guardian-match-name" class="font-bold"></span>
+                    <p id="guardian-match-students" class="mt-0.5 text-[10px] text-emerald-700"></p>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" id="btn-use-primary-guardian" class="rounded bg-emerald-700 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-800">Link Guardian</button>
+                    <button type="button" id="btn-dismiss-primary-guardian" class="rounded border border-emerald-300 bg-white px-1.5 py-1 text-[10px] font-medium text-emerald-700 hover:bg-emerald-50">Dismiss</button>
+                  </div>
+                </div>
+              </div>
+            {% elif field.name == "secondary_guardian_phone" %}
+              <div id="secondary-guardian-match-card" class="mt-2 hidden rounded-lg border border-emerald-200 bg-emerald-50/80 p-2.5 text-xs text-emerald-900 shadow-xs">
+                <div class="flex items-start justify-between gap-2">
+                  <div>
+                    <span class="inline-flex items-center gap-1 font-semibold text-emerald-800">
+                      <svg class="h-3.5 w-3.5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.857-9.809a.75.75 0 00-1.214-.882l-3.483 4.79-1.88-1.88a.75.75 0 10-1.06 1.061l2.5 2.5a.75.75 0 001.137-.089l4-5.5z" clip-rule="evenodd" /></svg>
+                      Recognized Guardian:
+                    </span>
+                    <span id="secondary-guardian-match-name" class="font-bold"></span>
+                    <p id="secondary-guardian-match-students" class="mt-0.5 text-[10px] text-emerald-700"></p>
+                  </div>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button type="button" id="btn-use-secondary-guardian" class="rounded bg-emerald-700 px-2 py-1 text-[10px] font-semibold text-white hover:bg-emerald-800">Link Guardian</button>
+                    <button type="button" id="btn-dismiss-secondary-guardian" class="rounded border border-emerald-300 bg-white px-1.5 py-1 text-[10px] font-medium text-emerald-700 hover:bg-emerald-50">Dismiss</button>
+                  </div>
+                </div>
+              </div>
+            {% endif %}
             {% for error in field.errors %}<p class="mt-1 text-[10px] text-rose-700">{{ error }}</p>{% endfor %}
           </div>
           {% endif %}
         {% endfor %}
       </div>
-      <p class="mt-2 text-[10px] text-slate-500">Enter each parent's name and phone together. If an exeat SMS cannot be delivered to the primary parent after retries, it will be tried with the second parent. Phone numbers may include a leading +.</p>
+      <p class="mt-2 text-[10px] text-slate-500">Enter each parent's name and phone together. If a phone number belongs to an existing parent/guardian with children in the school, you can link the same guardian with 1-click. Phone numbers may include a leading +.</p>
     </section>
 
     <footer class="flex flex-wrap justify-end gap-2 border-t border-slate-100 pt-4">
@@ -102,6 +139,7 @@
     const houseSelect = registrationForm.elements.namedItem("house");
     const dormitorySelect = registrationForm.elements.namedItem("dormitory");
     const roomSelect = registrationForm.elements.namedItem("room");
+    const bedSelect = registrationForm.elements.namedItem("bed_number");
     const genderSelect = registrationForm.elements.namedItem("gender");
     const activeRequests = new WeakMap();
 
@@ -114,21 +152,23 @@
       return parameters;
     }
 
-    function resetSelect(select, message = "---------") {
+    function resetSelect(select, message = "---------", disable = true) {
+      if (!select) return;
       const pendingRequest = activeRequests.get(select);
       if (pendingRequest) pendingRequest.abort();
       activeRequests.delete(select);
       select.replaceChildren(new Option(message, ""));
       select.value = "";
-      select.disabled = false;
+      select.disabled = disable;
     }
 
     function setStatus(fieldName, message = "") {
       const status = registrationForm.querySelector(`[data-options-status="${fieldName}"]`);
-      status.textContent = message;
+      if (status) status.textContent = message;
     }
 
     async function loadOptions(select, type, parameters, emptyMessage) {
+      if (!select) return;
       const previousRequest = activeRequests.get(select);
       if (previousRequest) previousRequest.abort();
 
@@ -171,70 +211,104 @@
           || activeRequests.get(select) !== controller
         ) return;
         activeRequests.delete(select);
-        // Leave the control enabled with just the blank option so its value is
-        // still submitted and the user can retry by changing the parent.
-        resetSelect(select, "Options could not be loaded");
+        resetSelect(select, "Options could not be loaded", false);
         setStatus(select.name, "Unable to load options. Change the parent selection to try again.");
       }
     }
 
-    classGroupSelect.addEventListener("change", () => {
-      setStatus("class_group");
-    });
-    registrationForm.elements.namedItem("programme").addEventListener("change", (event) => {
-      resetSelect(classGroupSelect);
-      setStatus("class_group");
-      if (event.target.value) {
-        loadOptions(
-          classGroupSelect,
-          "class_groups",
-          { programme_id: event.target.value },
-          "No class groups are configured for this programme."
-        );
-      }
-    });
-    houseSelect.addEventListener("change", (event) => {
-      resetSelect(dormitorySelect);
-      resetSelect(roomSelect);
-      setStatus("dormitory");
-      setStatus("room");
-      if (event.target.value) {
-        loadOptions(
-          dormitorySelect,
-          "dormitories",
-          withGender({ house_id: event.target.value }),
-          "No dormitories are configured for this house."
-        );
-      }
-    });
-    dormitorySelect.addEventListener("change", (event) => {
-      resetSelect(roomSelect);
-      setStatus("room");
-      if (event.target.value && houseSelect.value) {
-        const parameters = withGender({
-          house_id: houseSelect.value,
-          dormitory_id: event.target.value
-        });
-        if (registrationForm.dataset.currentRoomId) {
-          parameters.include_room_id = registrationForm.dataset.currentRoomId;
+    if (classGroupSelect) {
+      classGroupSelect.addEventListener("change", () => {
+        setStatus("class_group");
+      });
+    }
+
+    const programmeSelect = registrationForm.elements.namedItem("programme");
+    if (programmeSelect && classGroupSelect) {
+      programmeSelect.addEventListener("change", (event) => {
+        resetSelect(classGroupSelect);
+        setStatus("class_group");
+        if (event.target.value) {
+          loadOptions(
+            classGroupSelect,
+            "class_groups",
+            { programme_id: event.target.value },
+            "No class groups are configured for this programme."
+          );
         }
-        loadOptions(
-          roomSelect,
-          "rooms",
-          parameters,
-          "No available rooms are configured for this dormitory."
-        );
-      }
-    });
-    if (genderSelect) {
-      genderSelect.addEventListener("change", () => {
-        // A dormitory only accepts one gender, so the dependent choices must be
-        // rebuilt whenever the gender changes.
+      });
+    }
+
+    if (houseSelect) {
+      houseSelect.addEventListener("change", (event) => {
         resetSelect(dormitorySelect);
         resetSelect(roomSelect);
+        resetSelect(bedSelect);
         setStatus("dormitory");
         setStatus("room");
-        if (houseSelect.value) {
+        setStatus("bed_number");
+        if (event.target.value) {
+          loadOptions(
+            dormitorySelect,
+            "dormitories",
+            withGender({ house_id: event.target.value }),
+            "No dormitories are configured for this house."
+          );
+        }
+      });
+    }
+
+    if (dormitorySelect) {
+      dormitorySelect.addEventListener("change", (event) => {
+        resetSelect(roomSelect);
+        resetSelect(bedSelect);
+        setStatus("room");
+        setStatus("bed_number");
+        if (event.target.value && houseSelect && houseSelect.value) {
+          const parameters = withGender({
+            house_id: houseSelect.value,
+            dormitory_id: event.target.value
+          });
+          if (registrationForm.dataset.currentRoomId) {
+            parameters.include_room_id = registrationForm.dataset.currentRoomId;
+          }
+          loadOptions(
+            roomSelect,
+            "rooms",
+            parameters,
+            "No available rooms are configured for this dormitory."
+          );
+        }
+      });
+    }
+
+    if (roomSelect) {
+      roomSelect.addEventListener("change", (event) => {
+        resetSelect(bedSelect);
+        setStatus("bed_number");
+        if (event.target.value) {
+          const params = { room_id: event.target.value };
+          if (registrationForm.dataset.currentStudentId) {
+            params.student_id = registrationForm.dataset.currentStudentId;
+          }
+          loadOptions(
+            bedSelect,
+            "beds",
+            params,
+            "No beds available in this room."
+          );
+        }
+      });
+    }
+
+    if (genderSelect) {
+      genderSelect.addEventListener("change", () => {
+        resetSelect(dormitorySelect);
+        resetSelect(roomSelect);
+        resetSelect(bedSelect);
+        setStatus("dormitory");
+        setStatus("room");
+        setStatus("bed_number");
+        if (houseSelect && houseSelect.value) {
           loadOptions(
             dormitorySelect,
             "dormitories",
@@ -244,6 +318,115 @@
         }
       });
     }
+
+    // Guardian recognition setup
+    function setupGuardianRecognition(phoneInputName, nameInputName, altPhoneInputName, hiddenIdName, cardId, nameSpanId, studentsPId, linkBtnId, dismissBtnId) {
+      const phoneInput = registrationForm.elements.namedItem(phoneInputName);
+      const nameInput = registrationForm.elements.namedItem(nameInputName);
+      const altPhoneInput = altPhoneInputName ? registrationForm.elements.namedItem(altPhoneInputName) : null;
+      const hiddenIdInput = registrationForm.elements.namedItem(hiddenIdName);
+      const card = document.getElementById(cardId);
+      const nameSpan = document.getElementById(nameSpanId);
+      const studentsP = document.getElementById(studentsPId);
+      const linkBtn = document.getElementById(linkBtnId);
+      const dismissBtn = document.getElementById(dismissBtnId);
+
+      if (!phoneInput || !card || !linkBtn) return;
+
+      let debounceTimer = null;
+      let matchedGuardian = null;
+
+      async function checkPhone(phoneValue) {
+        phoneValue = (phoneValue || "").trim();
+        if (phoneValue.length < 9) {
+          card.classList.add("hidden");
+          matchedGuardian = null;
+          return;
+        }
+
+        const url = new URL(optionsUrl, window.location.href);
+        url.searchParams.set("type", "guardian_lookup");
+        url.searchParams.set("phone", phoneValue);
+
+        try {
+          const res = await fetch(url, {
+            headers: { Accept: "application/json" },
+            credentials: "same-origin"
+          });
+          if (!res.ok) return;
+          const data = await res.json();
+          if (data.found && data.guardian) {
+            matchedGuardian = data.guardian;
+            nameSpan.textContent = matchedGuardian.full_name + " (" + matchedGuardian.phone_number + ")";
+            if (matchedGuardian.dependents && matchedGuardian.dependents.length > 0) {
+              studentsP.textContent = "Parent/Guardian of: " + matchedGuardian.dependents.join(", ");
+            } else {
+              studentsP.textContent = "";
+            }
+            card.classList.remove("hidden");
+          } else {
+            card.classList.add("hidden");
+            matchedGuardian = null;
+          }
+        } catch (e) {
+          card.classList.add("hidden");
+          matchedGuardian = null;
+        }
+      }
+
+      phoneInput.addEventListener("input", () => {
+        if (hiddenIdInput) hiddenIdInput.value = "";
+        clearTimeout(debounceTimer);
+        debounceTimer = setTimeout(() => checkPhone(phoneInput.value), 400);
+      });
+
+      phoneInput.addEventListener("blur", () => {
+        clearTimeout(debounceTimer);
+        checkPhone(phoneInput.value);
+      });
+
+      linkBtn.addEventListener("click", () => {
+        if (!matchedGuardian) return;
+        if (nameInput) nameInput.value = matchedGuardian.full_name;
+        phoneInput.value = matchedGuardian.phone_number;
+        if (altPhoneInput && matchedGuardian.alt_phone_number) {
+          altPhoneInput.value = matchedGuardian.alt_phone_number;
+        }
+        if (hiddenIdInput) hiddenIdInput.value = matchedGuardian.id;
+        card.classList.add("hidden");
+      });
+
+      if (dismissBtn) {
+        dismissBtn.addEventListener("click", () => {
+          card.classList.add("hidden");
+          if (hiddenIdInput) hiddenIdInput.value = "";
+        });
+      }
+    }
+
+    setupGuardianRecognition(
+      "guardian_phone",
+      "guardian_name",
+      "guardian_alt_phone",
+      "existing_guardian_id",
+      "guardian-match-card",
+      "guardian-match-name",
+      "guardian-match-students",
+      "btn-use-primary-guardian",
+      "btn-dismiss-primary-guardian"
+    );
+
+    setupGuardianRecognition(
+      "secondary_guardian_phone",
+      "secondary_guardian_name",
+      null,
+      "existing_secondary_guardian_id",
+      "secondary-guardian-match-card",
+      "secondary-guardian-match-name",
+      "secondary-guardian-match-students",
+      "btn-use-secondary-guardian",
+      "btn-dismiss-secondary-guardian"
+    );
   }
 </script>
 {% endblock %}

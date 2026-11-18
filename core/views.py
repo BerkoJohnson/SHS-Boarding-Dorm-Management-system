@@ -80,6 +80,8 @@ from .models import (
     SMSDelivery,
     SMSOptOut,
     GroupSMSCampaign,
+    GateVisitorLog,
+    Guardian,
     House,
     Dormitory,
     DormitoryRoom,
@@ -209,12 +211,13 @@ from .services.guardian_decisions import (
     LINK_LIVE,
     GuardianDecisionError,
     decision_link_status,
+    guardian_decision_origin,
     guardian_rejected,
     issue_decision_link_for_request,
     record_guardian_decision,
     resolve_decision_link,
 )
-from .services.sms import enqueue_exeat_event_sms
+from .services.sms import enqueue_exeat_event_sms, normalize_phone_number
 from .services.group_sms import (
     count_unreachable_for_form,
     create_group_sms_campaign,
@@ -2864,6 +2867,91 @@ def student_registration_options_view(request):
             dormitory.pk,
             include_room_id=include_room_id,
         )
+    elif option_type == "beds":
+        try:
+            room_id = uuid.UUID(request.GET.get("room_id", ""))
+        except (TypeError, ValueError):
+            return HttpResponseBadRequest("A valid room is required.")
+        room = get_object_or_404(DormitoryRoom, pk=room_id)
+        other_boarders = Student.objects.filter(
+            room=room,
+            residency=Student.ResidencyStatus.BOARDING,
+        ).exclude(status=Student.EnrollmentStatus.COMPLETED)
+        student_id = request.GET.get("student_id")
+        if student_id:
+            try:
+                parsed_student_id = uuid.UUID(student_id)
+                other_boarders = other_boarders.exclude(pk=parsed_student_id)
+            except (TypeError, ValueError):
+                pass
+        occupied_beds = set(
+            other_boarders.exclude(bed_number__isnull=True).values_list(
+                "bed_number", flat=True
+            )
+        )
+        places_available = max(room.capacity - other_boarders.count(), 0)
+        free_beds = [
+            number
+            for number in range(1, room.capacity + 1)
+            if number not in occupied_beds
+        ][:places_available]
+        return JsonResponse(
+            {
+                "results": [
+                    {
+                        "id": number,
+                        "name": format_bed_label(number, room.capacity, include_slot=True),
+                    }
+                    for number in free_beds
+                ]
+            }
+        )
+    elif option_type == "guardian_lookup":
+        phone_query = (request.GET.get("phone") or "").strip()
+        if not phone_query:
+            return JsonResponse({"found": False})
+        normalized = normalize_phone_number(phone_query)
+        candidates = [phone_query]
+        if normalized and normalized != phone_query:
+            candidates.append(normalized)
+        if phone_query.startswith("+233") and len(phone_query) == 13:
+            candidates.append("0" + phone_query[4:])
+        elif phone_query.startswith("0") and len(phone_query) == 10:
+            candidates.append("+233" + phone_query[1:])
+
+        matching_guardian = (
+            Guardian.objects.filter(
+                Q(phone_number__in=candidates) | Q(alt_phone_number__in=candidates)
+            )
+            .order_by("full_name")
+            .first()
+        )
+        if not matching_guardian:
+            return JsonResponse({"found": False})
+
+        dependents = list(
+            Student.all_objects.filter(
+                Q(guardian=matching_guardian) | Q(secondary_guardian=matching_guardian)
+            )
+            .order_by("full_name")
+            .values("full_name", "class_group__name", "status")[:4]
+        )
+        dependent_summaries = [
+            f"{d['full_name']} ({d['class_group__name'] or 'No Class'})"
+            for d in dependents
+        ]
+        return JsonResponse(
+            {
+                "found": True,
+                "guardian": {
+                    "id": str(matching_guardian.pk),
+                    "full_name": matching_guardian.full_name,
+                    "phone_number": matching_guardian.phone_number,
+                    "alt_phone_number": matching_guardian.alt_phone_number or "",
+                    "dependents": dependent_summaries,
+                },
+            }
+        )
     else:
         return HttpResponseBadRequest("An option type is required.")
 
@@ -3976,12 +4064,20 @@ def exeat_create_view(request):
                 f"Exeat Request {exeat.exeat_number} submitted for {exeat.student.full_name}.{routing_note}",
             )
             if guardian_has_phone and guardian_link is None:
-                messages.warning(
-                    request,
-                    "No online guardian consent link could be generated. Contact "
-                    "the guardian or school directly about this request; use the "
-                    "verified public HTTPS school domain for future linked requests.",
-                )
+                if guardian_decision_origin(request):
+                    messages.warning(
+                        request,
+                        "No online guardian consent link was generated because the "
+                        "scheduled departure time has already passed. Contact the "
+                        "guardian directly if consent is still needed.",
+                    )
+                else:
+                    messages.warning(
+                        request,
+                        "No online guardian consent link could be generated. Contact "
+                        "the guardian or school directly about this request; use the "
+                        "verified public HTTPS school domain for future linked requests.",
+                    )
             # Redirect to list so submitter sees their freshly-submitted PENDING entry,
             # alongside the rest of the register (not the dashboard).
             return redirect("core:exeat_list")
