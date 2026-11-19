@@ -87,7 +87,8 @@
   <header
     class="flex flex-col gap-3 p-4 bg-white border shadow-xs rounded-xl border-slate-200 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700/80 dark:bg-[#131b2e]">
     <div>
-      <h1 class="text-base font-bold text-slate-900 dark:text-white">{{ house.name }}{% if not "house" in house.name|lower %} House{% endif %}</h1>
+      <h1 class="text-base font-bold text-slate-900 dark:text-white">{{ house.name }}{% if not "house" in
+        house.name|lower %} House{% endif %}</h1>
       <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
         Manage enrolled students, bulk room assignments, and double-bed (bunk) allocations.
       </p>
@@ -109,7 +110,8 @@
           @change="window.location.href = $event.target.selectedOptions[0].dataset.url + '{% if placement_filter %}?placement={{ placement_filter }}{% endif %}'"
           class="px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white">
           {% for h in all_houses %}
-          <option value="{{ h.pk }}" data-url="{% url 'core:house_roster' h.pk %}" {% if h.pk == house.pk %}selected{% endif %}>{{ h.name }}</option>
+          <option value="{{ h.pk }}" data-url="{% url 'core:house_roster' h.pk %}" {% if h.pk==house.pk %}selected{%
+            endif %}>{{ h.name }}</option>
           {% endfor %}
         </select>
       </div>
