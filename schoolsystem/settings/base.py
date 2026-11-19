@@ -409,6 +409,9 @@ STORAGES = {
         "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
     },
 }
+# Fall back to unhashed asset URLs when an entry is missing from staticfiles.json
+# rather than throwing ValueError and taking down production during deployments.
+WHITENOISE_MANIFEST_STRICT = False
 
 if MEDIA_STORAGE_BACKEND == "neon_s3":
     neon_storage_environment = {
