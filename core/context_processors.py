@@ -306,40 +306,52 @@ def header_context(request) -> Dict[str, Any]:
                 total_notifications,
             ) = cached_alerts
         else:
-            # 1. Overdue Exeats (Students departed through gate but past expected return)
-            overdue_exeats = Exeat.objects.filter(
+            # 1. Overdue and Unresolved Exeats (combined into 1 aggregate query pass)
+            past_due_base = Exeat.objects.filter(
                 status=Exeat.Status.APPROVED,
                 expected_return__lte=now,
-            ).filter(
-                Q(movement__actual_departure__isnull=False, movement__actual_return__isnull=True)
-                | Q(
-                    reconciliation__outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
-                    reconciliation__actual_return__isnull=True,
-                )
-            ).select_related("student__house", "student").order_by("expected_return")
+            )
             if not is_school_wide:
-                overdue_exeats = (
-                    overdue_exeats.filter(student__house_id=house_scope_id)
+                past_due_base = (
+                    past_due_base.filter(student__house_id=house_scope_id)
                     if house_scope_id is not None
-                    else overdue_exeats.none()
+                    else past_due_base.none()
                 )
 
-            overdue_count = overdue_exeats.count()
-
-            unresolved_exeats = Exeat.objects.filter(
-                status=Exeat.Status.APPROVED,
-                expected_return__lte=now,
+            overdue_filter = Q(
+                movement__actual_departure__isnull=False,
+                movement__actual_return__isnull=True,
+            ) | Q(
+                reconciliation__outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+                reconciliation__actual_return__isnull=True,
+            )
+            unresolved_filter = Q(
                 movement__actual_departure__isnull=True,
                 movement__actual_return__isnull=True,
                 reconciliation__isnull=True,
-            ).select_related("student__house", "student").order_by("expected_return")
-            if not is_school_wide:
-                unresolved_exeats = (
-                    unresolved_exeats.filter(student__house_id=house_scope_id)
-                    if house_scope_id is not None
-                    else unresolved_exeats.none()
-                )
-            unresolved_count = unresolved_exeats.count()
+            )
+
+            exeat_counts = past_due_base.aggregate(
+                overdue_count=Count("id", filter=overdue_filter),
+                unresolved_count=Count("id", filter=unresolved_filter),
+            )
+            overdue_count = exeat_counts["overdue_count"] or 0
+            unresolved_count = exeat_counts["unresolved_count"] or 0
+
+            overdue_exeats = (
+                past_due_base.filter(overdue_filter)
+                .select_related("student__house", "student")
+                .order_by("expected_return")
+                if overdue_count > 0
+                else Exeat.objects.none()
+            )
+            unresolved_exeats = (
+                past_due_base.filter(unresolved_filter)
+                .select_related("student__house", "student")
+                .order_by("expected_return")
+                if unresolved_count > 0
+                else Exeat.objects.none()
+            )
 
             # 2. Pending Exeats requiring approval — SCOPED to user jurisdiction
             #    Admins and Senior Housemasters see all pending requests; regular
@@ -348,20 +360,25 @@ def header_context(request) -> Dict[str, Any]:
             pending_count = pending_exeats.count()
 
             # 3. Critical Infractions
-            critical_records = DisciplinaryRecord.objects.filter(
+            critical_records_base = DisciplinaryRecord.objects.filter(
                 severity=DisciplinaryRecord.Severity.CRITICAL,
                 corrected_at__isnull=True,
-            ).select_related("student", "student__house").order_by("-created_at")
+            )
             if role not in CONDUCT_ROLES and role not in ADMIN_ROLES:
-                critical_records = critical_records.none()
-            if not is_school_wide:
-                critical_records = (
-                    critical_records.filter(student__house_id=house_scope_id)
+                critical_records_base = critical_records_base.none()
+            elif not is_school_wide:
+                critical_records_base = (
+                    critical_records_base.filter(student__house_id=house_scope_id)
                     if house_scope_id is not None
-                    else critical_records.none()
+                    else critical_records_base.none()
                 )
 
-            critical_count = critical_records.count()
+            critical_count = critical_records_base.count()
+            critical_records = (
+                critical_records_base.select_related("student", "student__house").order_by("-created_at")
+                if critical_count > 0
+                else DisciplinaryRecord.objects.none()
+            )
 
             # Build structured list of notification items for dropdown presentation
             notifications: List[Dict[str, Any]] = []
@@ -427,8 +444,14 @@ def header_context(request) -> Dict[str, Any]:
                     "icon": "shield-alert",
                 })
 
-            unread_roll_call_notifications = user.roll_call_notifications.filter(
+            unread_roll_call_notifications_qs = user.roll_call_notifications.filter(
                 read_at__isnull=True
+            )
+            unread_roll_call_notifications = list(unread_roll_call_notifications_qs[:4])
+            unread_roll_call_count = (
+                len(unread_roll_call_notifications)
+                if len(unread_roll_call_notifications) < 4
+                else unread_roll_call_notifications_qs.count()
             )
             for notification in unread_roll_call_notifications[:3]:
                 notifications.append({
@@ -447,9 +470,15 @@ def header_context(request) -> Dict[str, Any]:
 
             # Persisted alerts (a guardian answering a pass, a dispute, a late return)
             # are the same feed the mobile app reads, so the web bell shows them too.
-            unread_staff_notifications = StaffNotification.objects.filter(
+            unread_staff_notifications_qs = StaffNotification.objects.filter(
                 user=user, read_at__isnull=True
             ).order_by("-created_at")
+            unread_staff_notifications = list(unread_staff_notifications_qs[:4])
+            unread_staff_count = (
+                len(unread_staff_notifications)
+                if len(unread_staff_notifications) < 4
+                else unread_staff_notifications_qs.count()
+            )
             for notification in unread_staff_notifications[:3]:
                 notifications.append({
                     "category": "staff_alert",
@@ -548,8 +577,8 @@ def header_context(request) -> Dict[str, Any]:
                 + unresolved_count
                 + pending_count
                 + critical_count
-                + unread_roll_call_notifications.count()
-                + unread_staff_notifications.count()
+                + unread_roll_call_count
+                + unread_staff_count
                 + (1 if unassigned_placement_count > 0 else 0)
             )
             cached_alerts = (
@@ -564,7 +593,7 @@ def header_context(request) -> Dict[str, Any]:
                 placement_target_url,
                 total_notifications,
             )
-            cache.set(alerts_cache_key, cached_alerts, timeout=30)
+            cache.set(alerts_cache_key, cached_alerts, timeout=120)
 
     # 4. User identity and Housemaster profile resolution
     user_initials = get_user_initials(user)

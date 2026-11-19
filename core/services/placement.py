@@ -553,19 +553,23 @@ def allocate_room_beds(
         return room_boarders
 
 
-def build_room_bunk_layout(room: DormitoryRoom) -> List[Dict[str, object]]:
+def build_room_bunk_layout(
+    room: DormitoryRoom,
+    occupants: Optional[Dict[int, Student]] = None,
+) -> List[Dict[str, object]]:
     """Build a structured list of double-decker bunks for ``room``.
 
     Each bunk item represents a physical bed unit (Bed 1, Bed 2, ...) with its
     ``upper`` slot (odd number) and ``lower`` slot (even number, or ``None`` when
     the room capacity is odd and the final unit is a single bed).
     """
-    occupants = {
-        s.bed_number: s
-        for s in active_boarders()
-        .select_related("class_group", "programme")
-        .filter(room=room, bed_number__isnull=False)
-    }
+    if occupants is None:
+        occupants = {
+            s.bed_number: s
+            for s in active_boarders()
+            .select_related("class_group", "programme")
+            .filter(room=room, bed_number__isnull=False)
+        }
     bunks: List[Dict[str, object]] = []
     capacity = room.capacity or 0
     for start_slot in range(1, capacity + 1, 2):

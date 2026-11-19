@@ -5,6 +5,7 @@ import logging
 import mimetypes
 import re
 import uuid
+from collections import defaultdict
 from pathlib import Path
 
 from django.conf import settings
@@ -533,6 +534,7 @@ def dashboard_view(request):
         scoped_exeats = scoped_exeats.filter(student__house_id=house_scope.pk)
     confirmed_out_q = Q(status=Exeat.Status.APPROVED) & confirmed_out_exeat_filter()
     exeat_counts = scoped_exeats.aggregate(
+        total_count=Count("id"),
         pending_exeats=Count(
             "id", filter=Q(status=Exeat.Status.PENDING), distinct=True
         ),
@@ -644,7 +646,12 @@ def dashboard_view(request):
             exeat,
             profile=profile,
         )
-    total_matching_exeats = max(exeats_qs.count(), len(recent_exeats))
+    if len(recent_exeats) < 5:
+        total_matching_exeats = len(recent_exeats)
+    elif not query and status_filter == "all":
+        total_matching_exeats = exeat_counts.get("total_count", 0) or exeats_qs.count()
+    else:
+        total_matching_exeats = exeats_qs.count()
 
     sms_enabled = SMSConfiguration.is_enabled()
     recent_sms_failures = 0
@@ -1622,38 +1629,62 @@ def house_student_roster_view(request, house_pk=None):
                 | Q(room__name__icontains=query)
             )
 
+    tab_agg = filtered_base.aggregate(
+        all_count=Count("id"),
+        needs_dorm=Count(
+            "id",
+            filter=Q(
+                residency=Student.ResidencyStatus.BOARDING,
+                dormitory__isnull=True,
+            ),
+        ),
+        needs_room=Count(
+            "id",
+            filter=Q(
+                residency=Student.ResidencyStatus.BOARDING,
+                dormitory__isnull=False,
+                room__isnull=True,
+            ),
+        ),
+        needs_bed=Count(
+            "id",
+            filter=Q(
+                residency=Student.ResidencyStatus.BOARDING,
+                room__isnull=False,
+                bed_number__isnull=True,
+            ),
+        ),
+        unplaced=Count(
+            "id",
+            filter=Q(residency=Student.ResidencyStatus.BOARDING)
+            & (
+                Q(dormitory__isnull=True)
+                | Q(room__isnull=True)
+                | Q(bed_number__isnull=True)
+            ),
+        ),
+        placed=Count(
+            "id",
+            filter=Q(
+                residency=Student.ResidencyStatus.BOARDING,
+                dormitory__isnull=False,
+                room__isnull=False,
+                bed_number__isnull=False,
+            ),
+        ),
+        day=Count(
+            "id",
+            filter=Q(residency=Student.ResidencyStatus.DAY),
+        ),
+    )
     tab_counts = {
-        "all": filtered_base.count(),
-        "needs_dorm": filtered_base.filter(
-            residency=Student.ResidencyStatus.BOARDING,
-            dormitory__isnull=True,
-        ).count(),
-        "needs_room": filtered_base.filter(
-            residency=Student.ResidencyStatus.BOARDING,
-            dormitory__isnull=False,
-            room__isnull=True,
-        ).count(),
-        "needs_bed": filtered_base.filter(
-            residency=Student.ResidencyStatus.BOARDING,
-            room__isnull=False,
-            bed_number__isnull=True,
-        ).count(),
-        "unplaced": filtered_base.filter(
-            residency=Student.ResidencyStatus.BOARDING
-        ).filter(
-            Q(dormitory__isnull=True)
-            | Q(room__isnull=True)
-            | Q(bed_number__isnull=True)
-        ).count(),
-        "placed": filtered_base.filter(
-            residency=Student.ResidencyStatus.BOARDING,
-            dormitory__isnull=False,
-            room__isnull=False,
-            bed_number__isnull=False,
-        ).count(),
-        "day": filtered_base.filter(
-            residency=Student.ResidencyStatus.DAY,
-        ).count(),
+        "all": tab_agg["all_count"] or 0,
+        "needs_dorm": tab_agg["needs_dorm"] or 0,
+        "needs_room": tab_agg["needs_room"] or 0,
+        "needs_bed": tab_agg["needs_bed"] or 0,
+        "unplaced": tab_agg["unplaced"] or 0,
+        "placed": tab_agg["placed"] or 0,
+        "day": tab_agg["day"] or 0,
     }
 
     placement_filter = request.GET.get("placement", "all").strip().lower()
@@ -2769,17 +2800,31 @@ def house_bunk_chart_view(request, house_pk):
             )
 
     target_dorms = [selected_dorm] if selected_dorm else dormitories
+
+    # Pre-fetch all boarders assigned to target rooms in a single query pass
+    all_target_room_ids = [
+        rm.pk for dorm in target_dorms for rm in dorm.rooms.all()
+    ]
+    all_room_boarders = (
+        active_boarders()
+        .select_related("class_group", "programme")
+        .filter(house=house, room_id__in=all_target_room_ids)
+        .order_by("full_name", "admission_no")
+    )
+    occupants_by_room = defaultdict(dict)
+    unbedded_by_room = defaultdict(list)
+    for s in all_room_boarders:
+        if s.bed_number is not None:
+            occupants_by_room[s.room_id][s.bed_number] = s
+        else:
+            unbedded_by_room[s.room_id].append(s)
+
     chart_blocks = []
     for dorm in target_dorms:
         rooms_data = []
         for rm in dorm.rooms.all().order_by("name"):
-            bunks = build_room_bunk_layout(rm)
-            unbedded = list(
-                active_boarders()
-                .select_related("class_group", "programme")
-                .filter(house=house, room=rm, bed_number__isnull=True)
-                .order_by("full_name", "admission_no")
-            )
+            bunks = build_room_bunk_layout(rm, occupants=occupants_by_room[rm.pk])
+            unbedded = unbedded_by_room[rm.pk]
             rooms_data.append(
                 {
                     "room": rm,
@@ -3341,12 +3386,14 @@ def student_record_view(request, student_pk):
     return render(request, "core/students/record.html", context)
 
 
-def _student_photo_response(student):
+def _student_photo_response(student, etag=None):
     response = FileResponse(
         student.photo.open("rb"),
         content_type=mimetypes.guess_type(student.photo.name)[0]
         or "application/octet-stream",
     )
+    if etag:
+        response["ETag"] = etag
     response["X-Content-Type-Options"] = "nosniff"
     response["X-Robots-Tag"] = "noindex, nofollow"
     return response
@@ -3368,18 +3415,26 @@ def student_photo_view(request, student_pk):
         )
     if not student.photo:
         raise Http404("No student photo is available.")
-    if request.GET.get("size") == "thumb":
+
+    size = request.GET.get("size", "full")
+    updated_ts = int(student.updated_at.timestamp()) if getattr(student, "updated_at", None) else 0
+    etag = f'"{student_pk}-{updated_ts}-{size}"'
+    if request.headers.get("If-None-Match") == etag:
+        return HttpResponse(status=304)
+
+    if size == "thumb":
         try:
             from core.services.media_optimization import render_student_photo_thumbnail
 
             thumb_bytes, content_type = render_student_photo_thumbnail(student)
         except Exception:
-            return _student_photo_response(student)
+            return _student_photo_response(student, etag=etag)
         response = HttpResponse(thumb_bytes, content_type=content_type)
+        response["ETag"] = etag
         response["X-Content-Type-Options"] = "nosniff"
         response["X-Robots-Tag"] = "noindex, nofollow"
         return response
-    return _student_photo_response(student)
+    return _student_photo_response(student, etag=etag)
 
 
 @login_required
