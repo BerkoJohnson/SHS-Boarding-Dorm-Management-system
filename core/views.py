@@ -7816,18 +7816,34 @@ def configuration_hub_view(request):
         page_parameter="houses_page",
         per_page=10,
     )
+    dormitory_house_filter = request.GET.get("dormitory_house") or ""
+    dormitories_qs = (
+        Dormitory.objects.select_related("house")
+        .annotate(room_count=Count("rooms"))
+        .order_by("house__display_order", "house__name", "name")
+    )
+    if dormitory_house_filter:
+        dormitories_qs = dormitories_qs.filter(house_id=dormitory_house_filter)
+
     dormitories, _ = paginate_queryset(
-        Dormitory.objects.select_related("house").order_by(
-            "house__display_order", "house__name", "name"
-        ),
+        dormitories_qs,
         request,
         page_parameter="dormitories_page",
         per_page=10,
     )
+
+    room_house_filter = request.GET.get("room_house") or ""
+    room_dormitory_filter = request.GET.get("room_dormitory") or ""
+    rooms_qs = DormitoryRoom.objects.select_related(
+        "dormitory", "dormitory__house"
+    ).order_by("dormitory__house__name", "dormitory__name", "name")
+    if room_house_filter:
+        rooms_qs = rooms_qs.filter(dormitory__house_id=room_house_filter)
+    if room_dormitory_filter:
+        rooms_qs = rooms_qs.filter(dormitory_id=room_dormitory_filter)
+
     rooms, _ = paginate_queryset(
-        DormitoryRoom.objects.select_related("dormitory", "dormitory__house").order_by(
-            "dormitory__house__name", "dormitory__name", "name"
-        ),
+        rooms_qs,
         request,
         page_parameter="rooms_page",
         per_page=10,
@@ -7877,6 +7893,10 @@ def configuration_hub_view(request):
         "config_classgroup_form": ClassGroupForm(),
         "config_staff_form": config_staff_form,
         "houses_with_dormitories": all_houses_with_dormitories,
+        "all_houses": House.objects.order_by("display_order", "name"),
+        "selected_dormitory_house": dormitory_house_filter,
+        "selected_room_house": room_house_filter,
+        "selected_room_dormitory": room_dormitory_filter,
         "config_operational_form": OperationalSettingsForm(instance=get_operational_settings()),
         "config_school_identity_form": SchoolIdentityForm(instance=SchoolConfiguration.get_solo()),
         "config_capacity_exception_form": DormitoryCapacityExceptionForm(),

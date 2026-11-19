@@ -2080,6 +2080,16 @@ class DormitoryRoomForm(forms.ModelForm):
         }
         labels = {"dormitory": "Dormitory", "name": "Room name", "capacity": "Number of places"}
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "dormitory" in self.fields:
+            self.fields["dormitory"].queryset = Dormitory.objects.select_related("house").order_by(
+                "house__name", "gender", "name"
+            )
+            self.fields["dormitory"].label_from_instance = (
+                lambda obj: f"{obj.house.name} — {obj.name} ({obj.get_gender_display()})"
+            )
+
 
 class ClassGroupForm(forms.ModelForm):
     class Meta:
