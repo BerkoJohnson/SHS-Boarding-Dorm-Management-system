@@ -450,6 +450,7 @@ def dashboard_view(request):
         request.user.is_superuser
         or (profile and profile.role in ADMIN_ROLES)
         or (housemaster and housemaster.house_id)
+        or (profile and profile.roll_call_dormitories.exists())
     )
     if not has_dashboard_scope:
         return render(request, "core/access_pending.html")
@@ -7758,15 +7759,27 @@ def configuration_hub_view(request):
 
     staff_accounts = (
         get_user_model()
-        .objects.select_related("profile")
-        .prefetch_related("profile__roll_call_dormitories")
+        .objects.select_related("profile", "housemaster__house")
+        .prefetch_related("profile__roll_call_dormitories__house")
         .filter(is_staff=True)
         .order_by("username")
     )
     config_staff_form = StaffAccountForm()
+    config_staff_form.fields["house"].queryset = House.objects.order_by("display_order", "name")
     config_staff_form.fields["roll_call_dormitories"].queryset = (
         Dormitory.objects.select_related("house").order_by("house__name", "name")
     )
+    all_houses_with_dormitories = [
+        {
+            "id": str(h.pk),
+            "name": h.name,
+            "dormitories": [
+                {"id": str(d.pk), "name": d.name, "gender": d.get_gender_display()}
+                for d in h.dormitories.all()
+            ],
+        }
+        for h in House.objects.prefetch_related("dormitories").order_by("display_order", "name")
+    ]
     academic_periods, _ = paginate_queryset(
         AcademicPeriod.objects.select_related("academic_year", "academic_term").order_by("-start_date"),
         request,
@@ -7863,6 +7876,7 @@ def configuration_hub_view(request):
         "config_room_form": DormitoryRoomForm(),
         "config_classgroup_form": ClassGroupForm(),
         "config_staff_form": config_staff_form,
+        "houses_with_dormitories": all_houses_with_dormitories,
         "config_operational_form": OperationalSettingsForm(instance=get_operational_settings()),
         "config_school_identity_form": SchoolIdentityForm(instance=SchoolConfiguration.get_solo()),
         "config_capacity_exception_form": DormitoryCapacityExceptionForm(),
@@ -7897,52 +7911,94 @@ def configuration_hub_view(request):
 
 
 def _save_staff_account(request, data, user=None):
-        user_model = get_user_model()
-        if user is None:
-            user = user_model(
-                username=data["username"],
-                first_name=data["first_name"],
-                last_name=data["last_name"],
-                email=data["email"],
-            )
-        user.username = data["username"]
-        user.first_name = data["first_name"]
-        user.last_name = data["last_name"]
-        user.email = data["email"]
-        user.is_staff = True
-        user.is_active = data["is_active"]
-        if data["password"]:
-            user.set_password(data["password"])
-        elif user._state.adding:
-            user.set_unusable_password()
-        user.save()
+    user_model = get_user_model()
+    is_new = user is None
+    if user is None:
+        user = user_model(
+            username=data["username"],
+            first_name=data["first_name"],
+            last_name=data["last_name"],
+            email=data["email"],
+        )
+    user.username = data["username"]
+    user.first_name = data["first_name"]
+    user.last_name = data["last_name"]
+    user.email = data["email"]
+    user.is_staff = True
+    user.is_active = data["is_active"]
+    if data.get("password"):
+        user.set_password(data["password"])
+    elif user._state.adding:
+        user.set_unusable_password()
+    user.save()
 
-        profile, _created = UserProfile.objects.get_or_create(user=user)
-        profile.role = data["role"]
-        profile.phone_number = data["phone_number"]
-        profile.save(
-            update_fields=[
-                "role",
-                "phone_number",
-                "updated_at",
-            ]
-        )
-        profile.roll_call_dormitories.set(data["roll_call_dormitories"])
-        ConfigurationAuditLog.objects.create(
-            actor=request.user,
-            event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
-            description=f"Staff account updated: {user.get_full_name() or user.username}.",
-            details={
-                "user_id": str(user.pk),
-                "role": data["role"],
-                "roll_call_dormitory_ids": [
-                    str(dormitory.pk)
-                    for dormitory in data["roll_call_dormitories"]
-                ],
-                "entity": "staff",
-            },
-        )
-        return user
+    profile, _created = UserProfile.objects.get_or_create(user=user)
+    profile.role = data["role"]
+    profile.phone_number = data["phone_number"]
+    profile.save(
+        update_fields=[
+            "role",
+            "phone_number",
+            "updated_at",
+        ]
+    )
+    dormitories = list(data.get("roll_call_dormitories") or [])
+    profile.roll_call_dormitories.set(dormitories)
+
+    # House & HouseMaster synchronization
+    role = data.get("role")
+    house = data.get("house")
+    if not house and dormitories:
+        house = dormitories[0].house
+
+    if role in (StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSE_TUTOR) and house:
+        hm = HouseMaster.objects.filter(user=user).first()
+        if not hm:
+            hm_with_staff_id = HouseMaster.objects.filter(staff_id=user.username).first()
+            if hm_with_staff_id and (hm_with_staff_id.user is None or hm_with_staff_id.user == user):
+                hm = hm_with_staff_id
+                hm.user = user
+
+        if hm:
+            hm.house = house
+            hm.full_name = f"{user.first_name} {user.last_name}".strip() or user.username
+            hm.phone_number = data.get("phone_number") or "+233000000000"
+            hm.is_senior_housemaster = (role == StaffRole.SENIOR_HOUSEMASTER)
+            if dormitories:
+                hm.assigned_dormitory = dormitories[0]
+            hm.save()
+        else:
+            staff_id_val = user.username
+            if HouseMaster.objects.filter(staff_id=staff_id_val).exists():
+                staff_id_val = f"{user.username}-{user.pk}"
+            HouseMaster.objects.create(
+                user=user,
+                house=house,
+                full_name=f"{user.first_name} {user.last_name}".strip() or user.username,
+                staff_id=staff_id_val,
+                phone_number=data.get("phone_number") or "+233000000000",
+                is_senior_housemaster=(role == StaffRole.SENIOR_HOUSEMASTER),
+                assigned_dormitory=dormitories[0] if dormitories else None,
+            )
+    elif role not in (StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSE_TUTOR):
+        HouseMaster.objects.filter(user=user).delete()
+
+    ConfigurationAuditLog.objects.create(
+        actor=request.user,
+        event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
+        description=f"Staff account {'created' if is_new else 'updated'}: {user.get_full_name() or user.username}.",
+        details={
+            "user_id": str(user.pk),
+            "role": data["role"],
+            "house_id": str(house.pk) if house else None,
+            "roll_call_dormitory_ids": [
+                str(dormitory.pk)
+                for dormitory in dormitories
+            ],
+            "entity": "staff",
+        },
+    )
+    return user
 
 
 @login_required
@@ -7979,6 +8035,13 @@ def roll_call_staff_accounts_view(request):
 
         initial = None
         if editing_user is not None:
+            assigned_house_id = None
+            if hasattr(editing_user, "housemaster") and editing_user.housemaster and editing_user.housemaster.house_id:
+                assigned_house_id = editing_user.housemaster.house_id
+            elif editing_user.profile.roll_call_dormitories.exists():
+                first_dorm = editing_user.profile.roll_call_dormitories.select_related("house").first()
+                if first_dorm and first_dorm.house_id:
+                    assigned_house_id = first_dorm.house_id
             initial = {
                 "username": editing_user.username,
                 "first_name": editing_user.first_name,
@@ -7986,6 +8049,7 @@ def roll_call_staff_accounts_view(request):
                 "email": editing_user.email,
                 "phone_number": editing_user.profile.phone_number,
                 "role": editing_user.profile.role,
+                "house": assigned_house_id,
                 "roll_call_dormitories": (
                     editing_user.profile.roll_call_dormitories.all()
                 ),
@@ -8003,13 +8067,15 @@ def roll_call_staff_accounts_view(request):
         form = StaffAccountForm(
             request.POST or None,
             initial=initial,
+            is_edit=bool(editing_user),
         )
+        form.fields["house"].queryset = House.objects.order_by("display_order", "name")
         form.fields["roll_call_dormitories"].queryset = dormitory_queryset
         form.fields["role"].choices = allowed_roles
 
         if request.method == "POST" and form.is_valid():
             data = form.cleaned_data
-            if editing_user is None and not data["password"]:
+            if editing_user is None and not data.get("password"):
                 form.add_error("password", "Add a starting password for the new account.")
             else:
                 _save_staff_account(request, data, user=editing_user)
@@ -8025,6 +8091,101 @@ def roll_call_staff_accounts_view(request):
                 "editing_user": editing_user,
             },
         )
+
+
+@login_required
+@role_required(StaffRole.ADMIN)
+@require_POST
+def send_staff_password_reset_view(request, user_id):
+    """Trigger an email with a secure password reset link to a staff member."""
+    user = get_object_or_404(get_user_model(), pk=user_id)
+    if not user.email:
+        messages.error(
+            request,
+            f"Cannot send reset link: Staff member '{user.get_full_name() or user.username}' does not have an email address configured. Please edit the account to add an email address first.",
+        )
+        return redirect("core:configuration")
+
+    try:
+        from core.services.staff_account import send_staff_password_reset_email
+        send_staff_password_reset_email(request, user, actor=request.user)
+        messages.success(
+            request,
+            f"Password reset link successfully sent to {user.get_full_name() or user.username} ({user.email}).",
+        )
+    except Exception as exc:
+        messages.error(
+            request,
+            f"Failed to dispatch password reset email: {exc}",
+        )
+    return redirect("core:configuration")
+
+
+def staff_password_reset_confirm_view(request, uidb64, token):
+    """Public token-validated password reset form for staff members."""
+    from django.contrib.auth import get_user_model
+    from django.contrib.auth.tokens import default_token_generator
+    from django.utils.http import urlsafe_base64_decode
+    from django.utils.encoding import force_str
+
+    user_model = get_user_model()
+    user = None
+    try:
+        uid = force_str(urlsafe_base64_decode(uidb64))
+        user = user_model.objects.get(pk=uid)
+    except (TypeError, ValueError, OverflowError, user_model.DoesNotExist):
+        user = None
+
+    is_valid = bool(user is not None and default_token_generator.check_token(user, token))
+
+    school_config = SchoolConfiguration.get_solo()
+    school_name = (school_config.name if school_config else "") or "Eden High School"
+
+    if not is_valid:
+        return render(
+            request,
+            "registration/password_reset_confirm.html",
+            {
+                "validlink": False,
+                "school_name": school_name,
+            },
+            status=400,
+        )
+
+    errors = []
+    if request.method == "POST":
+        new_password = request.POST.get("new_password", "").strip()
+        confirm_password = request.POST.get("confirm_password", "").strip()
+
+        if not new_password:
+            errors.append("Please enter a new password.")
+        elif len(new_password) < 8:
+            errors.append("Password must be at least 8 characters long.")
+        elif new_password != confirm_password:
+            errors.append("Passwords do not match. Please re-enter them.")
+
+        if not errors:
+            user.set_password(new_password)
+            user.save()
+            ConfigurationAuditLog.objects.create(
+                actor=user,
+                event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
+                description=f"Staff password reset completed for {user.get_full_name() or user.username}.",
+                details={"user_id": str(user.pk), "action": "password_reset_confirmed"},
+            )
+            messages.success(request, "Your password has been reset successfully. Please sign in with your new credentials.")
+            return redirect("core:login")
+
+    return render(
+        request,
+        "registration/password_reset_confirm.html",
+        {
+            "validlink": True,
+            "target_user": user,
+            "errors": errors,
+            "school_name": school_name,
+        },
+    )
 
 
 @login_required
@@ -8172,7 +8333,9 @@ def save_configuration_entity_view(request, entity, entity_id=None):
     }
 
     if entity == "staff":
-        form = StaffAccountForm(request.POST)
+        is_edit = bool(entity_id)
+        form = StaffAccountForm(request.POST, is_edit=is_edit)
+        form.fields["house"].queryset = House.objects.all()
         form.fields["roll_call_dormitories"].queryset = Dormitory.objects.all()
         if not form.is_valid():
             for error in form.non_field_errors():
@@ -8187,7 +8350,7 @@ def save_configuration_entity_view(request, entity, entity_id=None):
         if entity_id:
             user = get_object_or_404(get_user_model(), pk=entity_id)
         else:
-            if not data["password"]:
+            if not data.get("password"):
                 messages.error(request, "Add a starting password for the new staff account.")
                 return redirect("core:configuration")
         _save_staff_account(request, data, user=user)

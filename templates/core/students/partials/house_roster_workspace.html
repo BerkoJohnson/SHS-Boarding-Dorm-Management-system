@@ -286,38 +286,6 @@
       </div>
     </div>
   </form>
-  <option value="">All classes</option>
-  {% for opt in filter_options.class_group %}
-  <option value="{{ opt.pk }}" {% if filter_values.class_group == opt.pk|stringformat:"s" %}selected{% endif %}>{{ opt.name }}</option>
-  {% endfor %}
-  </select>
-  </div>
-
-  <div>
-    <label for="roster-filter-dormitory"
-      class="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Dormitory</label>
-    <select id="roster-filter-dormitory" name="dormitory"
-      class="roster-auto-filter px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 focus:border-brand-500 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white">
-      <option value="">All dormitories</option>
-      {% for opt in filter_options.dormitory %}
-      <option value="{{ opt.pk }}" {% if filter_values.dormitory == opt.pk|stringformat:"s" %}selected{% endif %}>{{ opt.name }}</option>
-      {% endfor %}
-    </select>
-  </div>
-
-  <div>
-    <label for="roster-filter-room"
-      class="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Room</label>
-    <select id="roster-filter-room" name="room"
-      class="roster-auto-filter px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 focus:border-brand-500 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white">
-      <option value="">All rooms</option>
-      {% for opt in filter_options.room %}
-      <option value="{{ opt.pk }}" {% if filter_values.room == opt.pk|stringformat:"s" %}selected{% endif %}>{{ opt.dormitory.name }} / {{ opt.name }}</option>
-      {% endfor %}
-    </select>
-  </div>
-  </div>
-  </form>
 
   <!-- Bulk Action Toolbar (Visible when one or more boarders are checked) -->
   {% if can_assign_boarders %}

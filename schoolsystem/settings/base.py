@@ -400,6 +400,7 @@ EMAIL_USE_SSL = os.getenv("EMAIL_USE_SSL", "false").strip().lower() in {
 # request open indefinitely (Django's default is to wait forever).
 EMAIL_TIMEOUT = env_int("EMAIL_TIMEOUT", 10)
 SERVER_EMAIL = os.getenv("SERVER_EMAIL", "").strip() or DEFAULT_FROM_EMAIL
+PASSWORD_RESET_TIMEOUT = env_int("PASSWORD_RESET_TIMEOUT", 86400)  # 24 hours
 
 STORAGES = {
     "default": {

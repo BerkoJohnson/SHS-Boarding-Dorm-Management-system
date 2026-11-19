@@ -2099,6 +2099,13 @@ class StaffAccountForm(forms.Form):
     email = forms.EmailField(required=False, label="Email address", widget=forms.EmailInput(attrs={"class": _INPUT_CLASS}))
     phone_number = forms.CharField(max_length=17, required=False, label="Phone number", widget=forms.TextInput(attrs={"class": _INPUT_CLASS}))
     role = forms.ChoiceField(choices=StaffRole.choices, label="School role", widget=forms.Select(attrs={"class": _INPUT_CLASS}))
+    house = forms.ModelChoiceField(
+        queryset=House.objects.none(),
+        required=False,
+        label="Assigned house",
+        empty_label="Choose an assigned house...",
+        widget=forms.Select(attrs={"class": _INPUT_CLASS}),
+    )
     roll_call_dormitories = forms.ModelMultipleChoiceField(
         queryset=Dormitory.objects.none(),
         required=False,
@@ -2114,17 +2121,42 @@ class StaffAccountForm(forms.Form):
     )
     is_active = forms.BooleanField(required=False, initial=True, label="Account is active")
 
+    def __init__(self, *args, is_edit=False, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.is_edit = is_edit
+        self.fields["house"].queryset = House.objects.order_by("display_order", "name")
+        if is_edit:
+            self.fields.pop("password", None)
+
     def clean(self):
         cleaned_data = super().clean()
-        if (
-            cleaned_data.get("role")
-            in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR)
-            and not cleaned_data.get("roll_call_dormitories")
-        ):
-            self.add_error(
-                "roll_call_dormitories",
-                "Assign at least one dormitory to house staff.",
-            )
+        role = cleaned_data.get("role")
+        house = cleaned_data.get("house")
+        dormitories = cleaned_data.get("roll_call_dormitories")
+
+        if role in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR):
+            if not house and dormitories:
+                first_dorm = list(dormitories)[0]
+                if first_dorm and first_dorm.house:
+                    cleaned_data["house"] = first_dorm.house
+                    house = first_dorm.house
+            if not house:
+                self.add_error(
+                    "house",
+                    "Select an assigned house for house staff.",
+                )
+            if not dormitories:
+                self.add_error(
+                    "roll_call_dormitories",
+                    "Assign at least one dormitory to house staff.",
+                )
+            elif house:
+                invalid_dorms = [d for d in dormitories if d.house_id != house.pk]
+                if invalid_dorms:
+                    self.add_error(
+                        "roll_call_dormitories",
+                        f"Selected dormitories must belong to {house.name}.",
+                    )
         return cleaned_data
 
 

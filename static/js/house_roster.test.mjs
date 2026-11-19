@@ -47,4 +47,34 @@ describe("house roster Alpine component", () => {
     assert.equal(typeof instance.selectGenderOnPage, "function");
     assert.equal(typeof instance.refreshRosterWorkspace, "function");
   });
+
+  it("keeps house_roster_workspace.html tags balanced so Alpine x-data scope is never closed early", () => {
+    const html = readFileSync(
+      new URL("../../templates/core/students/partials/house_roster_workspace.html", import.meta.url),
+      "utf8"
+    );
+
+    for (const tag of ["div", "form", "select", "section"]) {
+      const opens = (html.match(new RegExp(`<${tag}\\b`, "gi")) || []).length;
+      const closes = (html.match(new RegExp(`</${tag}>`, "gi")) || []).length;
+      assert.equal(
+        opens,
+        closes,
+        `Expected balanced <${tag}> tags in house_roster_workspace.html (found ${opens} open, ${closes} close)`
+      );
+    }
+
+    assert.doesNotMatch(
+      html,
+      /<\/form>\s*<option\b/i,
+      "Found orphaned <option> tags after </form> in house_roster_workspace.html"
+    );
+
+    const filterIds = Array.from(html.matchAll(/id="(roster-filter-[^"]+)"/g), m => m[1]);
+    assert.equal(
+      filterIds.length,
+      new Set(filterIds).size,
+      `Duplicate filter select IDs found in house_roster_workspace.html: ${filterIds.join(", ")}`
+    );
+  });
 });

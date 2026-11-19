@@ -131,11 +131,43 @@ def get_house_scope(user):
         return None
 
     housemaster = getattr(user, "housemaster", None)
-    if not housemaster or not housemaster.house_id:
-        raise PermissionDenied(
-            "This account must be assigned to a house before accessing house operations."
-        )
-    return housemaster.house
+    if housemaster and housemaster.house_id:
+        return housemaster.house
+
+    # Fallback & auto-heal: resolve house from assigned roll-call dormitories
+    if profile:
+        first_dorm = profile.roll_call_dormitories.select_related("house").first()
+        if first_dorm and first_dorm.house:
+            if profile.role in (
+                StaffRole.HOUSEMASTER,
+                StaffRole.SENIOR_HOUSEMASTER,
+                StaffRole.HOUSE_TUTOR,
+            ):
+                from core.models import HouseMaster
+                hm = HouseMaster.objects.filter(user=user).first()
+                if hm:
+                    if not hm.house_id:
+                        hm.house = first_dorm.house
+                        hm.save(update_fields=["house"])
+                else:
+                    # Guard against staff_id collisions
+                    staff_id_val = user.username
+                    if HouseMaster.objects.filter(staff_id=staff_id_val).exists():
+                        staff_id_val = f"{user.username}-{user.pk}"
+                    HouseMaster.objects.create(
+                        user=user,
+                        house=first_dorm.house,
+                        full_name=f"{user.first_name} {user.last_name}".strip() or user.username,
+                        staff_id=staff_id_val,
+                        phone_number=profile.phone_number or "+233000000000",
+                        is_senior_housemaster=(profile.role == StaffRole.SENIOR_HOUSEMASTER),
+                        assigned_dormitory=first_dorm,
+                    )
+            return first_dorm.house
+
+    raise PermissionDenied(
+        "This account must be assigned to a house before accessing house operations."
+    )
 
 
 def get_gate_house_scope(user):

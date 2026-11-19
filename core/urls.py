@@ -359,6 +359,16 @@ urlpatterns = [
         name="roll_call_staff_accounts",
     ),
     path(
+        "configuration/staff/<int:user_id>/send-password-reset/",
+        views.send_staff_password_reset_view,
+        name="send_staff_password_reset",
+    ),
+    path(
+        "auth/password-reset/confirm/<str:uidb64>/<str:token>/",
+        views.staff_password_reset_confirm_view,
+        name="password_reset_confirm",
+    ),
+    path(
         "configuration/save/<str:entity>/",
         views.save_configuration_entity_view,
         name="configuration_entity_create",
