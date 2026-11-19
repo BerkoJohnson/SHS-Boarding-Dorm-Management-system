@@ -582,6 +582,14 @@ ADMINS = tuple(
     )
     if email
 )
+EMAIL_ADMINS_ON_DEBUG = os.getenv("EMAIL_ADMINS_ON_DEBUG", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+mail_admins_filters = [] if EMAIL_ADMINS_ON_DEBUG else ["require_debug_false"]
+
 SERVER_EMAIL = os.getenv("SERVER_EMAIL", "server-error@localhost").strip()
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
 LOGGING = {
@@ -605,8 +613,8 @@ LOGGING = {
         },
         "mail_admins": {
             "class": "django.utils.log.AdminEmailHandler",
-            "filters": ["require_debug_false"],
-            "include_html": False,
+            "filters": mail_admins_filters,
+            "include_html": True,
             "level": "ERROR",
         },
     },
@@ -617,6 +625,16 @@ LOGGING = {
             "propagate": True,
         },
         "django.request": {
+            "handlers": ["console", "mail_admins"],
+            "level": "ERROR",
+            "propagate": False,
+        },
+        "core": {
+            "handlers": ["console", "mail_admins"],
+            "level": "ERROR",
+            "propagate": False,
+        },
+        "tenancy": {
             "handlers": ["console", "mail_admins"],
             "level": "ERROR",
             "propagate": False,

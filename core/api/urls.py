@@ -23,11 +23,15 @@ from core.api.views import (
     sms,
     sms_optouts,
     students,
+    telemetry,
 )
 
 app_name = "core_api"
 
 urlpatterns = [
+    # Telemetry and client error reporting
+    path("telemetry/client-error/", telemetry.report_client_error, name="report_client_error"),
+
     # Authentication and session lifecycle
     path("auth/login/", auth.login, name="login"),
     path("auth/refresh/", auth.refresh, name="refresh"),

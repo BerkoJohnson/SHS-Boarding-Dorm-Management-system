@@ -28,6 +28,12 @@ Do not use this as a second task plan or copy unrelated task details into it.
 
 ## Production UX Refinements & Roster/Incident Enhancements (2026-11-19)
 
+- **Phase 4: Real-time Error Forwarding & Browser Console Telemetry:**
+  - **SMTP Transport Hardening:** Configured `EMAIL_PORT=465` and `EMAIL_USE_SSL=True` (with `EMAIL_USE_TLS=False`), resolving ISP/firewall packet resets on port 587 and verifying reliable Google SMTP authentication.
+  - **Comprehensive Backend Logging:** Expanded `LOGGING` in `schoolsystem/settings/base.py` to route `ERROR` and `CRITICAL` records from `core`, `tenancy`, and root loggers to `mail_admins` (`AdminEmailHandler`) with HTML tracebacks. Added exception logging in `run_periodic_job.py` so background cron job crashes trigger administrator email alerts to `berkojohnson@gmail.com`.
+  - **Browser Console & JS Telemetry:** Created `static/js/client_telemetry.js` capturing unhandled JS runtime errors (`window.onerror`), unhandled Promise rejections, and `htmx:responseError`. Uses in-memory and `sessionStorage` deduplication with `navigator.sendBeacon` non-blocking transmission.
+  - **Telemetry API:** Mounted `@csrf_exempt` endpoint `/api/v1/telemetry/client-error/` in `core/api/urls.py` and `schoolsystem/urls_public.py` with cache rate-limiting and deduplication, formatting and dispatching alert emails via `mail_admins`. Tested with `core.api.tests.test_telemetry` (3/3 passed) and `static/js/client_telemetry.test.mjs` (4/4 passed).
+
 - **Phase 1: CSP & Console Error Resolution:**
   - Added `'unsafe-eval'` to `script-src` and `'unsafe-inline'` to `style-src` in `schoolsystem/settings/production.py:CSP_REPORT_ONLY_POLICY` to resolve production console CSP violations without breaking Alpine / HTMX.
   - Replaced legacy inline `onclick` / `onchange` handlers across templates (`base.html`, `header_notifications.html`, `house_roster.html`, `gate_dashboard.html`, `roll_call.html`, `house_bunk_chart.html`) with Alpine `@click` / `@change`.

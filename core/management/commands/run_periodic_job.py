@@ -1,7 +1,11 @@
 """Run one scheduled Celery task immediately in eager mode."""
 
+import logging
+
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+
+logger = logging.getLogger("core.tasks")
 
 
 PERIODIC_JOBS = {
@@ -35,7 +39,11 @@ class Command(BaseCommand):
         job_name = options["job"]
         task = getattr(tasks, PERIODIC_JOBS[job_name])
         result = task.apply_async()
-        task_result = result.get(propagate=True)
+        try:
+            task_result = result.get(propagate=True)
+        except Exception:
+            logger.exception("Scheduled periodic job '%s' failed", job_name)
+            raise
         self.stdout.write(
             self.style.SUCCESS(
                 f"Scheduled job '{job_name}' completed with result: {task_result}"
