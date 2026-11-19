@@ -1,12 +1,13 @@
 """Single source of truth for public website copy and structured content.
 
-Every feature, service, step and FAQ answer in this module was verified
-against the implementation before being written down:
+Every feature, service, step, snapshot and FAQ answer in this module was
+verified against the implementation before being written down:
 
 * Features and workflows: ``core/models.py``, ``core/urls.py``,
-  ``core/views.py``, ``core/services/`` and README sections 9.1-9.5.
+  ``core/views.py``, ``core/services/`` and ``PROJECT_CONTEXT.md``.
 * Feature entitlements and quotas: ``tenancy/feature_defaults.py``.
-* SMS behaviour: ``core/services/sms.py``, ``core/tasks.py``,
+* SMS & guardian consent behaviour: ``core/services/sms.py``,
+  ``core/services/guardian_decisions.py``, ``core/tasks.py``,
   ``core/models.py`` (``SMSDelivery``, ``SMSConfiguration``).
 
 Nothing here may claim a capability the repository does not implement. Where a
@@ -27,13 +28,15 @@ LOGIN_CTA_LABEL = "Login"
 
 HEADLINE = "Smarter Boarding. Safer Students. Simpler School Operations."
 SUBHEADLINE = (
-    "Bring student records, dormitory management, roll calls, exeat approvals, "
-    "gate movements, ID cards, and parent notifications into one organised "
-    "boarding-management system."
+    "Unify student records, CSSPS imports, double-decker bunk placement, "
+    "offline-ready roll calls, two-way guardian exeat consent, QR gate "
+    "control, visitor logs, ID cards, and 17 operational reports in one "
+    "isolated boarding-management system."
 )
 
 PRODUCT_SUMMARY = (
-    "A boarding-school management solution for Ghanaian senior high schools."
+    "A boarding-school management solution purpose-built for Ghanaian senior "
+    "high schools."
 )
 
 # ---------------------------------------------------------------------------
@@ -67,44 +70,109 @@ CHALLENGES = (
     {
         "title": "Student records scattered across paper and spreadsheets",
         "body": (
-            "Admission numbers, houses, dormitories and guardian contacts live "
-            "in different files. Finding one student's boarding details can "
-            "take longer than the decision itself."
+            "Admission numbers, BECE index numbers, houses, dormitories, bunk "
+            "allocations and guardian contacts live in separate files. Finding "
+            "one boarder's details can take longer than the decision itself."
         ),
     },
     {
         "title": "Roll call that nobody can reconcile afterwards",
         "body": (
             "A clipboard round is only useful if someone can later prove who "
-            "was present, who was absent, and what happened next."
+            "was present, who was already out on an approved pass, and what "
+            "happened to every unexcused absence."
         ),
     },
     {
-        "title": "Exeat requests approved verbally, with no record",
+        "title": "Exeats approved verbally with unverified parent consent",
         "body": (
-            "Without a traceable approval, a housemaster cannot show who "
-            "authorised a student's departure or when a student should return."
+            "Without a traceable approval and recorded guardian consent, a "
+            "housemaster cannot prove who authorised a departure, whether the "
+            "parent agreed, or when the student was due back."
         ),
     },
     {
-        "title": "The gate cannot confirm who is allowed out",
+        "title": "The gate cannot confirm who is allowed out — or who visited",
         "body": (
-            "Gate staff need to confirm, in seconds, that a student holds a "
-            "valid approved pass — not rely on a name being recognised."
+            "Security officers need to verify an approved pass in seconds, "
+            "hand over shifts with an accurate off-campus manifest, and track "
+            "visiting-day parents and vendors cleanly."
         ),
     },
     {
         "title": "Guardians only find out when something goes wrong",
         "body": (
-            "Parents expect to know that a request was received, approved, "
-            "that their child has returned, or that a return is overdue."
+            "Parents expect to confirm an exeat request directly, know when "
+            "their child left campus and returned safely, and be alerted "
+            "immediately if a return is overdue."
         ),
     },
     {
-        "title": "Leadership reports assembled by hand",
+        "title": "Leadership reports assembled by hand at short notice",
         "body": (
-            "Boarding numbers, exeat volumes and absence patterns are needed "
-            "for management and for inspections, often at short notice."
+            "Bed occupancy, unplaced boarders, exeat volumes, late returns and "
+            "absence patterns are needed for management meetings and "
+            "inspections without spending hours compiling spreadsheets."
+        ),
+    },
+)
+
+# ---------------------------------------------------------------------------
+# Built for Ghanaian SHS realities — verified platform differentiators
+# ---------------------------------------------------------------------------
+SHS_REALITIES = (
+    {
+        "tag": "Bunk-aware housing",
+        "title": "Double-decker bunk mapping built in",
+        "body": (
+            "Rooms map 1-based bed slots to physical double-decker bunks "
+            "(Bed 1 · Upper, Bed 1 · Lower, or Single), with visual house bunk "
+            "charts, vacant-bed assignment, and safe two-phase bed swaps."
+        ),
+    },
+    {
+        "tag": "Zero parent login",
+        "title": "Two-way guardian consent via SMS or phone",
+        "body": (
+            "Guardians approve or decline exeats from a single-use SMS link on "
+            "any phone—no app or password required—or housemasters log "
+            "verified verbal telephone consent with call notes and officer audit."
+        ),
+    },
+    {
+        "tag": "Power-outage ready",
+        "title": "Offline roll call & printable muster sheets",
+        "body": (
+            "Capture dorm attendance even when connectivity dips, or print A4 "
+            "Roll-Call Muster Sheets and Gate Handover Manifests pre-marked "
+            "with students on approved exeats so lights-out checks stay accurate."
+        ),
+    },
+    {
+        "tag": "Form 1 intake",
+        "title": "CSSPS placement list import",
+        "body": (
+            "Import Form 1 cohorts directly from Excel or CSV using BECE index "
+            "numbers, automatic admission-number generation, gender-compatible "
+            "dormitory checks, and room-capacity protection."
+        ),
+    },
+    {
+        "tag": "Low-bandwidth PWA",
+        "title": "Installable web app for phones & desktops",
+        "body": (
+            "Installs to Android and iOS home screens straight from the "
+            "browser. Student portraits auto-compress to progressive JPEGs and "
+            "cached thumbnails for fast loading on school networks."
+        ),
+    },
+    {
+        "tag": "Automated ops",
+        "title": "Daily 05:30 boarding digest & offsite backups",
+        "body": (
+            "Housemasters and senior leadership receive a morning boarding "
+            "summary every day, while every school's schema is backed up daily "
+            "with checksum verification and offsite sync."
         ),
     },
 )
@@ -114,39 +182,49 @@ CHALLENGES = (
 # ---------------------------------------------------------------------------
 BENEFITS = (
     {
-        "title": "One record per student",
+        "title": "One authoritative record per student",
         "body": (
-            "House, dormitory, room, guardian, photograph and boarding status "
-            "in a single profile, rather than spread across separate files."
+            "Programme, class, house, dormitory, room, upper/lower bunk, "
+            "primary and secondary guardians, and portrait live in one profile."
         ),
     },
     {
-        "title": "Scoped to the staff who need it",
+        "title": "Server-enforced role scoping",
         "body": (
-            "Housemasters see their own house. Senior staff see the whole "
-            "school. A gate officer sees only the gate interface. Permissions "
-            "are enforced on the server, not merely hidden in the interface."
+            "Administrators, Senior Housemasters, Housemasters, House Tutors, "
+            "Gate Officers, Teachers and Medical staff each see only what "
+            "belongs to their role and house—enforced on the server."
         ),
     },
     {
         "title": "Evidence rather than recollection",
         "body": (
-            "Every exeat, approval, gate movement, roll-call entry and "
-            "disciplinary correction is timestamped and attributed."
+            "Every exeat approval, guardian consent, emergency override, gate "
+            "scan, roll-call entry, conduct correction and configuration change "
+            "is timestamped and attributed."
         ),
     },
     {
-        "title": "Guardians kept informed",
+        "title": "Guardians informed and involved",
         "body": (
-            "Approved, rejected, left campus, safe return and overdue events "
-            "can each be sent to the guardian's phone as a text message."
+            "Parents can confirm exeats via a one-tap SMS link and receive "
+            "honest, tracked text messages at approval, cancellation, "
+            "departure, safe return, and overdue alerts."
         ),
     },
     {
-        "title": "Set up for how schools actually work",
+        "title": "17 reports ready for management",
         "body": (
-            "Academic years and terms, houses, dormitories and rooms, "
-            "programmes, class groups, and termly operations."
+            "Categorised operational reports with executive verdict banners, "
+            "print-ready layouts, CSV exports, and scheduled email delivery."
+        ),
+    },
+    {
+        "title": "Designed for real Ghanaian SHS operations",
+        "body": (
+            "Built around academic years and terms, CSSPS intakes, daytime "
+            "05:00–18:00 departure windows, double-decker bunks, and "
+            "printable handover sheets."
         ),
     },
 )
@@ -158,210 +236,251 @@ FEATURES = (
     {
         "key": "student-records",
         "number": "01",
-        "title": "Student records and dormitory management",
+        "title": "Student records, CSSPS import & bunk placement",
         "summary": (
-            "A single boarding profile per student, held in the school's own "
-            "isolated database."
+            "A guided 3-step student profile and double-decker bunk housing "
+            "system inside your school's isolated database."
         ),
         "benefit": (
-            "Staff stop maintaining parallel lists, and a student's boarding "
-            "details can be found in seconds."
+            "Staff stop juggling parallel spreadsheets, Form 1 CSSPS cohorts "
+            "import cleanly, and every bed in every room is accounted for."
         ),
+        "badge": "3-step wizard · CSSPS · Bunk charts",
         "points": (
-            "Admission number, index number, full name, gender, date of birth "
-            "and photograph.",
-            "Programme, class group, house, dormitory and room assignment.",
-            "Boarding or day residency, and current enrolment status.",
-            "Guardian name, primary phone number and alternative phone number.",
-            "Bulk roster import from Excel (.xlsx) or CSV, up to 10 MB and "
-            "2,000 rows per upload.",
-            "The import refuses duplicate admission or index numbers, refuses "
-            "a boarding student with no gender-compatible dormitory, and "
-            "refuses an upload that would exceed a room's capacity.",
-            "Importing a roster never silently overwrites an existing student "
-            "record.",
+            "Guided 3-step registration wizard (Identity & Bio, Academics & "
+            "Cascading Placement, Guardians & Review) with instant portrait "
+            "preview and automatic low-bandwidth compression.",
+            "Live guardian phone recognition: entering a parent's phone "
+            "surfaces existing siblings and lets staff link the guardian in "
+            "one click without duplicate records.",
+            "Strict cascading hierarchy (Programme → Class Group, House → "
+            "Dormitory → Room → Bed) with double-decker bunk labels "
+            "(Bed 1 · Upper, Bed 1 · Lower, Single).",
+            "Visual House Bunk Charts with direct vacant-bed assignment, "
+            "one-step bulk room + auto-bunk allocation, and safe two-phase "
+            "bed swapping.",
+            "Bulk roster & Ghanaian CSSPS placement import from Excel (.xlsx) "
+            "or CSV (up to 10 MB / 2,000 rows) supporting BECE index numbers "
+            "and optional auto-admission generation.",
+            "Atomic import validation refuses duplicate admission/index "
+            "numbers, gender-incompatible dormitories, and room-capacity "
+            "overflows—never silently overwriting existing students.",
         ),
     },
     {
         "key": "roll-call",
         "number": "02",
-        "title": "Boarding roll calls and attendance",
+        "title": "Boarding roll calls, offline capture & muster sheets",
         "summary": (
-            "Structured roll-call sessions instead of an unverifiable "
-            "clipboard round."
+            "Structured dorm attendance with offline resilience, gate sync, "
+            "and printable power-outage muster sheets."
         ),
         "benefit": (
-            "Absences are recorded against a named session, and each absence "
-            "has somewhere to go afterwards."
+            "Absences are recorded against a named session, students on "
+            "approved exeats are never falsely chased, and every absence has "
+            "a clear follow-up path."
         ),
+        "badge": "Offline-ready · Printable A4 muster",
         "points": (
-            "Sessions are opened for a house or dormitory and start with every "
-            "student unmarked.",
-            "A student whose gate departure is recorded is marked as being on "
-            "exeat automatically, so they are not chased for an absence.",
-            "A session left unfinished expires automatically after one hour so "
-            "the roster cannot be locked indefinitely.",
-            "Unexcused absences move into a follow-up queue for investigation.",
-            "A recorded absence can be resolved with a resulting status and a "
-            "resolution note, and the follow-up can raise a disciplinary "
-            "record where that is the outcome.",
-            "Where a roll call conflicts with a gate record, the conflict is "
-            "flagged for review rather than silently overwritten.",
+            "Sessions open for a house or assigned dormitory with every "
+            "boarder starting unmarked and real-time present/absent/exeat "
+            "counts.",
+            "Students with a recorded gate departure are marked On Exeat "
+            "automatically so night roll calls stay synchronized with the gate.",
+            "Browser offline queue lets staff continue marking attendance "
+            "through temporary Wi-Fi drops and sync once reconnected.",
+            "Printable A4 Roll-Call Muster Sheet grouped by dormitory and "
+            "room for power outages (dumsor) and physical lights-out rounds, "
+            "pre-highlighting boarders on active approved exeats.",
+            "Unfinished sessions expire automatically after one hour; "
+            "unexcused absences enter a follow-up queue that can record "
+            "resolutions or escalate directly into conduct records.",
+            "House-scoped roll-call correction review and conflict flagging "
+            "whenever a roll call disagrees with a gate movement.",
         ),
     },
     {
         "key": "exeat",
         "number": "03",
-        "title": "Exeat requests, approvals and records",
+        "title": "Exeat approvals, guardian consent & policy control",
         "summary": (
-            "A traceable lifecycle from request through approval to "
-            "reconciliation."
+            "End-to-end exeat governance from request and guardian consent "
+            "through daytime policy enforcement and reconciliation."
         ),
         "benefit": (
-            "Nobody has to remember who authorised a departure, and overdue "
-            "returns surface on their own."
+            "Schools gain verifiable parent consent without forcing parents "
+            "to create accounts, plus audited controls for after-hours "
+            "emergencies."
         ),
+        "badge": "Two-way SMS & phone consent · 24h override review",
         "points": (
-            "Requests carry a type of leave, a reason, a destination, and "
-            "expected departure and return times.",
-            "A numbered exeat record is created per request, per academic term.",
-            "Approval is restricted to authorised roles, and each approver sees "
-            "only the requests within their jurisdiction — a housemaster sees "
-            "their own house, senior staff see the whole school.",
-            "Approval, rejection and approval remarks are recorded, with the "
-            "deciding user and the authorising user.",
-            "Approved records awaiting gate activity can be reconciled with an "
-            "outcome and a reason when a gate record is missing.",
-            "Pending approvals, unresolved passes and overdue returns appear as "
-            "notifications for the staff who need to act.",
+            "Numbered exeat passes per academic term carrying category, "
+            "reason, destination, and expected departure/return windows.",
+            "Online Guardian Consent: parents receive a single-use, expiring "
+            "SMS link to approve or decline from their phone with no login "
+            "required.",
+            "Verbal Phone-Call Consent: housemasters and senior staff can log "
+            "verified telephone consent with mandatory call notes and an "
+            "officer audit snapshot, invalidating the online link.",
+            "Exeat Approvals Hub scoped by house or school, supporting bulk "
+            "approval, inline rejection remarks, consent link reissuance, "
+            "and pre-departure cancellation notices.",
+            "Daytime departure window (05:00–18:00) enforced automatically; "
+            "Emergency and Medical passes support audited overrides that "
+            "enter a mandatory 24-hour senior post-hoc review queue.",
+            "Missing-gate-scan reconciliation records an explicit outcome and "
+            "reason, while overdue returns automatically raise staff alerts "
+            "and guardian reminders.",
         ),
     },
     {
         "key": "gate",
         "number": "04",
-        "title": "Student gate-movement records",
+        "title": "Gate QR terminal, movement logs & visitor register",
         "summary": (
-            "Departure and return recorded at the gate against an approved "
-            "pass."
+            "Dedicated security-gate interface for QR pass verification, "
+            "student transit logging, and visiting-day visitor control."
         ),
         "benefit": (
-            "The gate can confirm that a student is authorised to be out, and "
-            "the school holds a real movement log."
+            "Gate officers verify passes in seconds, hand over shifts with "
+            "printed off-campus manifests, and keep a digital visitor logbook."
         ),
+        "badge": "QR scanner · Visitor register · Shift manifest",
         "points": (
-            "A dedicated gate interface for recording the actual departure and "
-            "actual return times.",
-            "Read-only verification of an approved pass, with pass verification "
-            "available from the gate screen.",
-            "Recorded movements feed the roll call, so students who have left "
-            "the campus are not marked absent by mistake.",
-            "Movements past their expected return raise overdue alerts for "
-            "senior staff and generate guardian reminders while the student "
-            "remains unreturned.",
+            "Built-in camera QR code scanner and fast pass lookup displaying "
+            "student portrait, approval status, and guardian consent badge.",
+            "One-tap actual departure and actual return logging that feeds "
+            "directly into evening roll calls and overdue tracking.",
+            "Printable A4 landscape Gate Transit & Movement Handover Sheet "
+            "listing every student currently off-campus and approved passes "
+            "awaiting departure for guard shift changes.",
+            "Gate Visitor Register & Visiting-Day Entry/Exit Log recording "
+            "visitor name, phone, Ghana Card ID, relationship, student/host "
+            "visited, badge number, and gate post.",
+            "One-click visitor checkout, bulk checkout, and persistent "
+            "Overnight / Overstay badges across day boundaries with a "
+            "printable physical logbook.",
+            "Movements past expected return automatically surface in the "
+            "overdue monitor and trigger late-return incident follow-up.",
         ),
     },
     {
         "key": "id-cards",
         "number": "05",
-        "title": "Student ID cards with QR codes",
+        "title": "Student ID cards with privacy-preserving QR codes",
         "summary": (
-            "Printable dual-sided student cards, generated in bulk with a "
-            "unique verification code."
+            "Printable dual-sided CR80 student cards generated in bulk with "
+            "unguessable verification codes."
         ),
         "benefit": (
-            "A member of the public can check whether a student holds a valid "
-            "approved movement without any student information being disclosed."
+            "Anyone scanning a card in public can confirm whether a movement "
+            "is authorised without a single piece of student PII being exposed."
         ),
+        "badge": "CR80 bulk export · Zero-PII public check",
         "points": (
-            "CR80 card proportions, with the student's portrait and school "
-            "logo, generated as a bulk export so the whole school can be "
-            "printed from a single job.",
-            "Each printed code is a unique, unguessable identifier — it does "
-            "not contain the admission number or the student's name.",
-            "The public verification page reports only whether an approved "
-            "movement is active and whether a departure was logged. It never "
-            "displays the student's name, photograph, admission number or "
-            "exeat details.",
-            "The verification page is explicitly excluded from search-engine "
-            "indexing.",
-            "If a card is lost, the school can invalidate it and issue a "
-            "replacement code immediately.",
-            "The public verification page carries a form for reporting a "
-            "movement concern, so a member of the public can flag a suspicion "
-            "for staff review.",
+            "CR80 dual-sided card layout with student portrait, school crest, "
+            "and QR code exported in bulk so an entire cohort prints from one "
+            "job.",
+            "Each QR code embeds a random, unguessable token—never the "
+            "student's name or admission number.",
+            "The public verification page confirms only whether an approved "
+            "movement is active and departed. It never reveals name, photo, "
+            "admission number, or destination.",
+            "Verification pages carry strict noindex headers so search "
+            "engines never crawl or cache student pass checks.",
+            "Lost or damaged cards can be invalidated immediately and "
+            "reissued with a fresh rotated token.",
+            "Includes a built-in movement-concern reporting form so a member "
+            "of the public can flag a suspicion straight to boarding staff.",
         ),
     },
     {
         "key": "sms",
         "number": "06",
-        "title": "Parent and guardian SMS notifications",
+        "title": "Parent & guardian SMS notifications",
         "summary": (
-            "Automatic text messages to the guardian through each stage of the "
-            "boarding workflow."
+            "Automated, tracked text messages across every milestone of the "
+            "exeat lifecycle with secondary guardian fallback."
         ),
         "benefit": (
-            "Guardians are informed when a request is made, when it is "
-            "approved or rejected, when their child leaves campus, when they "
-            "return, and if a return is overdue."
+            "Guardians stay informed from request through safe return, and "
+            "schools see the honest delivery status of every message."
         ),
+        "badge": "Secondary fallback · Honest delivery trace",
         "points": (
-            "Request received, approved, rejected, left campus, and safe return "
-            "messages.",
-            "Daily overdue reminders for as long as an approved student remains "
-            "unreturned.",
-            "Messages are queued and dispatched by a background worker, so a "
-            "temporary provider problem delays a message instead of losing it, "
-            "and failed attempts are retried automatically.",
-            "Every message is recorded with its recipient, status, attempt "
-            "count and provider reference, so usage can be reviewed.",
-            "SMS is switched off by default and requires two independent "
-            "switches: the school's subscription entitlement and the school's "
-            "own configuration toggle. A school can turn SMS off at any time.",
-            "An SMS usage report shows what has been sent and the remaining "
-            "quota for the month.",
+            "Lifecycle SMS events: request received (with online consent "
+            "link), approved, rejected, cancelled, left campus, safe return, "
+            "and daily overdue reminders.",
+            "Secondary guardian fallback automatically routes alerts and "
+            "active consent links when the primary number cannot be reached.",
+            "Queued background dispatch with automatic retries prevents "
+            "temporary provider outages from dropping messages or slowing "
+            "down staff actions.",
+            "Honest delivery tracking displays real status (queued, sent, "
+            "delivered, failed with provider error) directly on each exeat.",
+            "Dual-switch protection: SMS starts off by default and requires "
+            "both a subscription entitlement and the school's own toggle.",
+            "Monthly SMS quota monitoring with automated low-quota alerts "
+            "and a full SMS usage audit report.",
         ),
     },
     {
         "key": "reports",
         "number": "07",
-        "title": "Operational reports and insights",
+        "title": "17 operational reports & daily boarding digest",
         "summary": (
-            "Boarding figures for management and inspection, available without "
-            "assembling a spreadsheet by hand."
+            "Categorised institutional intelligence across five domains with "
+            "executive verdicts, scheduled emails, and morning digests."
         ),
         "benefit": (
-            "Leadership can answer questions about boarding with current data."
+            "Headmasters and senior housemasters walk into meetings and "
+            "inspections with instant, print-ready answers—never manual tallies."
         ),
+        "badge": "17 reports · 5 categories · 05:30 daily digest",
         "points": (
-            "A reports dashboard with filterable records and a print-friendly "
-            "layout.",
-            "Boarding KPIs, with a CSV export for further analysis.",
-            "Boarding demographics across houses, dormitories and programmes.",
-            "SMS usage reporting against the monthly quota.",
-            "A configuration audit trail showing who changed what, and when.",
+            "17 operational reports organised into 5 categories: Housing & "
+            "Beds, Roll Call & Attendance, Exeats & Movement, Conduct & "
+            "Welfare, and Staff & System Hygiene.",
+            "Executive verdict banners at the top of every report summarise "
+            "the key takeaway before staff inspect the underlying tables.",
+            "Boarding KPIs, occupancy and demographic breakdowns across "
+            "houses, dormitories, rooms, and academic programmes.",
+            "Print-friendly institutional layouts and sanitized CSV exports "
+            "(with formula-injection protection) for further analysis.",
+            "Automated Daily Morning Boarding Digest (05:30) notifying "
+            "housemasters (house-scoped) and senior staff (school-wide) of "
+            "off-campus, overdue, pending, and unplaced counts.",
+            "Scheduled report email delivery plus a full Configuration Audit "
+            "Trail showing who changed any school setting and when.",
         ),
     },
     {
         "key": "conduct",
         "number": "08",
-        "title": "Conduct and disciplinary records",
+        "title": "Conduct, late-return incidents & dispute resolution",
         "summary": (
-            "Incidents logged against a student with severity, action taken and "
-            "an audit trail for corrections."
+            "Structured disciplinary logging, late-return case resolution, "
+            "dispute tracking, and teacher quick lookup."
         ),
         "benefit": (
-            "Recorded conduct history supports a consistent, defensible "
-            "response rather than an argument about what was decided."
+            "Schools maintain a consistent, defensible pastoral record with "
+            "attributed corrections instead of informal notes."
         ),
+        "badge": "Late returns · Disputes · Teacher lookup",
         "points": (
-            "Incident records with offence, description, severity and action "
-            "taken.",
-            "Records can be raised directly from an unresolved roll-call "
-            "absence.",
-            "Corrections are attributed and timestamped rather than deleting "
-            "the original entry.",
-            "Critical incidents surface as notifications for the staff "
-            "responsible for conduct.",
+            "Disciplinary records with configurable conduct categories, "
+            "severity levels, action taken, and term vs. all-time filtering.",
+            "Incidents can be raised directly from an unresolved roll-call "
+            "absence or logged by teaching staff via Teacher Quick Lookup.",
+            "Dedicated Late-Return Incident resolution workflow tied directly "
+            "to overdue gate movements.",
+            "Dispute Cases queue with interactive status filtering (All, "
+            "Open, Under review, Resolved) for contesting attendance or "
+            "movement flags.",
+            "Original entries are preserved: corrections are timestamped and "
+            "attributed rather than silently overwritten or deleted.",
+            "Critical incidents trigger immediate notifications for the staff "
+            "responsible for student conduct.",
         ),
     },
 )
@@ -388,8 +507,8 @@ SERVICES = (
         "title": "System demonstration and school consultation",
         "body": (
             "A walkthrough of the boarding workflows against your own "
-            "processes: how exeats are approved at your school, how roll call "
-            "is run, and which staff need which access."
+            "processes: how exeats and guardian consent are handled, how roll "
+            "call is run, and which staff need which role."
         ),
     },
     {
@@ -397,33 +516,34 @@ SERVICES = (
         "title": "Initial school configuration and onboarding",
         "body": (
             "Setting up your school's own isolated environment: academic year "
-            "and terms, houses, dormitories and rooms, and the staff accounts "
-            "and roles that match your structure."
+            "and terms, houses, dormitories, rooms and bunk capacities, and "
+            "staff accounts with role-scoped permissions."
         ),
     },
     {
         "number": "03",
-        "title": "Assistance preparing student and dormitory data",
+        "title": "Assistance preparing student and CSSPS roster data",
         "body": (
-            "Support with the roster template so that student records, "
-            "guardian contacts and dormitory assignments import cleanly on the "
-            "first attempt."
+            "Support preparing your existing student list or CSSPS placement "
+            "sheet so that student records, guardian contacts and dormitory "
+            "assignments import cleanly on the first attempt."
         ),
     },
     {
         "number": "04",
         "title": "Staff orientation",
         "body": (
-            "Orientation for the staff who will use the system day to day — "
-            "housemasters, gate officers and administrators — covering their "
-            "own part of the workflow and nothing more."
+            "Practical orientation for the staff who use the system day to "
+            "day — administrators, senior housemasters, housemasters, house "
+            "tutors, gate officers and teachers — focused on each role's own "
+            "workflow."
         ),
     },
     {
         "number": "05",
         "title": "Subscription and account support",
         "body": (
-            "Managing your school's account: adding staff as responsibilities "
+            "Managing your school's account: onboarding new staff as duties "
             "change, reviewing usage against your plan, and answering "
             "questions about your subscription."
         ),
@@ -439,11 +559,11 @@ SERVICES = (
     },
     {
         "number": "07",
-        "title": "SMS configuration and usage guidance",
+        "title": "SMS configuration and guardian-consent guidance",
         "body": (
-            "Assistance with the SMS integration and practical guidance on "
-            "message volume, so that guardian messaging is used deliberately "
-            "rather than burning through quota unnoticed."
+            "Assistance setting up guardian SMS notifications and online "
+            "consent links, plus practical guidance on message volume so "
+            "monthly quota is used deliberately."
         ),
     },
 )
@@ -457,33 +577,35 @@ STEPS = (
         "title": "Discuss the school's requirements",
         "body": (
             "We walk through how your boarding house actually runs — roll call, "
-            "exeat approval, gate control, guardian contact — and confirm which "
-            "roles need access."
+            "exeat approval, guardian consent, gate control and visiting days "
+            "— and confirm which roles need access."
         ),
     },
     {
         "number": "2",
         "title": "Configure the school and authorised users",
         "body": (
-            "Your school gets its own isolated environment. Academic year and "
-            "terms, houses, dormitories and rooms, and staff accounts with the "
-            "right permissions are set up first."
+            "Your school gets its own isolated environment and verified "
+            "domain. Academic year and terms, houses, dormitories, rooms, "
+            "exeat categories, and role-scoped staff accounts are set up first."
         ),
     },
     {
         "number": "3",
         "title": "Organise student and dormitory records",
         "body": (
-            "Student records are imported from your roster — or entered one by "
-            "one — together with guardian contacts and dormitory assignments."
+            "Student rosters or CSSPS placement sheets are imported in bulk "
+            "— or entered via the 3-step wizard — then boarders are placed "
+            "into rooms and double-decker bunks."
         ),
     },
     {
         "number": "4",
         "title": "Begin using the boarding workflows",
         "body": (
-            "Roll calls, exeat approvals, gate movements, ID cards and guardian "
-            "notifications are switched on as your staff are ready for each one."
+            "Roll calls, printable muster sheets, exeat approvals, guardian "
+            "SMS consent, QR gate control, visitor logs and reports are "
+            "switched on as your staff are ready."
         ),
     },
 )
@@ -497,130 +619,134 @@ FAQS = (
         "answer": (
             "It is a boarding-management system for senior high schools, "
             "developed and owned by Eden Creative Systems. It keeps student "
-            "records, dormitory assignments, roll calls, exeat approvals, gate "
-            "movements, student ID cards, guardian text messages and boarding "
-            "reports in one place. It is used by boarding staff — "
-            "administrators, housemasters, house tutors and gate officers — "
-            "not by students or parents directly."
+            "records, double-decker bunk placement, roll calls, exeat "
+            "approvals, two-way guardian consent, QR gate movements, visitor "
+            "logs, student ID cards, conduct records and 17 operational "
+            "reports in one place. It is operated by school staff — "
+            "administrators, senior housemasters, housemasters, house tutors, "
+            "gate officers, teachers and medical staff — with no student or "
+            "parent accounts to manage."
         ),
     },
     {
         "question": "Is this a website or an installed program?",
         "answer": (
-            "It is a web application. Your staff use it in a browser on a "
-            "computer or phone. Nothing is installed on school machines, and "
-            "the hosting and database are managed on your behalf."
+            "It is a Progressive Web App (PWA). Staff use it in any browser "
+            "on a computer or phone and can install it directly onto an "
+            "Android or iOS home screen without an app store. Nothing is "
+            "installed on school servers, and hosting, updates and backups "
+            "are managed on your behalf."
         ),
     },
     {
         "question": "Can one school see another school's students?",
         "answer": (
-            "No. Each school is provisioned into its own isolated database "
-            "schema, and a request is only ever served against the school whose "
-            "verified domain it arrived on. A hostname that has not been "
-            "registered and verified for a school is rejected outright rather "
-            "than falling through to some other school's data. Within a school, "
-            "housemasters are further restricted to their own house."
+            "No. Each school is provisioned into its own isolated PostgreSQL "
+            "database schema, and a request is only ever served against the "
+            "school whose verified domain it arrived on. An unregistered "
+            "hostname is rejected outright rather than falling through to "
+            "another school's data. Within a school, housemasters and house "
+            "tutors are further restricted to their own house and dormitories."
         ),
     },
     {
-        "question": "How are student records and dormitory assignments handled?",
+        "question": "How are student records, CSSPS intakes and bunks handled?",
         "answer": (
-            "Each boarder has one record holding their admission and index "
-            "numbers, programme, class, house, dormitory and room, guardian "
-            "contacts and photograph. Records can be imported from your "
-            "existing roster in Excel or CSV form. The import checks the file "
-            "before it changes anything: duplicate admission or index numbers "
-            "reject the whole upload, a boarding student must resolve to a "
-            "valid gender-compatible dormitory, and an upload that would exceed "
-            "a room's capacity is refused. An existing student record is never "
-            "silently overwritten."
+            "Each boarder has one profile holding admission and BECE index "
+            "numbers, programme, class, house, dormitory, room, double-decker "
+            "bunk slot (Upper, Lower or Single), primary and secondary "
+            "guardians, and an automatically compressed portrait. Records can "
+            "be added through a 3-step wizard with live sibling/guardian "
+            "recognition, or imported in bulk from Excel/CSV including "
+            "Ghanaian CSSPS placement lists. The import validates everything "
+            "before writing and never silently overwrites an existing student."
         ),
     },
     {
-        "question": "How does roll call work in practice?",
+        "question": "How does roll call work — including during power outages (dumsor)?",
         "answer": (
-            "A housemaster opens a session for a house or dormitory. Every "
-            "student starts unmarked. Students with a recorded gate departure "
-            "are marked as being on exeat rather than absent. The session shows "
-            "who is present, absent or unmarked, and a session left unfinished "
-            "expires automatically after an hour. Unexcused absences are queued "
-            "for follow-up, and each one can be resolved with an outcome and a "
-            "note — including raising a disciplinary record where that is what "
-            "happened."
+            "A housemaster or house tutor opens a session for a house or "
+            "dormitory. Students with a recorded gate departure are marked On "
+            "Exeat automatically so they are never falsely chased. Browser "
+            "offline queuing handles temporary Wi-Fi drops, and for power "
+            "outages or physical lights-out rounds staff can print an A4 "
+            "Roll-Call Muster Sheet pre-highlighted with active approved "
+            "exeats. Unfinished sessions expire after one hour, and unexcused "
+            "absences route into a follow-up queue."
         ),
     },
     {
-        "question": "How are exeats approved, and who can approve them?",
+        "question": "How do exeats and guardian consent work without parent logins?",
         "answer": (
-            "An exeat is raised against a student with a type of leave, a "
-            "reason, a destination and expected departure and return times. It "
-            "is then approved or rejected by an authorised member of staff, "
-            "with remarks recorded. Approval rights are scoped: a housemaster "
-            "handles their own house, while senior staff cover the whole "
-            "school. House tutors can raise and view requests but cannot "
-            "approve them."
+            "When an exeat is requested, the guardian can receive an SMS with "
+            "a single-use, expiring consent link to approve or decline from "
+            "their phone — no account or password required. If a guardian "
+            "calls or cannot open the link, an authorised housemaster or "
+            "senior staff member can record verified verbal telephone consent "
+            "with call notes and an officer audit snapshot. Standard "
+            "departures follow the 05:00–18:00 daytime window, while "
+            "Emergency and Medical overrides enter a 24-hour senior review "
+            "queue."
         ),
     },
     {
-        "question": "What happens at the gate?",
+        "question": "What happens at the school gate and on visiting days?",
         "answer": (
-            "The gate interface is used to verify an approved pass and then to "
-            "record the actual departure and the actual return. Those records "
-            "feed the roll call, so a student who has left campus is not marked "
-            "absent by error. If an approved student does not return by their "
-            "expected time, the movement becomes overdue and alerts the staff "
-            "responsible."
+            "Gate officers use a dedicated terminal with a built-in QR camera "
+            "scanner to verify an approved pass, check guardian consent, and "
+            "log actual departure and return times — feeding directly into "
+            "roll call and overdue tracking. For guard shift changes, the "
+            "gate prints an A4 landscape transit handover sheet. On visiting "
+            "days, the Gate Visitor Register logs parents and vendors with "
+            "Ghana Card ID, badge number, host/student visited, one-click "
+            "checkout, and overnight/overstay alerts."
         ),
     },
     {
         "question": "What does scanning a student ID card actually reveal?",
         "answer": (
             "Only whether an approved movement is currently active and whether "
-            "a departure has been logged. It does not show the student's name, "
-            "photograph, admission number or exeat details. The code is a "
-            "random unique identifier rather than anything derived from the "
-            "student's details, and the school can invalidate a lost card and "
-            "issue a replacement. The verification page also allows a member of "
-            "the public to report a movement concern for staff to review."
+            "a departure has been logged. It never displays the student's "
+            "name, photograph, admission number, or destination. The QR code "
+            "is a random unique token that can be invalidated and rotated "
+            "immediately if a card is lost, and the public page lets anyone "
+            "report a movement concern directly to staff."
         ),
     },
     {
         "question": "How do guardian text messages work, and what do they cost?",
         "answer": (
-            "Messages are sent automatically as an exeat moves through its "
-            "lifecycle: request received, approved or rejected, left campus, "
-            "safe return, and daily reminders while an approved student is "
-            "overdue. SMS is separate from the software subscription and is "
-            "charged per message actually sent, so a school that sends fewer "
-            "messages pays less. Each plan includes a monthly message quota. "
-            "SMS is off by default and requires both a subscription "
-            "entitlement and the school's own switch, so a school that does not "
-            "want it can leave it off. Current message pricing is confirmed "
-            "with your quotation — see the pricing page."
+            "Messages are sent automatically as an exeat progresses: request "
+            "received (with consent link), approved, rejected, cancelled, "
+            "left campus, safe return, and daily reminders while overdue, "
+            "with automatic fallback to the secondary guardian when needed. "
+            "Every message shows its honest delivery state (queued, sent, "
+            "delivered or failed). SMS is charged separately per message "
+            "sent, starts switched off by default, and requires both a "
+            "subscription entitlement and the school's own toggle."
         ),
     },
     {
         "question": "How much does the system cost?",
         "answer": (
             "Pricing depends on the size of your boarding house and the "
-            "features you need, and it combines a subscription with a "
+            "features you need, combining a termly subscription with a "
             "per-student element. We are finalising the published price list; "
             "until it is approved, we will give you exact figures for your "
             "school when you contact us or request a demonstration. Cloud "
-            "hosting is provided as part of the service, and text messages are "
-            "charged separately."
+            "hosting is provided as part of the service, and text messages "
+            "are charged separately."
         ),
     },
     {
         "question": "How long does onboarding take?",
         "answer": (
             "It depends mostly on how ready your roster is. Your school's "
-            "environment, terms, houses and dormitories are configured first; "
-            "then student and dormitory records are organised; then the "
-            "workflows are switched on as staff are ready. We will agree a "
-            "realistic sequence with you during the demonstration rather than "
-            "quoting a fixed period up front."
+            "environment, terms, houses, dormitories and rooms are configured "
+            "first; then student rosters or CSSPS lists are imported; then "
+            "workflows are switched on as staff are ready. We agree a "
+            "realistic rollout sequence with you during the demonstration "
+            "rather than quoting a fixed period up front."
         ),
     },
     {
@@ -637,10 +763,10 @@ FAQS = (
         "question": "What support is available after we go live?",
         "answer": (
             "Ongoing account and technical assistance is provided. Where a "
-            "problem needs access to your school's environment, support access "
-            "is granted explicitly and is time-limited, and the reason for the "
-            "access is logged. Specific response times and support levels are "
-            "agreed with your school and are not published here."
+            "problem needs access to your school's environment, support "
+            "access is granted explicitly, is time-limited, and the reason is "
+            "logged. Specific response times and support levels are agreed "
+            "with your school and are not published here."
         ),
     },
     {
@@ -648,16 +774,16 @@ FAQS = (
         "answer": (
             "Request a demonstration using the form on this site, or call or "
             "message us on the number in the contact section. We will walk "
-            "through the boarding workflows with you and answer questions about "
-            "your specific setup."
+            "through the live boarding workflows with you and answer "
+            "questions about your specific setup."
         ),
     },
     {
         "question": "Who owns the system, and is it linked to a particular school?",
         "answer": (
             "The system is developed and owned by Eden Creative Systems "
-            "(Edensys). It is in pilot use with a senior high school, which "
-            "does not own the product and whose name is not used as a "
+            "(Edensys). It is in active pilot use with a senior high school, "
+            "which does not own the product and whose name is not used as a "
             "commercial endorsement."
         ),
     },
@@ -671,65 +797,65 @@ TRUST_FACTS = (
         "title": "Each school's data is isolated",
         "body": (
             "Every school is provisioned into its own PostgreSQL schema. A "
-            "request is served only against the school whose verified domain it "
-            "arrived on, and an unregistered hostname is rejected rather than "
-            "resolved to any school's data."
+            "request is served only against the school whose verified domain "
+            "it arrived on, and an unregistered hostname is rejected rather "
+            "than resolved to any school's data."
         ),
     },
     {
         "title": "Permissions are enforced on the server",
         "body": (
             "Role restrictions are applied in the application itself, not "
-            "merely hidden in the interface. A housemaster's access to student "
-            "records, approvals and roll calls is limited to their own house."
+            "merely hidden in the interface. A housemaster's access to "
+            "student records, approvals, roll calls and corrections is "
+            "strictly limited to their own house."
         ),
     },
     {
-        "title": "Student photographs are not publicly reachable",
+        "title": "Student photographs are protected & private",
         "body": (
-            "Photographs are stored outside the public web directory and are "
-            "served only to authenticated staff, or through the deliberately "
-            "limited student ID verification page."
+            "Portraits are stored outside the public web directory, served "
+            "with strict no-store privacy headers only to authenticated "
+            "staff, and never exposed on public QR verification pages."
         ),
     },
     {
-        "title": "Sessions are short-lived",
+        "title": "Short-lived sessions & signed password resets",
         "body": (
-            "A staff session expires after 30 minutes of inactivity, is "
-            "refreshed by activity, and ends when the browser is closed, so an "
-            "unattended shared machine is not left signed in."
+            "Staff sessions expire after 30 minutes of inactivity and end "
+            "when the browser closes. Password resets use cryptographically "
+            "signed, single-use links that expire automatically after 24 hours."
         ),
     },
     {
         "title": "Abuse is rate limited",
         "body": (
-            "Sign-in attempts and public forms are rate limited by client "
-            "address, and public forms are protected against cross-site request "
-            "forgery."
+            "Sign-in attempts, public forms and verification endpoints are "
+            "rate limited by client address, and forms are protected against "
+            "cross-site request forgery."
         ),
     },
     {
         "title": "Privileged changes are logged",
         "body": (
-            "Configuration changes, administrative actions and corrections to "
-            "disciplinary records are recorded with the user responsible and "
-            "the time it happened."
+            "Configuration edits, staff account changes, guardian phone "
+            "consent records, emergency overrides and disciplinary "
+            "corrections are recorded with the user responsible and timestamp."
         ),
     },
     {
-        "title": "Backups are verifiable",
+        "title": "Daily checksum-verified offsite backups",
         "body": (
-            "School environments are backed up with a checksum recorded "
-            "alongside each archive, and a restore verifies that checksum and "
-            "the archive's contents before it writes anything. A restore never "
-            "drops or overwrites an existing database."
+            "School schemas are backed up daily with SHA checksums and synced "
+            "offsite. Restores verify archive integrity before writing and "
+            "never drop or overwrite an existing database."
         ),
     },
     {
         "title": "Transport is encrypted",
         "body": (
-            "In production the service is served over HTTPS only, with HSTS, "
-            "secure session and CSRF cookies, and a restrictive Content "
+            "In production the service runs over HTTPS only with HTTP/2, "
+            "HSTS, secure session and CSRF cookies, and a restrictive Content "
             "Security Policy."
         ),
     },
@@ -744,52 +870,66 @@ TRUST_LIMITS = (
 )
 
 # ---------------------------------------------------------------------------
-# Illustrative product preview
+# Authentic product preview & multi-screen workspace snapshots
 # ---------------------------------------------------------------------------
-# Rendered on the home page as a clearly-labelled interface illustration. The
-# names, numbers and times are synthetic. No real student record appears
-# anywhere on this website.
+# Styled directly after the real dark-navy application UI (`templates/base.html`,
+# `house_bunk_chart.html`, `approvals_hub.html`, `gate_dashboard.html`,
+# `reports/dashboard.html`). All names, references, and numbers are synthetic
+# examples — no real student record or school identity appears anywhere here.
 PRODUCT_PREVIEW = {
     "disclaimer": (
-        "Illustrative interface. All names, numbers and times shown are "
+        "Authentic interface preview modeled on the live application. All "
+        "student initials, house names, pass references and counts shown are "
         "synthetic examples."
     ),
+    "school_label": "Demo Senior High School",
+    "term_label": "2026/27 · Term 1",
+    "sidebar_nav": (
+        {"label": "Dashboard", "active": False},
+        {"label": "Houses & Dorms", "active": True, "badge": "4"},
+        {"label": "Student Registry", "active": False},
+        {"label": "Exeats & Movement", "active": False, "badge": "3"},
+        {"label": "Roll Call", "active": False},
+        {"label": "Gate Terminal", "active": False},
+        {"label": "Conduct", "active": False},
+        {"label": "Reports (17)", "active": False},
+    ),
     "roll_call": {
-        "title": "Evening roll call",
-        "meta": "House 2 · Boys' Block B",
+        "title": "Evening Roll Call · Lights-Out",
+        "meta": "House 2 (Unity) · Boys' Block B · Offline queue ready",
         "stats": (
             {"label": "Present", "value": "184", "tone": "green"},
-            {"label": "On exeat", "value": "6", "tone": "blue"},
+            {"label": "On Exeat", "value": "6", "tone": "blue"},
             {"label": "Absent", "value": "2", "tone": "amber"},
         ),
         "rows": (
-            {"name": "Student A. M.", "room": "B-14", "status": "Present", "tone": "green"},
-            {"name": "Student K. B.", "room": "B-15", "status": "Present", "tone": "green"},
-            {"name": "Student Y. O.", "room": "B-16", "status": "On exeat", "tone": "blue"},
-            {"name": "Student D. A.", "room": "B-17", "status": "Absent", "tone": "amber"},
+            {"name": "K. Mensah", "room": "B-12 · Bed 1 Upper", "status": "Present", "tone": "green"},
+            {"name": "E. Boateng", "room": "B-12 · Bed 1 Lower", "status": "Present", "tone": "green"},
+            {"name": "Y. Osei", "room": "B-12 · Bed 2 Upper", "status": "On Exeat (Gate)", "tone": "blue"},
+            {"name": "D. Appiah", "room": "B-12 · Bed 2 Lower", "status": "Absent · Follow-up", "tone": "amber"},
         ),
     },
     "exeat": {
-        "title": "Exeat approvals",
-        "meta": "Awaiting sign-off",
+        "title": "Exeat Approvals Hub",
+        "meta": "House 2 Queue · Guardian consent verified",
         "rows": (
             {
-                "reference": "EXEAT-2026-0418",
-                "detail": "Medical · District Hospital",
-                "window": "Out 10:30 · Back 16:00",
-                "status": "Awaiting approval",
+                "reference": "EX-2026-0418",
+                "detail": "Medical · District Hospital · Online consent: Approved",
+                "window": "Out 10:30 · Back 16:00 (Daytime)",
+                "status": "Ready to approve",
                 "tone": "amber",
             },
             {
-                "reference": "EXEAT-2026-0417",
-                "detail": "Family · Home visit",
-                "window": "Out 08:00 · Back 18:00",
+                "reference": "EX-2026-0417",
+                "detail": "Family · Home visit · Phone consent logged",
+                "window": "Out 08:00 · Back 17:30",
                 "status": "Approved",
                 "tone": "green",
             },
             {
-                "reference": "EXEAT-2026-0416",
-                "detail": "Medical · Clinic",
+                "reference": "EX-2026-0416",
+                "detail": "Emergency · Night override · 24h senior review",
                 "window": "Expected back 15:00",
                 "status": "Overdue",
                 "tone": "red",
@@ -797,11 +937,169 @@ PRODUCT_PREVIEW = {
         ),
     },
     "notifications": (
-        "SMS sent — request received",
-        "SMS sent — approved",
-        "SMS sent — left campus",
-        "SMS sent — safe return",
-        "SMS queued — overdue reminder",
+        "SMS delivered — Consent link sent to primary guardian",
+        "Online consent recorded — Approved by guardian (no login)",
+        "SMS delivered — Gate departure logged at Main Gate",
+        "SMS delivered — Safe return confirmed at 15:42",
+        "SMS queued — Overdue reminder (secondary guardian fallback)",
+    ),
+    "workspace_tabs": (
+        {
+            "id": "bunk-chart",
+            "label": "Bunk Chart & Placement",
+            "eyebrow": "Houses & Dorms › House 2 › Bunk Chart",
+            "title": "Room B-12 · Double-Decker Bunk Allocation",
+            "subtitle": (
+                "Cascading House → Dormitory → Room → Bed placement with "
+                "one-click vacant bed assignment and safe bed swapping."
+            ),
+            "metrics": (
+                {"label": "Capacity", "value": "6 / 8 beds"},
+                {"label": "Vacant", "value": "2 bunks"},
+                {"label": "Unplaced in House", "value": "4 boarders"},
+            ),
+            "bunks": (
+                {
+                    "bunk": "Bunk 1",
+                    "upper_label": "Bed 1 · Upper",
+                    "upper_student": "K. Mensah · Form 2 Science",
+                    "upper_state": "occupied",
+                    "lower_label": "Bed 1 · Lower",
+                    "lower_student": "E. Boateng · Form 2 Science",
+                    "lower_state": "occupied",
+                },
+                {
+                    "bunk": "Bunk 2",
+                    "upper_label": "Bed 2 · Upper",
+                    "upper_student": "Y. Osei · Form 3 General Arts",
+                    "upper_state": "exeat",
+                    "lower_label": "Bed 2 · Lower",
+                    "lower_student": "Vacant · Assign unplaced boarder",
+                    "lower_state": "vacant",
+                },
+                {
+                    "bunk": "Bunk 3",
+                    "upper_label": "Bed 3 · Upper",
+                    "upper_student": "S. Owusu · Form 1 Visual Arts",
+                    "upper_state": "occupied",
+                    "lower_label": "Bed 3 · Lower",
+                    "lower_student": "Vacant · Assign unplaced boarder",
+                    "lower_state": "vacant",
+                },
+            ),
+            "footnote": "Supports bulk room + automatic sequential bunk allocation and Form 1 CSSPS imports.",
+        },
+        {
+            "id": "guardian-consent",
+            "label": "Exeats & Guardian Consent",
+            "eyebrow": "Exeats & Movement › Approvals Hub",
+            "title": "Two-Way Guardian Consent & Policy Checks",
+            "subtitle": (
+                "Parents confirm requests via a single-use SMS link without "
+                "creating an account, or staff log verified phone consent."
+            ),
+            "metrics": (
+                {"label": "Pending", "value": "3 passes"},
+                {"label": "Daytime Window", "value": "05:00 – 18:00"},
+                {"label": "24h Override Review", "value": "1 item"},
+            ),
+            "passes": (
+                {
+                    "ref": "EX-2026-0418",
+                    "student": "A. Frimpong · Form 3 Business",
+                    "category": "Medical · District Hospital",
+                    "consent": "Online SMS consent: Approved (10:12)",
+                    "consent_tone": "green",
+                    "status": "Ready for bulk approve",
+                    "status_tone": "blue",
+                },
+                {
+                    "ref": "EX-2026-0419",
+                    "student": "M. Adjei · Form 2 Home Economics",
+                    "category": "Family · Bereavement",
+                    "consent": "Phone consent logged · Call notes attached",
+                    "consent_tone": "amber",
+                    "status": "Approved · Awaiting gate",
+                    "status_tone": "green",
+                },
+                {
+                    "ref": "EX-2026-0420",
+                    "student": "K. Darko · Form 1 Agriculture",
+                    "category": "Emergency · Night clinic referral",
+                    "consent": "Audited override · Secondary SMS sent",
+                    "consent_tone": "red",
+                    "status": "24h senior review",
+                    "status_tone": "red",
+                },
+            ),
+            "footnote": "Honest SMS delivery trace shows queued, sent, delivered, or failed state per pass.",
+        },
+        {
+            "id": "gate-visitors",
+            "label": "Gate QR & Visitor Log",
+            "eyebrow": "Operations › Gate Terminal & Visitor Register",
+            "title": "Pass Verification & Visiting-Day Control",
+            "subtitle": (
+                "Camera QR scan confirms approved passes in seconds while "
+                "the visitor logbook tracks parents, vendors, and badges."
+            ),
+            "metrics": (
+                {"label": "Off Campus Now", "value": "6 boarders"},
+                {"label": "Visitors On Site", "value": "14 active"},
+                {"label": "Overstay Flags", "value": "0"},
+            ),
+            "gate_card": {
+                "pass_ref": "EX-2026-0417 · QR Verified",
+                "student": "Y. Osei · House 2 · Room B-12",
+                "consent": "Guardian consent verified · Daytime window valid",
+                "action": "Departure logged 08:14 · Main Gate",
+            },
+            "visitors": (
+                {
+                    "name": "G. Mensah (Parent)",
+                    "detail": "Ghana Card verified · Visiting K. Mensah",
+                    "badge": "Badge #V-14",
+                    "status": "On Campus",
+                    "tone": "green",
+                },
+                {
+                    "name": "R. Tetteh (Supplier)",
+                    "detail": "Main Gate · Kitchen provisions delivery",
+                    "badge": "Badge #V-09",
+                    "status": "Checked Out 11:20",
+                    "tone": "slate",
+                },
+            ),
+            "footnote": "Includes printable A4 Gate Transit Handover Sheet for security guard shift changes.",
+        },
+        {
+            "id": "reports-digest",
+            "label": "17 Reports & Digest",
+            "eyebrow": "Reports › Categorised Institutional Directory",
+            "title": "Executive Verdicts & Daily 05:30 Digest",
+            "subtitle": (
+                "17 operational reports across 5 categories with print-ready "
+                "views, CSV exports, and automated morning briefings."
+            ),
+            "categories": (
+                "Housing & Beds",
+                "Roll Call & Attendance",
+                "Exeats & Movement",
+                "Conduct & Welfare",
+                "Staff & System Hygiene",
+            ),
+            "verdict": (
+                "96.4% bed utilisation across 6 houses · 4 unplaced boarders "
+                "flagged for House 2 · 0 unresolved overnight gate mismatches."
+            ),
+            "digest_items": (
+                {"label": "Total active boarders", "value": "1,420"},
+                {"label": "Physically off-campus", "value": "6"},
+                {"label": "Overdue returns", "value": "1"},
+                {"label": "Open roll-call follow-ups", "value": "2"},
+            ),
+            "footnote": "Scheduled report emails and daily 05:30 digests run automatically without manual spreadsheets.",
+        },
     ),
 }
 
@@ -812,15 +1110,19 @@ PRODUCT_PREVIEW = {
 # *not* do prevents a school from buying on an assumption. Nothing here should
 # be removed without first implementing the capability.
 NOT_INCLUDED = (
-    "No parent, guardian or student login — the system is used by school staff.",
+    "No parent, guardian or student login — staff operate the system, while "
+    "guardians confirm exeats via single-use SMS links.",
     "No academic grading, examination results or class timetables.",
     "No school fees, billing or payment collection from parents.",
-    "No library, catering, medical or payroll records.",
+    "No library, catering, clinical medical-chart or payroll records.",
     "No transport, vehicle or GPS tracking.",
-    "No biometric or fingerprint capture — roll call is entered by staff.",
-    "No mobile app — the system runs in a web browser on a computer or phone.",
-    "No two-factor authentication or single sign-on.",
-    "No card payments — enquiries are followed up directly by Edensys.",
+    "No biometric or fingerprint capture — roll call is entered by staff "
+    "(with printable muster sheets for power outages).",
+    "No separate App Store or Play Store binary — installs directly from the "
+    "browser as a lightweight Progressive Web App (PWA).",
+    "No two-factor authentication or third-party single sign-on.",
+    "No online card checkout — school enquiries are followed up directly by "
+    "Edensys.",
 )
 
 # ---------------------------------------------------------------------------
@@ -830,31 +1132,32 @@ ROLLOUT_PREPARATION = (
     {
         "title": "Your school's boarding structure",
         "body": (
-            "The houses, dormitories and rooms boarders are assigned to, and "
-            "the academic year and terms you operate."
+            "The houses, dormitories, rooms and bunk capacities boarders are "
+            "assigned to, plus the academic year and terms you operate."
         ),
     },
     {
         "title": "Which staff need access",
         "body": (
-            "The people who will use the system and the responsibilities each "
-            "one holds, so permissions match your structure rather than being "
-            "worked out later."
+            "The administrators, senior housemasters, housemasters, house "
+            "tutors, gate officers and teachers who will use the system, so "
+            "permissions match your hierarchy from day one."
         ),
     },
     {
-        "title": "Your student roster",
+        "title": "Your student roster or CSSPS list",
         "body": (
-            "Admission numbers, names, gender, programmes and classes, and "
-            "guardian contacts. A rough spreadsheet is enough to start — the "
-            "import will tell you if something is missing."
+            "Admission or BECE index numbers, names, gender, programmes, "
+            "classes, and guardian contacts. A rough Excel or CSV sheet is "
+            "enough to start — the import validates every row before writing."
         ),
     },
     {
-        "title": "How exeats are approved at your school",
+        "title": "Your exeat & gate rules",
         "body": (
-            "Who may approve, whose requests each approver handles, and what "
-            "the gate should check before releasing a student."
+            "Who may approve passes, whether guardian SMS consent is required "
+            "per category, and what the gate should verify before releasing a "
+            "student."
         ),
     },
 )
@@ -863,18 +1166,18 @@ ROLLOUT_NOTES = (
     {
         "title": "Records are checked before they are imported",
         "body": (
-            "A roster import either succeeds completely or changes nothing. "
-            "Duplicate admission or index numbers reject the upload, a boarding "
-            "student must resolve to a valid gender-compatible dormitory, and a "
-            "file that would exceed a room's capacity is refused."
+            "A roster or CSSPS import either succeeds completely or changes "
+            "nothing. Duplicate admission or BECE index numbers reject the "
+            "upload, a boarding student must resolve to a gender-compatible "
+            "dormitory, and room capacities are never exceeded."
         ),
     },
     {
         "title": "Features are switched on as you are ready",
         "body": (
-            "A school does not have to adopt everything on day one. Roll call, "
-            "exeats, gate control and guardian text messages can be introduced "
-            "in the order that suits your staff."
+            "A school does not have to adopt everything on day one. Housing "
+            "and bunk charts, roll call, exeats, guardian consent, gate "
+            "scanning, visitor logs and reports can roll out in stages."
         ),
     },
     {
@@ -886,11 +1189,11 @@ ROLLOUT_NOTES = (
         ),
     },
     {
-        "title": "Nothing is installed on school machines",
+        "title": "Installable on phones with nothing to maintain",
         "body": (
-            "Staff use the system in a browser. There is no software to "
-            "install, no server for the school to maintain, and no local data "
-            "left on school computers."
+            "Staff use the system in a browser or pin it to their phone's "
+            "home screen as a PWA. There is no server for the school to "
+            "maintain and no local database left on school computers."
         ),
     },
 )
@@ -912,8 +1215,8 @@ CONTACT_RESPONSE_NOTE = (
 
 CONTACT_HELPFUL = (
     "Your school's name and where in Ghana you are.",
-    "Whether you are asking about boarding operations, dormitory records, "
-    "roll call, exeats or guardian messaging.",
+    "Whether you are asking about boarding placement, roll call, exeats, "
+    "guardian consent, gate control or operational reports.",
     "Roughly how many boarding students you have, if you are asking about cost.",
     "Who at the school would join a demonstration, and their role.",
 )
@@ -925,34 +1228,34 @@ PAGE_META = {
     "home": {
         "title": "Boarding & Dorm Management for Senior High Schools",
         "description": (
-            "Organise student records, dormitory assignments, roll calls, exeat "
-            "approvals, gate movements, student ID cards and guardian "
-            "notifications in one boarding-management system for Ghanaian "
-            "senior high schools."
+            "Organise student records, CSSPS imports, double-decker bunk "
+            "placement, offline-ready roll calls, two-way guardian exeat "
+            "consent, QR gate control, visitor logs and 17 operational "
+            "reports for Ghanaian senior high schools."
         ),
     },
     "features": {
         "title": "Features",
         "description": (
-            "Student records and dormitory management, boarding roll calls, "
-            "exeat approvals, gate movements, QR student ID cards, guardian SMS "
-            "and operational reports."
+            "Student records and bunk charts, offline roll calls and muster "
+            "sheets, exeat approvals with SMS/phone guardian consent, QR gate "
+            "terminal, visitor register, ID cards, conduct and 17 reports."
         ),
     },
     "services": {
         "title": "Services",
         "description": (
-            "Demonstration and consultation, school configuration, roster data "
-            "preparation, staff orientation, subscription support, technical "
-            "assistance and SMS guidance."
+            "Demonstration and consultation, school configuration, CSSPS and "
+            "roster data preparation, staff orientation, subscription support, "
+            "technical assistance and SMS guidance."
         ),
     },
     "how_it_works": {
         "title": "How it works",
         "description": (
             "Four steps from an initial discussion to running boarding "
-            "workflows: requirements, configuration, student records, and "
-            "go-live."
+            "workflows: requirements, configuration, student records and "
+            "bunk placement, and staged go-live."
         ),
     },
     "pricing": {
@@ -965,9 +1268,9 @@ PAGE_META = {
     "faq": {
         "title": "Frequently asked questions",
         "description": (
-            "Answers on student records, roll calls, exeats, gate movements, QR "
-            "ID cards, guardian SMS, pricing, onboarding, support and "
-            "student-data privacy."
+            "Answers on student records, CSSPS imports, double-decker bunks, "
+            "dumsor roll calls, guardian SMS consent, QR gate control, "
+            "visitor logs, pricing, onboarding and student-data privacy."
         ),
     },
     "contact": {

@@ -185,6 +185,63 @@
     clip-path: inset(50%);
     white-space: nowrap;
   }
+
+  /* --- Authentic dark-navy application preview chrome ------------------ */
+  .app-shell {
+    background-color: #0b1120;
+    border-color: rgba(51, 65, 85, 0.75);
+  }
+
+  .app-card {
+    background-color: #131b2e;
+    border-color: rgba(51, 65, 85, 0.75);
+  }
+
+  .app-surface {
+    background-color: #0f172a;
+    border-color: rgba(30, 41, 59, 0.9);
+  }
+
+  /* CSS-only workspace snapshot tabs (zero JS, keyboard accessible) */
+  .ws-panel {
+    display: none;
+  }
+
+  .ws-tab-label {
+    @apply cursor-pointer rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors;
+    border-color: rgba(51, 65, 85, 0.75);
+    background-color: rgba(15, 23, 42, 0.75);
+    color: #cbd5e1;
+  }
+
+  .ws-tab-label:hover {
+    background-color: rgba(30, 41, 59, 0.9);
+    color: #ffffff;
+  }
+
+  #ws-tab-1:checked ~ .ws-tabs label[for="ws-tab-1"],
+  #ws-tab-2:checked ~ .ws-tabs label[for="ws-tab-2"],
+  #ws-tab-3:checked ~ .ws-tabs label[for="ws-tab-3"],
+  #ws-tab-4:checked ~ .ws-tabs label[for="ws-tab-4"] {
+    background-color: #0050b0;
+    border-color: #38bdf8;
+    color: #ffffff;
+  }
+
+  #ws-tab-1:focus-visible ~ .ws-tabs label[for="ws-tab-1"],
+  #ws-tab-2:focus-visible ~ .ws-tabs label[for="ws-tab-2"],
+  #ws-tab-3:focus-visible ~ .ws-tabs label[for="ws-tab-3"],
+  #ws-tab-4:focus-visible ~ .ws-tabs label[for="ws-tab-4"] {
+    outline: 3px solid theme('colors.eden.blueBright');
+    outline-offset: 2px;
+  }
+
+  #ws-tab-1:checked ~ .ws-panels #ws-panel-1,
+  #ws-tab-2:checked ~ .ws-panels #ws-panel-2,
+  #ws-tab-3:checked ~ .ws-panels #ws-panel-3,
+  #ws-tab-4:checked ~ .ws-panels #ws-panel-4 {
+    display: block;
+  }
 }
 
 @layer utilities {

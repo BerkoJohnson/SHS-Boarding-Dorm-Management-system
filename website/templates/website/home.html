@@ -10,10 +10,10 @@
 {# ---------------------------------------------------------------- hero ---- #}
 <section class="border-b border-eden-line bg-gradient-to-b from-eden-mist to-white">
   <div class="site-wrap grid gap-12 py-14 lg:grid-cols-12 lg:gap-10 lg:py-20">
-    <div class="lg:col-span-6 lg:py-6">
+    <div class="lg:col-span-5 lg:py-4">
       <p class="eyebrow">{{ site.company }} &middot; {{ site.product_name }}</p>
 
-      <h1 class="mt-4 text-3xl font-extrabold leading-[1.15] tracking-tight sm:text-4xl lg:text-[2.7rem]">
+      <h1 class="mt-4 text-3xl font-extrabold leading-[1.15] tracking-tight sm:text-4xl lg:text-[2.6rem]">
         {{ headline }}
       </h1>
 
@@ -26,134 +26,341 @@
 
       <dl class="mt-10 grid gap-x-8 gap-y-5 sm:grid-cols-2">
         <div class="border-l-2 border-eden-goldBright pl-4">
-          <dt class="text-sm font-bold text-eden-navy">Each school is isolated</dt>
-          <dd class="mt-1 text-sm text-eden-slate">Your school's records live in your own environment, never in a shared pool.</dd>
+          <dt class="text-sm font-bold text-eden-navy">Isolated per school</dt>
+          <dd class="mt-1 text-sm text-eden-slate">Each school runs in its own PostgreSQL schema on its verified domain.</dd>
         </div>
         <div class="border-l-2 border-eden-green pl-4">
-          <dt class="text-sm font-bold text-eden-navy">Nothing to install</dt>
-          <dd class="mt-1 text-sm text-eden-slate">Hosting and updates are managed for you. Staff just sign in and work.</dd>
+          <dt class="text-sm font-bold text-eden-navy">Installable PWA</dt>
+          <dd class="mt-1 text-sm text-eden-slate">Runs in any browser or phone home screen with no local server to maintain.</dd>
         </div>
         <div class="border-l-2 border-eden-blue pl-4">
-          <dt class="text-sm font-bold text-eden-navy">Built for boarding</dt>
-          <dd class="mt-1 text-sm text-eden-slate">Houses, dormitories and rooms drive the workflows, not a generic student list.</dd>
+          <dt class="text-sm font-bold text-eden-navy">Built for SHS bunks</dt>
+          <dd class="mt-1 text-sm text-eden-slate">Houses, dorms, rooms and upper/lower bunks drive every workflow.</dd>
         </div>
         <div class="border-l-2 border-eden-blueBright pl-4">
-          <dt class="text-sm font-bold text-eden-navy">Guardians kept informed</dt>
-          <dd class="mt-1 text-sm text-eden-slate">Text messages at request, approval, departure, return and overdue.</dd>
+          <dt class="text-sm font-bold text-eden-navy">Two-way parent consent</dt>
+          <dd class="mt-1 text-sm text-eden-slate">One-tap SMS consent links (no parent login) or logged phone consent.</dd>
         </div>
       </dl>
     </div>
 
-    {# ------------------------------------------------- product preview ---- #}
-    <div class="lg:col-span-6">
-      <div class="overflow-hidden rounded-2xl border border-eden-line bg-white shadow-panel">
-        <div class="flex items-center justify-between gap-3 border-b border-eden-line bg-eden-navy px-5 py-3">
-          <div class="flex items-center gap-2">
-            <span class="h-2.5 w-2.5 rounded-full bg-eden-goldBright"></span>
-            <span class="text-xs font-bold uppercase tracking-[0.14em] text-white/75">Boarding operations</span>
+    {# ------------------------------------------- authentic app preview ---- #}
+    <div class="lg:col-span-7">
+      <div class="app-shell overflow-hidden rounded-2xl border shadow-panel">
+        {# Top application chrome matching templates/base.html #}
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 bg-slate-950/90 px-4 py-2.5">
+          <div class="flex items-center gap-2.5">
+            <span class="flex h-6 w-6 items-center justify-center rounded-md bg-eden-blue text-[11px] font-extrabold text-white">ED</span>
+            <div class="leading-tight">
+              <p class="text-xs font-bold text-white">{{ preview.school_label }}</p>
+              <p class="text-[10px] uppercase tracking-wider text-slate-400">Boarding &amp; Campus &middot; {{ preview.term_label }}</p>
+            </div>
           </div>
-          <span class="chip bg-white/10 text-white/80">Live view</span>
+          <span class="rounded-full border border-emerald-500/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-300">Isolated Tenant Workspace</span>
         </div>
 
-        <div class="space-y-5 p-5">
-          {# Roll call #}
-          <div class="rounded-xl border border-eden-line bg-eden-mist/60 p-4">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p class="text-sm font-bold">{{ preview.roll_call.title }}</p>
-                <p class="text-xs text-eden-slate">{{ preview.roll_call.meta }}</p>
-              </div>
-              <dl class="flex gap-2">
-                {% for stat in preview.roll_call.stats %}
-                  <div class="rounded-lg bg-white px-3 py-1.5 text-center shadow-sm">
-                    <dt class="text-[10px] font-semibold uppercase tracking-wider text-eden-slate">{{ stat.label }}</dt>
-                    <dd class="text-sm font-bold
-                      {% if stat.tone == 'green' %}text-eden-greenInk{% elif stat.tone == 'blue' %}text-eden-blueInk{% else %}text-eden-goldInk{% endif %}">{{ stat.value }}</dd>
-                  </div>
-                {% endfor %}
-              </dl>
-            </div>
-
-            <ul class="mt-3 divide-y divide-eden-line overflow-hidden rounded-lg bg-white">
-              {% for row in preview.roll_call.rows %}
-                <li class="flex items-center justify-between gap-3 px-3 py-2">
-                  <span class="text-xs font-medium text-eden-ink">{{ row.name }}</span>
-                  <span class="text-[11px] text-eden-slate">Room {{ row.room }}</span>
-                  <span class="{% if row.tone == 'green' %}chip-green{% elif row.tone == 'blue' %}chip-blue{% else %}chip-amber{% endif %}">{{ row.status }}</span>
+        <div class="grid sm:grid-cols-12">
+          {# Collapsible utility sidebar preview #}
+          <div class="hidden border-r border-slate-800/80 bg-slate-950/60 p-3 sm:col-span-4 sm:block">
+            <p class="px-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Navigation</p>
+            <ul class="mt-2 space-y-1">
+              {% for nav_item in preview.sidebar_nav %}
+                <li class="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] {% if nav_item.active %}bg-slate-800 font-semibold text-white{% else %}text-slate-400{% endif %}">
+                  <span class="truncate">{{ nav_item.label }}</span>
+                  {% if nav_item.badge %}
+                    <span class="rounded-full border border-amber-500/30 bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">{{ nav_item.badge }}</span>
+                  {% endif %}
                 </li>
               {% endfor %}
             </ul>
+            <div class="mt-4 rounded-xl border border-slate-800 bg-slate-900/80 p-2.5">
+              <p class="text-[10px] font-semibold uppercase tracking-wider text-sky-400">Daily 05:30 Digest</p>
+              <p class="mt-1 text-[11px] leading-snug text-slate-300">Auto-sent to Housemasters &amp; Senior Staff every morning.</p>
+            </div>
           </div>
 
-          <div class="grid gap-5 sm:grid-cols-2">
-            {# Exeat approvals #}
-            <div class="rounded-xl border border-eden-line p-4">
-              <p class="text-sm font-bold">{{ preview.exeat.title }}</p>
-              <p class="text-xs text-eden-slate">{{ preview.exeat.meta }}</p>
-              <ul class="mt-3 space-y-2.5">
-                {% for row in preview.exeat.rows %}
-                  <li class="rounded-lg bg-eden-mist/70 p-2.5">
-                    <div class="flex items-center justify-between gap-2">
-                      <span class="text-[11px] font-bold text-eden-navy">{{ row.reference }}</span>
-                      <span class="{% if row.tone == 'green' %}chip-green{% elif row.tone == 'amber' %}chip-amber{% else %}chip-red{% endif %}">{{ row.status }}</span>
+          {# Main operational cards #}
+          <div class="space-y-3.5 p-4 sm:col-span-8">
+            {# Roll call card #}
+            <div class="app-card rounded-xl border p-3.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p class="text-xs font-bold text-white">{{ preview.roll_call.title }}</p>
+                  <p class="text-[11px] text-slate-400">{{ preview.roll_call.meta }}</p>
+                </div>
+                <dl class="flex gap-1.5">
+                  {% for stat in preview.roll_call.stats %}
+                    <div class="app-surface rounded-lg border px-2.5 py-1 text-center">
+                      <dt class="text-[9px] font-semibold uppercase tracking-wider text-slate-400">{{ stat.label }}</dt>
+                      <dd class="text-xs font-bold {% if stat.tone == 'green' %}text-emerald-300{% elif stat.tone == 'blue' %}text-sky-300{% else %}text-amber-300{% endif %}">{{ stat.value }}</dd>
                     </div>
-                    <p class="mt-1 text-[11px] text-eden-slate">{{ row.detail }}</p>
-                    <p class="text-[11px] text-eden-slate">{{ row.window }}</p>
+                  {% endfor %}
+                </dl>
+              </div>
+
+              <ul class="mt-2.5 divide-y divide-slate-800 overflow-hidden rounded-lg border border-slate-800 bg-slate-950/60">
+                {% for row in preview.roll_call.rows %}
+                  <li class="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
+                    <span class="text-[11px] font-semibold text-white">{{ row.name }}</span>
+                    <span class="text-[10px] text-slate-400">{{ row.room }}</span>
+                    <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold {% if row.tone == 'green' %}bg-emerald-500/15 text-emerald-300{% elif row.tone == 'blue' %}bg-sky-500/15 text-sky-300{% else %}bg-amber-500/15 text-amber-300{% endif %}">{{ row.status }}</span>
                   </li>
                 {% endfor %}
               </ul>
             </div>
 
-            {# Guardian SMS #}
-            <div class="rounded-xl border border-eden-line p-4">
-              <p class="text-sm font-bold">Guardian notifications</p>
-              <p class="text-xs text-eden-slate">Automatic text messages</p>
-              <ul class="mt-3 space-y-2">
-                {% for note in preview.notifications %}
-                  <li class="flex items-start gap-2 text-[11px] text-eden-slate">
-                    <svg class="mt-0.5 h-3.5 w-3.5 shrink-0 text-eden-green" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-                      <path d="M8.1 13.6 4.5 10l1.1-1.1 2.5 2.5 6-6L15.2 6.5l-7.1 7.1Z"/>
-                    </svg>
-                    <span>{{ note }}</span>
-                  </li>
-                {% endfor %}
-              </ul>
+            <div class="grid gap-3.5 md:grid-cols-2">
+              {# Exeat approvals #}
+              <div class="app-card rounded-xl border p-3.5">
+                <p class="text-xs font-bold text-white">{{ preview.exeat.title }}</p>
+                <p class="text-[10px] text-slate-400">{{ preview.exeat.meta }}</p>
+                <ul class="mt-2.5 space-y-2">
+                  {% for row in preview.exeat.rows %}
+                    <li class="app-surface rounded-lg border p-2">
+                      <div class="flex items-center justify-between gap-1.5">
+                        <span class="text-[10px] font-bold text-sky-300">{{ row.reference }}</span>
+                        <span class="rounded-full px-2 py-0.5 text-[9px] font-semibold {% if row.tone == 'green' %}bg-emerald-500/15 text-emerald-300{% elif row.tone == 'amber' %}bg-amber-500/15 text-amber-300{% else %}bg-red-500/15 text-red-300{% endif %}">{{ row.status }}</span>
+                      </div>
+                      <p class="mt-1 text-[10px] leading-snug text-slate-300">{{ row.detail }}</p>
+                      <p class="mt-0.5 text-[10px] text-slate-400">{{ row.window }}</p>
+                    </li>
+                  {% endfor %}
+                </ul>
+              </div>
+
+              {# Guardian SMS & consent trace #}
+              <div class="app-card rounded-xl border p-3.5">
+                <p class="text-xs font-bold text-white">Guardian SMS &amp; Consent</p>
+                <p class="text-[10px] text-slate-400">Tracked delivery &amp; fallback trace</p>
+                <ul class="mt-2.5 space-y-2">
+                  {% for note in preview.notifications %}
+                    <li class="flex items-start gap-2 text-[10px] leading-snug text-slate-300">
+                      <svg class="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path d="M8.1 13.6 4.5 10l1.1-1.1 2.5 2.5 6-6L15.2 6.5l-7.1 7.1Z"/>
+                      </svg>
+                      <span>{{ note }}</span>
+                    </li>
+                  {% endfor %}
+                </ul>
+              </div>
             </div>
+
+            <p class="flex items-start gap-2 text-[10px] leading-relaxed text-slate-400">
+              <svg class="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                <path d="M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm1 11H9v-2h2v2Zm0-4H9V6h2v3Z"/>
+              </svg>
+              {{ preview.disclaimer }}
+            </p>
           </div>
-
-          <p class="flex items-start gap-2 text-[11px] leading-relaxed text-eden-slate">
-            <svg class="mt-0.5 h-3.5 w-3.5 shrink-0 text-eden-slate" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
-              <path d="M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm1 11H9v-2h2v2Zm0-4H9V6h2v3Z"/>
-            </svg>
-            {{ preview.disclaimer }}
-          </p>
         </div>
       </div>
     </div>
   </div>
 </section>
 
-{# ---------------------------------------------------- operational pain ---- #}
-<section class="site-wrap py-16 lg:py-20" aria-labelledby="challenges-heading">
+{# ----------------------------------- interactive workspace snapshots ------ #}
+<section class="border-b border-eden-line bg-eden-navy text-white" aria-labelledby="workspace-heading">
+  <div class="site-wrap py-16 lg:py-20">
+    <div class="max-w-3xl">
+      <p class="eyebrow text-eden-goldBright">Inside the real workspace</p>
+      <h2 id="workspace-heading" class="mt-3 text-2xl font-bold text-white sm:text-3xl">
+        Explore the actual modules your staff use every day
+      </h2>
+      <p class="mt-4 text-base leading-relaxed text-white/75">
+        Switch between four real operational screens modeled directly on our
+        production interface—no fictional mockups or generic dashboards.
+      </p>
+    </div>
+
+    {# CSS-only interactive tabs: zero JS, keyboard accessible #}
+    <div class="mt-8">
+      {% for tab in preview.workspace_tabs %}
+        <input type="radio" name="workspace-tabs" id="ws-tab-{{ forloop.counter }}" class="sr-only" {% if forloop.first %}checked{% endif %}>
+      {% endfor %}
+
+      <div class="ws-tabs flex flex-wrap gap-2" role="tablist" aria-label="Workspace snapshots">
+        {% for tab in preview.workspace_tabs %}
+          <label for="ws-tab-{{ forloop.counter }}" class="ws-tab-label">{{ tab.label }}</label>
+        {% endfor %}
+      </div>
+
+      <div class="ws-panels mt-6">
+        {% for tab in preview.workspace_tabs %}
+          <div id="ws-panel-{{ forloop.counter }}" class="ws-panel app-shell rounded-2xl border p-5 shadow-panel lg:p-7">
+            <div class="flex flex-col gap-4 border-b border-slate-800 pb-5 lg:flex-row lg:items-end lg:justify-between">
+              <div>
+                <p class="text-[11px] font-semibold uppercase tracking-wider text-sky-400">{{ tab.eyebrow }}</p>
+                <h3 class="mt-1.5 text-xl font-bold text-white">{{ tab.title }}</h3>
+                <p class="mt-1.5 max-w-2xl text-sm text-slate-300">{{ tab.subtitle }}</p>
+              </div>
+              {% if tab.metrics %}
+                <dl class="flex flex-wrap gap-2.5">
+                  {% for metric in tab.metrics %}
+                    <div class="app-card rounded-xl border px-3.5 py-2">
+                      <dt class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">{{ metric.label }}</dt>
+                      <dd class="mt-0.5 text-sm font-bold text-white">{{ metric.value }}</dd>
+                    </div>
+                  {% endfor %}
+                </dl>
+              {% endif %}
+            </div>
+
+            {# Panel 1: Bunk Chart #}
+            {% if tab.id == 'bunk-chart' %}
+              <div class="mt-5 grid gap-4 md:grid-cols-3">
+                {% for bunk in tab.bunks %}
+                  <div class="app-card rounded-xl border p-4">
+                    <p class="text-[10px] font-bold uppercase tracking-wider text-slate-400">{{ bunk.bunk }}</p>
+                    <div class="mt-3 space-y-2.5">
+                      <div class="app-surface rounded-lg border p-3">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-[11px] font-bold text-white">{{ bunk.upper_label }}</span>
+                          <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold {% if bunk.upper_state == 'exeat' %}bg-sky-500/15 text-sky-300{% else %}bg-emerald-500/15 text-emerald-300{% endif %}">{% if bunk.upper_state == 'exeat' %}On Exeat{% else %}Occupied{% endif %}</span>
+                        </div>
+                        <p class="mt-1 text-xs text-slate-300">{{ bunk.upper_student }}</p>
+                      </div>
+                      <div class="app-surface rounded-lg border p-3 {% if bunk.lower_state == 'vacant' %}border-dashed border-sky-500/50{% endif %}">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-[11px] font-bold text-white">{{ bunk.lower_label }}</span>
+                          <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold {% if bunk.lower_state == 'vacant' %}bg-amber-500/15 text-amber-300{% else %}bg-emerald-500/15 text-emerald-300{% endif %}">{% if bunk.lower_state == 'vacant' %}Vacant{% else %}Occupied{% endif %}</span>
+                        </div>
+                        <p class="mt-1 text-xs {% if bunk.lower_state == 'vacant' %}text-sky-300{% else %}text-slate-300{% endif %}">{{ bunk.lower_student }}</p>
+                      </div>
+                    </div>
+                  </div>
+                {% endfor %}
+              </div>
+            {% endif %}
+
+            {# Panel 2: Exeats & Guardian Consent #}
+            {% if tab.id == 'guardian-consent' %}
+              <ul class="mt-5 space-y-3">
+                {% for item in tab.passes %}
+                  <li class="app-card flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <span class="text-xs font-bold text-sky-300">{{ item.ref }}</span>
+                        <span class="text-xs font-semibold text-white">{{ item.student }}</span>
+                      </div>
+                      <p class="mt-1 text-xs text-slate-400">{{ item.category }}</p>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="rounded-full px-2.5 py-1 text-[11px] font-semibold {% if item.consent_tone == 'green' %}bg-emerald-500/15 text-emerald-300{% elif item.consent_tone == 'amber' %}bg-amber-500/15 text-amber-300{% else %}bg-red-500/15 text-red-300{% endif %}">{{ item.consent }}</span>
+                      <span class="rounded-full px-2.5 py-1 text-[11px] font-semibold {% if item.status_tone == 'green' %}bg-emerald-500/15 text-emerald-300{% elif item.status_tone == 'blue' %}bg-sky-500/15 text-sky-300{% else %}bg-red-500/15 text-red-300{% endif %}">{{ item.status }}</span>
+                    </div>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+
+            {# Panel 3: Gate QR & Visitor Register #}
+            {% if tab.id == 'gate-visitors' %}
+              <div class="mt-5 grid gap-4 lg:grid-cols-2">
+                <div class="app-card rounded-xl border p-4">
+                  <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-300">QR Pass Verification Card</p>
+                  <p class="mt-2 text-sm font-bold text-white">{{ tab.gate_card.pass_ref }}</p>
+                  <p class="mt-1 text-xs text-slate-300">{{ tab.gate_card.student }}</p>
+                  <p class="mt-2 rounded-lg bg-emerald-500/15 px-3 py-2 text-xs font-medium text-emerald-200">{{ tab.gate_card.consent }}</p>
+                  <p class="mt-3 text-xs font-semibold text-sky-300">{{ tab.gate_card.action }}</p>
+                </div>
+                <div class="app-card rounded-xl border p-4">
+                  <p class="text-[10px] font-bold uppercase tracking-wider text-sky-300">Visiting-Day Gate Visitor Register</p>
+                  <ul class="mt-3 space-y-2.5">
+                    {% for visitor in tab.visitors %}
+                      <li class="app-surface flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
+                        <div>
+                          <p class="text-xs font-bold text-white">{{ visitor.name }}</p>
+                          <p class="text-[11px] text-slate-400">{{ visitor.detail }}</p>
+                        </div>
+                        <div class="flex items-center gap-2">
+                          <span class="rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-200">{{ visitor.badge }}</span>
+                          <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold {% if visitor.tone == 'green' %}bg-emerald-500/15 text-emerald-300{% else %}bg-slate-700 text-slate-300{% endif %}">{{ visitor.status }}</span>
+                        </div>
+                      </li>
+                    {% endfor %}
+                  </ul>
+                </div>
+              </div>
+            {% endif %}
+
+            {# Panel 4: 17 Reports & Daily Digest #}
+            {% if tab.id == 'reports-digest' %}
+              <div class="mt-5 space-y-4">
+                <ul class="flex flex-wrap gap-2">
+                  {% for cat in tab.categories %}
+                    <li class="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-200">{{ cat }}</li>
+                  {% endfor %}
+                </ul>
+                <div class="rounded-xl border border-sky-500/30 bg-sky-500/10 p-4">
+                  <p class="text-[10px] font-bold uppercase tracking-wider text-sky-300">Executive Verdict Banner</p>
+                  <p class="mt-1 text-sm font-medium text-white">{{ tab.verdict }}</p>
+                </div>
+                <dl class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {% for item in tab.digest_items %}
+                    <div class="app-card rounded-xl border p-3.5">
+                      <dt class="text-[11px] text-slate-400">{{ item.label }}</dt>
+                      <dd class="mt-1 text-lg font-extrabold text-white">{{ item.value }}</dd>
+                    </div>
+                  {% endfor %}
+                </dl>
+              </div>
+            {% endif %}
+
+            <p class="mt-5 border-t border-slate-800 pt-3.5 text-xs text-slate-400">{{ tab.footnote }}</p>
+          </div>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+</section>
+
+{# ----------------------------------- built for ghanaian shs realities ---- #}
+<section class="site-wrap py-16 lg:py-20" aria-labelledby="realities-heading">
   <div class="max-w-3xl">
     <div class="section-rule"></div>
-    <h2 id="challenges-heading" class="mt-5 text-2xl font-bold sm:text-3xl">
-      Boarding records are only useful if they can be trusted
+    <h2 id="realities-heading" class="mt-5 text-2xl font-bold sm:text-3xl">
+      Built for Ghanaian senior high school realities
     </h2>
     <p class="lede mt-4">
-      Most schools already run these processes well. The difficulty is proving
-      what happened, and finding the answer quickly when someone asks.
+      Designed around how boarding schools actually operate—from CSSPS Form 1
+      intakes and double-decker bunks to power outages and visiting days.
     </p>
   </div>
 
   <ul class="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-    {% for item in challenges %}
-      <li class="card">
-        <h3 class="text-base font-bold">{{ item.title }}</h3>
+    {% for item in shs_realities %}
+      <li class="card flex flex-col">
+        <span class="chip-blue self-start">{{ item.tag }}</span>
+        <h3 class="mt-3 text-base font-bold">{{ item.title }}</h3>
         <p class="mt-2 text-sm leading-relaxed text-eden-slate">{{ item.body }}</p>
       </li>
     {% endfor %}
   </ul>
+</section>
+
+{# ---------------------------------------------------- operational pain ---- #}
+<section class="border-t border-eden-line bg-white" aria-labelledby="challenges-heading">
+  <div class="site-wrap py-16 lg:py-20">
+    <div class="max-w-3xl">
+      <div class="section-rule"></div>
+      <h2 id="challenges-heading" class="mt-5 text-2xl font-bold sm:text-3xl">
+        Boarding records are only useful if they can be trusted
+      </h2>
+      <p class="lede mt-4">
+        Most schools already run these processes well. The difficulty is proving
+        what happened, and finding the answer quickly when someone asks.
+      </p>
+    </div>
+
+    <ul class="mt-10 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+      {% for item in challenges %}
+        <li class="card">
+          <h3 class="text-base font-bold">{{ item.title }}</h3>
+          <p class="mt-2 text-sm leading-relaxed text-eden-slate">{{ item.body }}</p>
+        </li>
+      {% endfor %}
+    </ul>
+  </div>
 </section>
 
 {# --------------------------------------------------------- the features --- #}

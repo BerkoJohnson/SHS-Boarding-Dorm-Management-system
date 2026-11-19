@@ -54,6 +54,11 @@ class ContentRenderingTests(TestCase):
             self.assert_rendered(body, item["title"], "home/challenges")
             self.assert_rendered(body, item["body"], "home/challenges")
 
+        for item in content.SHS_REALITIES:
+            self.assert_rendered(body, item["tag"], "home/shs-realities")
+            self.assert_rendered(body, item["title"], "home/shs-realities")
+            self.assert_rendered(body, item["body"], "home/shs-realities")
+
         for item in content.BENEFITS:
             self.assert_rendered(body, item["title"], "home/benefits")
             self.assert_rendered(body, item["body"], "home/benefits")
@@ -105,6 +110,17 @@ class ContentRenderingTests(TestCase):
         for note in preview["notifications"]:
             self.assert_rendered(body, note, "preview/notifications")
 
+        self.assert_rendered(body, preview["school_label"], "preview/school")
+        self.assert_rendered(body, preview["term_label"], "preview/term")
+        for nav_item in preview["sidebar_nav"]:
+            self.assert_rendered(body, nav_item["label"], "preview/sidebar")
+
+        for tab in preview["workspace_tabs"]:
+            self.assert_rendered(body, tab["label"], "preview/workspace-tab")
+            self.assert_rendered(body, tab["title"], "preview/workspace-tab")
+            self.assert_rendered(body, tab["subtitle"], "preview/workspace-tab")
+            self.assert_rendered(body, tab["footnote"], "preview/workspace-tab")
+
         # The mock interface must say that it is a mock.
         self.assert_rendered(body, preview["disclaimer"], "preview/disclaimer")
 
@@ -118,8 +134,14 @@ class ContentRenderingTests(TestCase):
             self.assert_rendered(body, feature["title"], "features")
             self.assert_rendered(body, feature["summary"], "features")
             self.assert_rendered(body, feature["benefit"], "features")
+            self.assert_rendered(body, feature["badge"], "features/badge")
             for point in feature["points"]:
                 self.assert_rendered(body, point, "features/points")
+
+        for item in content.SHS_REALITIES:
+            self.assert_rendered(body, item["tag"], "features/shs-realities")
+            self.assert_rendered(body, item["title"], "features/shs-realities")
+            self.assert_rendered(body, item["body"], "features/shs-realities")
 
         for limit in content.NOT_INCLUDED:
             self.assert_rendered(body, limit, "features/limits")
