@@ -15,10 +15,16 @@ from django.core.validators import (
 )
 from django.utils import timezone
 from django.conf import settings
+from django.core.cache import cache
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 from PIL import Image, UnidentifiedImageError
 from django_pgschemas.schema import get_current_schema
+from schoolsystem.cache import (
+    cache_delete_now_and_on_commit,
+    cache_set_on_commit,
+    get_active_schema_name,
+)
 from .storage import PrivateStudentPhotoStorage
 
 MAX_STUDENT_PHOTO_SIZE = 5 * 1024 * 1024
@@ -107,6 +113,8 @@ def school_logo_upload_to(instance, filename):
 
 
 def validate_student_photo(photo):
+    if getattr(photo, "_is_photo_validated", False):
+        return
     if photo.size > MAX_STUDENT_PHOTO_SIZE:
         raise ValidationError("Student photos must be 5 MB or smaller.")
     try:
@@ -128,6 +136,10 @@ def validate_student_photo(photo):
         photo.seek(0)
     if image_format not in {"JPEG", "PNG"}:
         raise ValidationError("Student photos must be JPEG or PNG images.")
+    try:
+        setattr(photo, "_is_photo_validated", True)
+    except Exception:
+        pass
 
 
 class BaseModel(models.Model):
@@ -486,6 +498,15 @@ class House(BaseModel):
     class Meta:
         ordering = ["display_order", "name"]
 
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        cache_delete_now_and_on_commit(f"sidebar_houses:{get_active_schema_name()}")
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        cache_delete_now_and_on_commit(f"sidebar_houses:{get_active_schema_name()}")
+        return result
+
     def __str__(self):
         return self.name
 
@@ -838,6 +859,19 @@ class UserProfile(BaseModel):
         verbose_name = "Staff Profile"
         verbose_name_plural = "Staff Profiles"
 
+    def _clear_user_cache(self):
+        cached_user = UserProfile.user.field.get_cached_value(self, default=None)
+        if cached_user is not None and hasattr(cached_user, "_cached_user_profile"):
+            delattr(cached_user, "_cached_user_profile")
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        self._clear_user_cache()
+
+    def delete(self, *args, **kwargs):
+        self._clear_user_cache()
+        return super().delete(*args, **kwargs)
+
     def __str__(self):
         return f"{self.user.get_full_name() or self.user.username} ({self.get_role_display()})"
 
@@ -992,6 +1026,11 @@ class HouseMaster(BaseModel):
                 }
             )
 
+    def _clear_user_cache(self):
+        cached_user = HouseMaster.user.field.get_cached_value(self, default=None)
+        if cached_user is not None and hasattr(cached_user, "_cached_user_profile"):
+            delattr(cached_user, "_cached_user_profile")
+
     def save(self, *args, **kwargs):
         self.full_clean()
         super().save(*args, **kwargs)
@@ -1013,6 +1052,11 @@ class HouseMaster(BaseModel):
             ):
                 profile.role = target_role
                 profile.save(update_fields=["role"])
+        self._clear_user_cache()
+
+    def delete(self, *args, **kwargs):
+        self._clear_user_cache()
+        return super().delete(*args, **kwargs)
 
     def __str__(self):
         if self.is_senior_housemaster:
@@ -1053,7 +1097,7 @@ class Guardian(BaseModel):
         validators=[phone_regex], max_length=17, db_index=True
     )
     alt_phone_number = models.CharField(
-        validators=[phone_regex], max_length=17, blank=True, null=True
+        validators=[phone_regex], max_length=17, blank=True, null=True, db_index=True
     )
 
     class Meta:
@@ -1222,7 +1266,21 @@ class Student(BaseModel):
     class Meta:
         ordering = ["full_name"]
         base_manager_name = "all_objects"
-        default_manager_name = "objects" 
+        default_manager_name = "objects"
+        indexes = [
+            models.Index(
+                fields=["residency", "status"],
+                name="core_student_residency_status",
+            ),
+            models.Index(
+                fields=["house", "residency", "status"],
+                name="core_student_house_res_status",
+            ),
+            models.Index(
+                fields=["full_name"],
+                name="core_student_full_name",
+            ),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(bed_number__isnull=True)
@@ -1439,6 +1497,10 @@ class Student(BaseModel):
                         ).count(),
                     )
             self.full_clean()
+            if self.photo and not getattr(self.photo, "_committed", True):
+                from core.services.media_optimization import optimize_student_photo
+
+                optimize_student_photo(self.photo)
             super().save(*args, **kwargs)
 
     @property
@@ -1860,6 +1922,8 @@ class Exeat(BaseModel):
         indexes = [
             models.Index(fields=["exeat_number"]),
             models.Index(fields=["status", "expected_return"]),
+            models.Index(fields=["-created_at"], name="core_exeat_created_at_desc"),
+            models.Index(fields=["student", "status"], name="core_exeat_student_status"),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -1917,7 +1981,17 @@ class Exeat(BaseModel):
                         }
                     )
 
-            if not self.is_emergency_override:
+            allow_night_pending = (
+                self.status == self.Status.PENDING
+                and (
+                    self.exeat_type == self.ExeatType.EMERGENCY
+                    or (
+                        getattr(self, "category", None)
+                        and getattr(self.category, "allows_restricted_override", False)
+                    )
+                )
+            )
+            if not self.is_emergency_override and not allow_night_pending:
                 from core.services.exeat_times import (
                     in_allowed_exeat_window,
                     night_window_message,
@@ -1980,6 +2054,24 @@ class Exeat(BaseModel):
                     )
                 }
             )
+
+        if (
+            self.status == self.Status.APPROVED
+            and not self.is_emergency_override
+        ):
+            from core.services.exeat_times import (
+                in_allowed_exeat_window,
+                night_window_message,
+            )
+
+            schedule_errors = {
+                field_name: night_window_message()
+                for field_name in ("expected_departure", "expected_return")
+                if getattr(self, field_name) is not None
+                and not in_allowed_exeat_window(getattr(self, field_name))
+            }
+            if schedule_errors:
+                raise ValidationError(schedule_errors)
 
         # 4. Jurisdiction guard: the signatory Housemaster must actually have authority over this student's house.
         if (
@@ -2249,6 +2341,16 @@ class ExeatMovement(BaseModel):
     class Meta:
         verbose_name = "Exeat Gate Log"
         verbose_name_plural = "Exeat Gate Logs"
+        indexes = [
+            models.Index(
+                fields=["exeat"],
+                condition=models.Q(
+                    actual_departure__isnull=False,
+                    actual_return__isnull=True,
+                ),
+                name="core_exeatmov_currently_out",
+            ),
+        ]
 
     def clean(self):
         super().clean()
@@ -3198,6 +3300,7 @@ class SMSDelivery(BaseModel):
         DEPARTURE = "departure", "Student departed campus"
         RETURN = "return", "Student returned to campus"
         OVERDUE = "overdue", "Exeat overdue"
+        CANCELLED = "cancelled", "Exeat cancelled"
         GROUP = "group", "Approved group message"
 
     class Status(models.TextChoices):
@@ -3265,6 +3368,24 @@ class SMSDelivery(BaseModel):
         )
 
 
+SMS_CONFIGURATION_CACHE_KEY = "sms_configuration:local_enabled"
+SCHOOL_CONFIGURATION_CACHE_KEY = "school_configuration:solo"
+CONFIGURATION_CACHE_TTL_SECONDS = 300
+_MISSING_SINGLETON = "__missing__"
+
+
+class _SMSConfigurationQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        rows = super().update(**kwargs)
+        cache_delete_now_and_on_commit(SMS_CONFIGURATION_CACHE_KEY)
+        return rows
+
+    def delete(self):
+        result = super().delete()
+        cache_delete_now_and_on_commit(SMS_CONFIGURATION_CACHE_KEY)
+        return result
+
+
 class SMSConfiguration(models.Model):
     """Singleton admin configuration for enabling or pausing SMS notifications."""
 
@@ -3275,6 +3396,8 @@ class SMSConfiguration(models.Model):
     )
     updated_at = models.DateTimeField(auto_now=True)
 
+    objects = models.Manager.from_queryset(_SMSConfigurationQuerySet)()
+
     class Meta:
         verbose_name = "SMS Configuration"
         verbose_name_plural = "SMS Configuration"
@@ -3282,15 +3405,36 @@ class SMSConfiguration(models.Model):
     def save(self, *args, **kwargs):
         self.pk = 1
         super().save(*args, **kwargs)
+        cache_delete_now_and_on_commit(SMS_CONFIGURATION_CACHE_KEY)
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        cache_delete_now_and_on_commit(SMS_CONFIGURATION_CACHE_KEY)
+        return result
 
     @classmethod
     def is_enabled(cls) -> bool:
-        configuration = cls.objects.filter(pk=1).only("enabled").first()
-        local_enabled = (
-            configuration.enabled
-            if configuration is not None
-            else getattr(settings, "SMS_ENABLED", False)
-        )
+        cached = cache.get(SMS_CONFIGURATION_CACHE_KEY)
+        if cached == _MISSING_SINGLETON:
+            local_enabled = getattr(settings, "SMS_ENABLED", False)
+        elif isinstance(cached, bool):
+            local_enabled = cached
+        else:
+            configuration = cls.objects.filter(pk=1).only("enabled").first()
+            if configuration is None:
+                cache_set_on_commit(
+                    SMS_CONFIGURATION_CACHE_KEY,
+                    _MISSING_SINGLETON,
+                    timeout=CONFIGURATION_CACHE_TTL_SECONDS,
+                )
+                local_enabled = getattr(settings, "SMS_ENABLED", False)
+            else:
+                local_enabled = bool(configuration.enabled)
+                cache_set_on_commit(
+                    SMS_CONFIGURATION_CACHE_KEY,
+                    local_enabled,
+                    timeout=CONFIGURATION_CACHE_TTL_SECONDS,
+                )
         if not local_enabled:
             return False
         if settings.TENANCY_ENABLED:
@@ -3301,6 +3445,18 @@ class SMSConfiguration(models.Model):
 
     def __str__(self):
         return "SMS Notifications"
+
+
+class _SchoolConfigurationQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        rows = super().update(**kwargs)
+        cache_delete_now_and_on_commit(SCHOOL_CONFIGURATION_CACHE_KEY)
+        return rows
+
+    def delete(self):
+        result = super().delete()
+        cache_delete_now_and_on_commit(SCHOOL_CONFIGURATION_CACHE_KEY)
+        return result
 
 
 class SchoolConfiguration(models.Model):
@@ -3329,6 +3485,8 @@ class SchoolConfiguration(models.Model):
     )
     updated_at = models.DateTimeField(auto_now=True)
 
+    objects = models.Manager.from_queryset(_SchoolConfigurationQuerySet)()
+
     class Meta:
         verbose_name = "School Configuration"
         verbose_name_plural = "School Configuration"
@@ -3336,10 +3494,47 @@ class SchoolConfiguration(models.Model):
     def save(self, *args, **kwargs):
         self.pk = 1
         super().save(*args, **kwargs)
+        cache_delete_now_and_on_commit(SCHOOL_CONFIGURATION_CACHE_KEY)
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        cache_delete_now_and_on_commit(SCHOOL_CONFIGURATION_CACHE_KEY)
+        return result
 
     @classmethod
     def get_solo(cls):
-        return cls.objects.filter(pk=1).first() or cls()
+        cached = cache.get(SCHOOL_CONFIGURATION_CACHE_KEY)
+        if cached == _MISSING_SINGLETON:
+            return cls()
+        if isinstance(cached, dict):
+            instance = cls(**cached)
+            instance._state.adding = False
+            instance._state.db = "default"
+            return instance
+        configuration = cls.objects.filter(pk=1).first()
+        if configuration is None:
+            cache_set_on_commit(
+                SCHOOL_CONFIGURATION_CACHE_KEY,
+                _MISSING_SINGLETON,
+                timeout=CONFIGURATION_CACHE_TTL_SECONDS,
+            )
+            return cls()
+        cache_set_on_commit(
+            SCHOOL_CONFIGURATION_CACHE_KEY,
+            {
+                "id": configuration.id,
+                "name": configuration.name,
+                "short_name": configuration.short_name,
+                "logo": configuration.logo.name if configuration.logo else "",
+                "address": configuration.address,
+                "contact_number": configuration.contact_number,
+                "student_id_default_layout": configuration.student_id_default_layout,
+                "student_id_default_format": configuration.student_id_default_format,
+                "updated_at": configuration.updated_at,
+            },
+            timeout=CONFIGURATION_CACHE_TTL_SECONDS,
+        )
+        return configuration
 
     def __str__(self):
         return self.name
@@ -3926,6 +4121,12 @@ class DisciplinaryRecord(BaseModel):
         ordering = ["-created_at"]
         verbose_name = "Disciplinary Record"
         verbose_name_plural = "Disciplinary Records"
+        indexes = [
+            models.Index(
+                fields=["severity", "corrected_at", "-created_at"],
+                name="core_disc_sev_corr_created",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.student.full_name} - {self.offense} ({self.severity})"
@@ -4971,6 +5172,9 @@ def get_user_profile(user):
     """Safely retrieves or provisions a UserProfile for any authenticated user."""
     if not user or not user.is_authenticated:
         return None
+    cached_profile = getattr(user, "_cached_user_profile", None)
+    if cached_profile is not None:
+        return cached_profile
     try:
         profile = UserProfile.objects.get(user=user)
     except UserProfile.DoesNotExist:
@@ -4995,6 +5199,8 @@ def get_user_profile(user):
             profile.role = target_role
             profile.save(update_fields=["role"])
 
+    profile.user = user
+    user._cached_user_profile = profile
     return profile
 
 

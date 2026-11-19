@@ -34,6 +34,10 @@ class Domain(DomainModel):
     verified_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._initial_domain = self.__dict__.get("domain")
+
     class Meta(DomainModel.Meta):
         ordering = ["domain", "folder"]
         constraints = [

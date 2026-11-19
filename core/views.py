@@ -215,6 +215,7 @@ from .services.guardian_decisions import (
     guardian_rejected,
     issue_decision_link_for_request,
     record_guardian_decision,
+    reissue_guardian_decision_link,
     resolve_decision_link,
 )
 from .services.sms import enqueue_exeat_event_sms, normalize_phone_number
@@ -477,18 +478,44 @@ def dashboard_view(request):
         students = students.filter(house_id=house_scope.pk)
         dormitories = dormitories.filter(house_id=house_scope.pk)
 
-    total_boarders = students.filter(residency=Student.ResidencyStatus.BOARDING).count()
-    day_students_count = students.filter(residency=Student.ResidencyStatus.DAY).count()
+    student_counts = students.aggregate(
+        total_boarders=Count(
+            "id", filter=Q(residency=Student.ResidencyStatus.BOARDING)
+        ),
+        day_students_count=Count(
+            "id", filter=Q(residency=Student.ResidencyStatus.DAY)
+        ),
+        unassigned_dorm_count=Count(
+            "id",
+            filter=Q(
+                residency=Student.ResidencyStatus.BOARDING,
+                dormitory__isnull=True,
+            ),
+        ),
+        unassigned_room_count=Count(
+            "id",
+            filter=Q(
+                residency=Student.ResidencyStatus.BOARDING,
+                dormitory__isnull=False,
+                room__isnull=True,
+            ),
+        ),
+        unassigned_bed_count=Count(
+            "id",
+            filter=Q(
+                residency=Student.ResidencyStatus.BOARDING,
+                room__isnull=False,
+                bed_number__isnull=True,
+            ),
+        ),
+    )
+    total_boarders = student_counts["total_boarders"] or 0
+    day_students_count = student_counts["day_students_count"] or 0
     total_students = total_boarders + day_students_count
 
-    boarders_qs = students.filter(residency=Student.ResidencyStatus.BOARDING)
-    unassigned_dorm_count = boarders_qs.filter(dormitory__isnull=True).count()
-    unassigned_room_count = boarders_qs.filter(
-        dormitory__isnull=False, room__isnull=True
-    ).count()
-    unassigned_bed_count = boarders_qs.filter(
-        room__isnull=False, bed_number__isnull=True
-    ).count()
+    unassigned_dorm_count = student_counts["unassigned_dorm_count"] or 0
+    unassigned_room_count = student_counts["unassigned_room_count"] or 0
+    unassigned_bed_count = student_counts["unassigned_bed_count"] or 0
     unassigned_placement_count = (
         unassigned_dorm_count + unassigned_room_count + unassigned_bed_count
     )
@@ -503,26 +530,42 @@ def dashboard_view(request):
     scoped_exeats = Exeat.objects.all()
     if house_scope is not None:
         scoped_exeats = scoped_exeats.filter(student__house_id=house_scope.pk)
-    pending_exeats = scoped_exeats.filter(status=Exeat.Status.PENDING).count()
-
-    confirmed_out = scoped_exeats.filter(
-        status=Exeat.Status.APPROVED,
-    ).filter(confirmed_out_exeat_filter())
-    active_out = confirmed_out.count()
-
-    overdue_exeats = confirmed_out.filter(expected_return__lte=now).select_related(
-        "student__house"
+    confirmed_out_q = Q(status=Exeat.Status.APPROVED) & confirmed_out_exeat_filter()
+    exeat_counts = scoped_exeats.aggregate(
+        pending_exeats=Count(
+            "id", filter=Q(status=Exeat.Status.PENDING), distinct=True
+        ),
+        active_out=Count("id", filter=confirmed_out_q, distinct=True),
+        overdue_count=Count(
+            "id",
+            filter=confirmed_out_q & Q(expected_return__lte=now),
+            distinct=True,
+        ),
+        medical_exeats_count=Count(
+            "id", filter=Q(exeat_type=Exeat.ExeatType.MEDICAL), distinct=True
+        ),
+        town_exeats_count=Count(
+            "id", filter=Q(exeat_type=Exeat.ExeatType.TOWN), distinct=True
+        ),
+        weekend_exeats_count=Count(
+            "id", filter=Q(exeat_type=Exeat.ExeatType.WEEKEND), distinct=True
+        ),
     )
-    overdue_count = overdue_exeats.count()
+    pending_exeats = exeat_counts["pending_exeats"] or 0
+    active_out = exeat_counts["active_out"] or 0
+    overdue_count = exeat_counts["overdue_count"] or 0
+    overdue_exeats = (
+        scoped_exeats.filter(confirmed_out_q, expected_return__lte=now).select_related(
+            "student__house"
+        )
+        if overdue_count > 0
+        else Exeat.objects.none()
+    )
 
     # 3. Categorical Exeat Metrics
-    medical_exeats_count = scoped_exeats.filter(
-        exeat_type=Exeat.ExeatType.MEDICAL
-    ).count()
-    town_exeats_count = scoped_exeats.filter(exeat_type=Exeat.ExeatType.TOWN).count()
-    weekend_exeats_count = scoped_exeats.filter(
-        exeat_type=Exeat.ExeatType.WEEKEND
-    ).count()
+    medical_exeats_count = exeat_counts["medical_exeats_count"] or 0
+    town_exeats_count = exeat_counts["town_exeats_count"] or 0
+    weekend_exeats_count = exeat_counts["weekend_exeats_count"] or 0
 
     # 4. Conduct & Discipline
     disciplinary_records = DisciplinaryRecord.objects.filter(corrected_at__isnull=True)
@@ -802,47 +845,65 @@ def exeat_list_view(request):
     elif status_filter:
         exeats = exeats.filter(status=status_filter)
 
-    houses = House.objects.all().order_by("display_order", "name")
+    is_htmx = bool(request.htmx)
     profile = get_user_profile(request.user)
-    # Medical/Infirmary Leads have no house assignment by design. Their exeat
-    # queryset is already limited to medical passes by filter_exeats_for_user(),
-    # so do not call get_house_scope() for them.
-    is_medical = bool(profile and profile.role == StaffRole.MEDICAL)
-    house_scope = None if is_medical else get_house_scope(request.user)
-    if house_scope is not None:
-        houses = houses.filter(pk=house_scope.pk)
     active_filters_count = sum(1 for v in [exeat_type, status_filter, house_id] if v)
 
-    # Quick chip counts (two-step workflow chips in list header). Uses base counts
-    # (before text/type/house filters apply) so chips always reflect stable totals.
-    base_qs = filter_exeats_for_user(request.user, Exeat.objects.all())
-    count_pending_approvals = get_approvable_pending_for_user(request.user).count()
-    count_my_drafts = (
-        base_qs.filter(created_by=request.user).count()
-        if request.user.is_authenticated
-        else 0
-    )
-    count_pending_global = base_qs.filter(status=Exeat.Status.PENDING).count()
-    count_active_out = (
-        base_qs.filter(status=Exeat.Status.APPROVED)
-        .filter(confirmed_out_exeat_filter())
-        .count()
-    )
-    count_overdue = (
-        base_qs.filter(
+    if is_htmx:
+        houses = []
+        count_pending_approvals = 0
+        count_my_drafts = 0
+        count_pending_global = 0
+        count_active_out = 0
+        count_overdue = 0
+        count_unresolved = 0
+    else:
+        houses = House.objects.all().order_by("display_order", "name")
+        # Medical/Infirmary Leads have no house assignment by design. Their exeat
+        # queryset is already limited to medical passes by filter_exeats_for_user(),
+        # so do not call get_house_scope() for them.
+        is_medical = bool(profile and profile.role == StaffRole.MEDICAL)
+        house_scope = None if is_medical else get_house_scope(request.user)
+        if house_scope is not None:
+            houses = houses.filter(pk=house_scope.pk)
+
+        # Quick chip counts (two-step workflow chips in list header). Uses base counts
+        # (before text/type/house filters apply) so chips always reflect stable totals.
+        base_qs = filter_exeats_for_user(request.user, Exeat.objects.all())
+        count_pending_approvals = get_approvable_pending_for_user(request.user).count()
+        confirmed_out_q = (
+            Q(status=Exeat.Status.APPROVED) & confirmed_out_exeat_filter()
+        )
+        unresolved_q = Q(
             status=Exeat.Status.APPROVED,
             expected_return__lte=now,
+            movement__actual_departure__isnull=True,
+            movement__actual_return__isnull=True,
+            reconciliation__isnull=True,
         )
-        .filter(confirmed_out_exeat_filter())
-        .count()
-    )
-    count_unresolved = base_qs.filter(
-        status=Exeat.Status.APPROVED,
-        expected_return__lte=now,
-        movement__actual_departure__isnull=True,
-        movement__actual_return__isnull=True,
-        reconciliation__isnull=True,
-    ).count()
+        drafts_q = (
+            Q(created_by=request.user)
+            if request.user.is_authenticated
+            else Q(pk__isnull=True)
+        )
+        chip_counts = base_qs.aggregate(
+            count_my_drafts=Count("id", filter=drafts_q, distinct=True),
+            count_pending_global=Count(
+                "id", filter=Q(status=Exeat.Status.PENDING), distinct=True
+            ),
+            count_active_out=Count("id", filter=confirmed_out_q, distinct=True),
+            count_overdue=Count(
+                "id",
+                filter=confirmed_out_q & Q(expected_return__lte=now),
+                distinct=True,
+            ),
+            count_unresolved=Count("id", filter=unresolved_q, distinct=True),
+        )
+        count_my_drafts = chip_counts["count_my_drafts"] or 0
+        count_pending_global = chip_counts["count_pending_global"] or 0
+        count_active_out = chip_counts["count_active_out"] or 0
+        count_overdue = chip_counts["count_overdue"] or 0
+        count_unresolved = chip_counts["count_unresolved"] or 0
 
     exeats_page, pagination_query = paginate_queryset(exeats, request)
     for exeat in exeats_page:
@@ -904,6 +965,7 @@ def exeat_bulk_approve_view(request):
     errors = 0
     skipped_emergency = 0
     skipped_guardian_rejection = 0
+    skipped_guardian_consent = 0
     skipped_night_window = 0
 
     for exeat_id in exeat_ids:
@@ -913,7 +975,7 @@ def exeat_bulk_approve_view(request):
                     get_approvable_pending_for_user(request.user)
                     .select_for_update(of=("self",))
                     .filter(pk=exeat_id)
-                    .select_related("student", "student__house", "approved_by")
+                    .select_related("category", "student", "student__house", "approved_by")
                     .first()
                 )
                 if exeat is None:
@@ -923,6 +985,9 @@ def exeat_bulk_approve_view(request):
                     continue
                 if guardian_rejected(exeat):
                     skipped_guardian_rejection += 1
+                    continue
+                if evaluate_exeat_policy(exeat).get("missing_guardian_consent"):
+                    skipped_guardian_consent += 1
                     continue
                 if not exeat.is_emergency_override and not (
                     in_allowed_exeat_window(exeat.expected_departure)
@@ -941,6 +1006,8 @@ def exeat_bulk_approve_view(request):
         msg += f" {skipped_emergency} emergency request(s) were skipped (require individual review)."
     if skipped_guardian_rejection:
         msg += f" {skipped_guardian_rejection} request(s) were not approved because the guardian rejected them."
+    if skipped_guardian_consent:
+        msg += f" {skipped_guardian_consent} request(s) require guardian consent before approval."
     if skipped_night_window:
         msg += (
             f" {skipped_night_window} request(s) fall outside the "
@@ -1047,6 +1114,11 @@ def exeat_approvals_hub_view(request):
     if house_scope is not None:
         houses = houses.filter(pk=house_scope.pk)
 
+    hub_profile = get_user_profile(request.user)
+    can_update_guardian_decision = request.user.is_superuser or bool(
+        hub_profile
+        and (hub_profile.is_admin or hub_profile.is_senior_housemaster)
+    )
     active_filters_count = sum(1 for v in [query, house_id] if v)
 
     context = {
@@ -1059,6 +1131,7 @@ def exeat_approvals_hub_view(request):
         "active_filters_count": active_filters_count,
         "stats": stats,
         "current_hm": current_hm,
+        "can_update_guardian_decision": can_update_guardian_decision,
         "houses": houses,
         # Breadcrumb context
         "page_subtitle": "Step 2 desk sign-offs for requests in your jurisdiction.",
@@ -1342,12 +1415,13 @@ def student_registry_view(request):
     else:
         filter_values["placement"] = ""
 
+    is_htmx = request.headers.get("HX-Request") == "true"
     relation_filters = {
         "house": ("house_id", House.objects.all()),
-        "dormitory": ("dormitory_id", Dormitory.objects.all()),
-        "room": ("room_id", DormitoryRoom.objects.all()),
+        "dormitory": ("dormitory_id", Dormitory.objects.select_related("house")),
+        "room": ("room_id", DormitoryRoom.objects.select_related("dormitory__house")),
         "programme": ("programme_id", Programme.objects.all()),
-        "class_group": ("class_group_id", ClassGroup.objects.all()),
+        "class_group": ("class_group_id", ClassGroup.objects.select_related("programme")),
     }
     filter_options = {}
     for name, (field_name, options) in relation_filters.items():
@@ -1361,7 +1435,8 @@ def student_registry_view(request):
                 students = students.filter(**{field_name: selected_id})
             else:
                 filter_values[name] = ""
-        filter_options[name] = options
+        if not is_htmx:
+            filter_options[name] = options
 
     students_page, pagination_query = paginate_queryset(
         students.order_by("full_name", "admission_no"),
@@ -2696,6 +2771,7 @@ def student_registration_view(request, student_pk=None):
                 "Refresh the registry and check the admission and index numbers.",
             )
         else:
+            invalidate_header_context_cache(request.user, request=request)
             messages.success(
                 request,
                 f"Student record saved for {saved_student.full_name}.",
@@ -3157,6 +3233,17 @@ def student_photo_view(request, student_pk):
         )
     if not student.photo:
         raise Http404("No student photo is available.")
+    if request.GET.get("size") == "thumb":
+        try:
+            from core.services.media_optimization import render_student_photo_thumbnail
+
+            thumb_bytes, content_type = render_student_photo_thumbnail(student)
+        except Exception:
+            return _student_photo_response(student)
+        response = HttpResponse(thumb_bytes, content_type=content_type)
+        response["X-Content-Type-Options"] = "nosniff"
+        response["X-Robots-Tag"] = "noindex, nofollow"
+        return response
     return _student_photo_response(student)
 
 
@@ -4132,6 +4219,20 @@ def exeat_create_view(request):
     return render(request, "core/exeats/create.html", context)
 
 
+def _guardian_consent_permissions(user, exeat):
+    """Return ``(can_manage, is_admin_or_senior)`` for guardian consent actions."""
+    profile = get_user_profile(user)
+    is_admin_or_senior = user.is_superuser or bool(
+        profile and (profile.is_admin or profile.is_senior_housemaster)
+    )
+    is_house_hm = False
+    if profile and profile.role == StaffRole.HOUSEMASTER:
+        hm = getattr(user, "housemaster", None)
+        if hm and exeat.student and hm.house_id == exeat.student.house_id:
+            is_house_hm = True
+    return (is_admin_or_senior or is_house_hm), is_admin_or_senior
+
+
 @login_required
 @role_required(*EXEAT_ROLES)
 @tenant_feature_required("exeat_gate")
@@ -4143,10 +4244,12 @@ def exeat_detail_view(request, pk):
         filter_exeats_for_user(
             request.user,
             Exeat.objects.select_related(
+                "category",
                 "student__house",
                 "student__dormitory",
                 "student__class_group",
                 "student__guardian",
+                "student__secondary_guardian",
                 "academic_term",
                 "movement",
                 "reconciliation",
@@ -4158,10 +4261,28 @@ def exeat_detail_view(request, pk):
         pk=pk,
     )
     can_approve_exeat = can_approve_exeat_check(request.user, exeat)
+    can_manage_guardian_consent, can_update_guardian_decision = (
+        _guardian_consent_permissions(request.user, exeat)
+    )
     ensure_required_confirmations(exeat)
     policy = evaluate_exeat_policy(exeat)
     exeat.policy_evaluation = policy
     Exeat.objects.filter(pk=exeat.pk).update(policy_evaluation=policy)
+
+    latest_requested_sms = (
+        exeat.sms_deliveries.filter(event_type=SMSDelivery.EventType.REQUESTED)
+        .select_related("fallback_for")
+        .order_by("-created_at")
+        .first()
+    )
+    fallback_requested_sms = (
+        exeat.sms_deliveries.filter(
+            event_type=SMSDelivery.EventType.REQUESTED,
+            fallback_for__isnull=False,
+        )
+        .order_by("-created_at")
+        .first()
+    )
 
     return render(
         request,
@@ -4169,8 +4290,12 @@ def exeat_detail_view(request, pk):
         {
             "exeat": exeat,
             "can_approve_exeat": can_approve_exeat,
+            "can_manage_guardian_consent": can_manage_guardian_consent,
+            "can_update_guardian_decision": can_update_guardian_decision,
             "current_time": timezone.now(),
             "exeat_policy": policy,
+            "latest_requested_sms": latest_requested_sms,
+            "fallback_requested_sms": fallback_requested_sms,
             "exeat_confirmations": exeat.confirmations.select_related(
                 "confirmed_by"
             ).all(),
@@ -8284,10 +8409,44 @@ def exeat_reschedule_view(request, pk):
         except (ValueError, ValidationError) as error:
             messages.error(request, str(error))
         else:
+            exeat.refresh_from_db()
+            schedule_note = ""
+            if exeat.status == Exeat.Status.PENDING:
+                if not exeat.guardian_decision and not exeat.guardian_decision_token_hash:
+                    if guardian_decision_origin(request):
+                        try:
+                            _, deliveries = reissue_guardian_decision_link(
+                                exeat, request, actor=request.user
+                            )
+                        except GuardianDecisionError:
+                            pass
+                        else:
+                            if deliveries:
+                                schedule_note = (
+                                    " A new guardian consent link has been queued via SMS "
+                                    "for the updated schedule."
+                                )
+                            else:
+                                schedule_note = (
+                                    " A new guardian consent link was generated for the "
+                                    "updated schedule."
+                                )
+                elif not exeat.guardian_decision and exeat.guardian_decision_token_hash:
+                    schedule_note = (
+                        " The existing guardian consent link expiry was updated for "
+                        "the new departure window."
+                    )
+                elif exeat.guardian_decision:
+                    messages.warning(
+                        request,
+                        "Note: the guardian already recorded a response under the previous "
+                        "schedule. An Administrator or Senior Housemaster can update that "
+                        "decision by phone if needed.",
+                    )
             messages.success(
                 request,
                 f"Schedule updated for {exeat.exeat_number}. The previous "
-                "window is preserved in the schedule-change history.",
+                f"window is preserved in the schedule-change history.{schedule_note}",
             )
             return redirect("core:exeat_detail", pk=exeat.pk)
     return render(
@@ -9217,30 +9376,28 @@ def dispute_detail_view(request, pk):
 
 @login_required
 @require_POST
+@tenant_feature_required("exeat_gate")
 def exeat_record_guardian_decision_view(request, pk):
     """
     Staff recording of guardian consent via phone call or direct verbal check.
     Available to Admins, Senior Housemasters, and Housemasters scoped to the student's house.
+    Admins and Senior Housemasters may also supersede an already-recorded answer with notes.
     """
     exeat = get_object_or_404(
         filter_exeats_for_user(
             request.user,
-            Exeat.objects.select_related("student", "student__house", "student__guardian"),
+            Exeat.objects.select_related(
+                "student",
+                "student__house",
+                "student__guardian",
+                "student__secondary_guardian",
+            ),
         ),
         pk=pk,
     )
 
-    profile = get_user_profile(request.user)
-    is_admin_or_senior = request.user.is_superuser or (
-        profile and (profile.is_admin or profile.is_senior_housemaster)
-    )
-    is_house_hm = False
-    if profile and profile.role == StaffRole.HOUSEMASTER:
-        hm = getattr(request.user, "housemaster", None)
-        if hm and exeat.student and hm.house_id == exeat.student.house_id:
-            is_house_hm = True
-
-    if not (is_admin_or_senior or is_house_hm):
+    can_manage, is_admin_or_senior = _guardian_consent_permissions(request.user, exeat)
+    if not can_manage:
         messages.error(
             request, "You do not have permission to record guardian consent for this student."
         )
@@ -9256,25 +9413,74 @@ def exeat_record_guardian_decision_view(request, pk):
         messages.error(request, "Invalid decision selected. Choose Consented or Declined.")
         return redirect("core:exeat_detail", pk=pk)
 
-    from core.services.guardian_decisions import (
-        GuardianDecisionError,
-        record_guardian_phone_decision,
-    )
+    from core.services.guardian_decisions import record_guardian_phone_decision
 
+    was_answered = bool(exeat.guardian_decision)
     try:
-        record_guardian_phone_decision(
+        exeat = record_guardian_phone_decision(
             exeat,
             decision,
             actor=request.user,
             phone_number=phone_number,
             notes=notes,
+            allow_update=is_admin_or_senior,
         )
         invalidate_header_context_cache(request.user, request=request)
         decision_label = exeat.get_guardian_decision_display()
+        verb = "Updated" if was_answered else "Recorded"
         messages.success(
             request,
-            f"Recorded phone guardian consent for {exeat.student.full_name}: {decision_label}.",
+            f"{verb} phone guardian consent for {exeat.student.full_name}: {decision_label}.",
         )
+    except GuardianDecisionError as err:
+        messages.error(request, str(err))
+
+    return redirect(_safe_next_url(request, reverse("core:exeat_detail", args=[pk])))
+
+
+@login_required
+@require_POST
+@tenant_feature_required("exeat_gate")
+def exeat_reissue_guardian_link_view(request, pk):
+    """Issue a fresh guardian consent link on an unanswered pending pass and queue SMS."""
+    exeat = get_object_or_404(
+        filter_exeats_for_user(
+            request.user,
+            Exeat.objects.select_related(
+                "student",
+                "student__house",
+                "student__guardian",
+                "student__secondary_guardian",
+            ),
+        ),
+        pk=pk,
+    )
+
+    can_manage, _ = _guardian_consent_permissions(request.user, exeat)
+    if not can_manage:
+        messages.error(
+            request,
+            "You do not have permission to resend a guardian consent link for this student.",
+        )
+        return redirect("core:exeat_detail", pk=pk)
+
+    try:
+        _link, deliveries = reissue_guardian_decision_link(
+            exeat,
+            request,
+            actor=request.user,
+        )
+        invalidate_header_context_cache(request.user, request=request)
+        if deliveries:
+            messages.success(
+                request,
+                "New guardian consent link issued and queued via SMS. Any previous link is no longer valid.",
+            )
+        else:
+            messages.info(
+                request,
+                "A new guardian consent link was generated, though SMS dispatch is disabled or blocked by quota.",
+            )
     except GuardianDecisionError as err:
         messages.error(request, str(err))
 
@@ -9747,61 +9953,81 @@ def pwa_manifest_view(request):
 @require_GET
 def pwa_service_worker_view(request):
     """Serve a lightweight Service Worker for offline static assets and print sheets."""
-    sw_script = """const CACHE_NAME = 'shs-boarding-pwa-v1';
+    from django.templatetags.static import static
+
+    shell_assets = []
+    for asset_path in (
+        "css/output.css",
+        "js/htmx.min.js",
+        "js/alpine.min.js",
+        "js/form_drafts.js",
+        "js/roll_call_offline.js",
+    ):
+        try:
+            shell_assets.append(static(asset_path))
+        except ValueError:
+            shell_assets.append(f"{settings.STATIC_URL}{asset_path}")
+
+    precache_assets_json = json.dumps(shell_assets)
+    sw_script = f"""const CACHE_NAME = 'shs-boarding-pwa-v2';
+const PRECACHE_ASSETS = {precache_assets_json};
 const OFFLINE_PRINT_PATHS = [
   '/operations/roll-call/print-sheet/',
   '/operations/gate/print-sheet/',
   '/operations/gate/visitors/print/',
 ];
 
-self.addEventListener('install', (event) => {
+self.addEventListener('install', (event) => {{
+  event.waitUntil(
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_ASSETS)).catch(() => {{}})
+  );
   self.skipWaiting();
-});
+}});
 
-self.addEventListener('activate', (event) => {
+self.addEventListener('activate', (event) => {{
   event.waitUntil(
     caches.keys().then((keys) =>
       Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
-});
+}});
 
-self.addEventListener('fetch', (event) => {
+self.addEventListener('fetch', (event) => {{
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
-  if (url.pathname.startsWith('/static/')) {
+  if (url.pathname.startsWith('/static/')) {{
     event.respondWith(
-      caches.match(event.request).then((cached) => {
+      caches.match(event.request).then((cached) => {{
         if (cached) return cached;
-        return fetch(event.request).then((response) => {
-          if (response && response.ok) {
+        return fetch(event.request).then((response) => {{
+          if (response && response.ok) {{
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
+          }}
           return response;
-        });
-      })
+        }});
+      }})
     );
     return;
-  }
+  }}
 
   const isPrintableSheet = OFFLINE_PRINT_PATHS.some((path) => url.pathname.startsWith(path));
-  if (isPrintableSheet) {
+  if (isPrintableSheet) {{
     event.respondWith(
       fetch(event.request)
-        .then((response) => {
-          if (response && response.ok) {
+        .then((response) => {{
+          if (response && response.ok) {{
             const copy = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
+          }}
           return response;
-        })
+        }})
         .catch(() => caches.match(event.request))
     );
-  }
-});
+  }}
+}});
 """
     response = HttpResponse(sw_script, content_type="application/javascript; charset=utf-8")
     response["Service-Worker-Allowed"] = "/"

@@ -226,6 +226,10 @@ def build_exeat_event_message(
                 f"{short_name}: Dear {guardian_name}, Your ward '{student_name}' has not returned on time. "
                 "Please contact the school."
             ),
+            SMSDelivery.EventType.CANCELLED: (
+                f"{short_name}: Dear {guardian_name}, Your ward '{student_name}' leave pass was cancelled. "
+                "Student remains on campus."
+            ),
         }
         try:
             message = guardian_messages[event_type]
@@ -249,6 +253,7 @@ def build_exeat_event_message(
         SMSDelivery.EventType.DEPARTURE: "Student departed campus",
         SMSDelivery.EventType.RETURN: "Student returned to campus",
         SMSDelivery.EventType.OVERDUE: "Exeat overdue: student has not returned",
+        SMSDelivery.EventType.CANCELLED: "Exeat cancelled: student remains on campus",
     }
     try:
         prefix = event_messages[event_type]
@@ -441,16 +446,25 @@ def enqueue_secondary_guardian_fallback(delivery: SMSDelivery) -> SMSDelivery | 
         1,
     )
     if delivery.event_type == SMSDelivery.EventType.REQUESTED:
-        message = "\n".join(
-            line
-            for line in message.splitlines()
-            if not line.startswith(
-                ("Consent or decline consent:", "Please ask the primary guardian")
+        is_pending_unanswered = (
+            exeat.status == Exeat.Status.PENDING
+            and not exeat.guardian_decision
+            and bool(
+                exeat.guardian_decision_expires_at
+                and exeat.guardian_decision_expires_at > timezone.now()
             )
         )
-        message += (
-            "\nPlease ask the primary guardian or contact the school to respond."
-        )
+        if not is_pending_unanswered:
+            message = "\n".join(
+                line
+                for line in message.splitlines()
+                if not line.startswith(
+                    ("Consent or decline consent:", "Please ask the primary guardian")
+                )
+            )
+            message += (
+                "\nPlease ask the primary guardian or contact the school to respond."
+            )
     conversation = _conversation_for_exeat(exeat, guardian=secondary)
     tenant_schema = None
     if settings.TENANCY_ENABLED:
@@ -495,7 +509,12 @@ def enqueue_secondary_guardian_fallback(delivery: SMSDelivery) -> SMSDelivery | 
     return fallback
 
 
-def enqueue_sms_delivery_task(delivery_id: str, *, tenant_schema=None) -> None:
+def enqueue_sms_delivery_task(
+    delivery_id: str,
+    *,
+    tenant_schema=None,
+    force_immediate: bool = False,
+) -> None:
     from core.tasks import send_sms_delivery_task
 
     if settings.TENANCY_ENABLED:
@@ -506,6 +525,18 @@ def enqueue_sms_delivery_task(delivery_id: str, *, tenant_schema=None) -> None:
             raise RuntimeError(
                 "SMS delivery tasks must be queued with a school tenant."
             )
+
+    if (
+        not force_immediate
+        and getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False)
+        and not getattr(settings, "BACKGROUND_JOBS_ENABLED", False)
+        and getattr(settings, "SMS_DEFER_DISPATCH_IN_EAGER_MODE", False)
+    ):
+        logger.debug(
+            "Deferred SMS delivery %s to periodic cron outbox dispatcher",
+            delivery_id,
+        )
+        return
 
     try:
         if settings.TENANCY_ENABLED:

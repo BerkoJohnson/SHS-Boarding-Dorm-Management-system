@@ -314,8 +314,13 @@
               <span class="shrink-0 px-2 py-0.5 rounded-full text-[9px] font-bold border bg-white">{{ exeat.policy_evaluation.status|title }}</span>
             </div>
             {% if exeat.policy_evaluation.missing_confirmations %}
-            <div class="mt-1.5 text-[10px] font-semibold text-amber-800">
+            <div class="mt-1.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
               Missing confirmations: {{ exeat.policy_evaluation.missing_confirmations|join:", " }}
+            </div>
+            {% endif %}
+            {% if exeat.policy_evaluation.missing_guardian_consent %}
+            <div class="mt-1.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+              Guardian consent required before ordinary approval.
             </div>
             {% endif %}
           </div>
@@ -371,14 +376,14 @@
 
             <div class="ml-auto flex items-center gap-2 flex-wrap">
               {% include "core/exeats/partials/guardian_answer.html" %}
-              {% if not exeat.guardian_decision %}
+              {% if not exeat.guardian_decision or can_update_guardian_decision %}
               <button type="button"
                       @click="openPhoneConsent{{ forloop.counter }} = !openPhoneConsent{{ forloop.counter }}; if (openPhoneConsent{{ forloop.counter }}) openReject{{ forloop.counter }} = false"
                       class="px-2.5 py-1.5 rounded-lg border border-slate-300 bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition shadow-2xs">
                 <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/>
                 </svg>
-                <span>Log Phone Consent</span>
+                <span>{% if exeat.guardian_decision %}Update Phone Consent{% else %}Log Phone Consent{% endif %}</span>
               </button>
               {% endif %}
               {% if exeat.student.guardian and exeat.student.guardian.phone_number %}
@@ -439,52 +444,52 @@
             </div>
           </form>
 
-          {% if not exeat.guardian_decision %}
+          {% if not exeat.guardian_decision or can_update_guardian_decision %}
           <!-- Collapsible inline phone consent form -->
           <form method="post" data-lock-submit action="{% url 'core:exeat_record_guardian_decision' exeat.id %}"
                 x-show="openPhoneConsent{{ forloop.counter }}" x-cloak
                 x-transition:enter="transition ease-out duration-150"
                 x-transition:enter-start="opacity-0 -translate-y-1"
                 x-transition:enter-end="opacity-100 translate-y-0"
-                class="mt-1.5 p-3 rounded-lg border border-slate-200 bg-white space-y-2 shadow-sm">
+                class="mt-1.5 p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 space-y-2 shadow-sm">
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ request.get_full_path }}">
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <div>
-                <label class="block text-2xs font-bold text-slate-700 mb-0.5">Guardian Phone *</label>
+                <label class="block text-2xs font-bold text-slate-700 dark:text-slate-200 mb-0.5">Guardian Phone *</label>
                 <input type="tel" name="phone_number" required
                        value="{% if exeat.guardian_decision_phone %}{{ exeat.guardian_decision_phone }}{% elif exeat.student.guardian and exeat.student.guardian.phone_number %}{{ exeat.student.guardian.phone_number }}{% elif exeat.student.secondary_guardian and exeat.student.secondary_guardian.phone_number %}{{ exeat.student.secondary_guardian.phone_number }}{% endif %}"
-                       class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white text-slate-800">
+                       class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">
               </div>
               <div>
-                <label class="block text-2xs font-bold text-slate-700 mb-0.5">Guardian Answer *</label>
+                <label class="block text-2xs font-bold text-slate-700 dark:text-slate-200 mb-0.5">Guardian Answer *</label>
                 <div class="grid grid-cols-2 gap-1.5">
-                  <label class="flex items-center gap-1.5 px-2 py-1.5 border border-emerald-200 bg-emerald-50 rounded-lg cursor-pointer">
-                    <input type="radio" name="decision" value="approved" checked class="text-emerald-600 focus:ring-emerald-500">
-                    <span class="text-[11px] font-bold text-emerald-800">Consented</span>
+                  <label class="flex items-center gap-1.5 px-2 py-1.5 border border-emerald-200 dark:border-emerald-700/60 bg-emerald-50 dark:bg-emerald-950/40 rounded-lg cursor-pointer">
+                    <input type="radio" name="decision" value="approved" {% if not exeat.guardian_decision or exeat.guardian_decision == 'rejected' %}checked{% endif %} class="text-emerald-600 focus:ring-emerald-500">
+                    <span class="text-[11px] font-bold text-emerald-800 dark:text-emerald-200">Consented</span>
                   </label>
-                  <label class="flex items-center gap-1.5 px-2 py-1.5 border border-rose-200 bg-rose-50 rounded-lg cursor-pointer">
-                    <input type="radio" name="decision" value="rejected" class="text-rose-600 focus:ring-rose-500">
-                    <span class="text-[11px] font-bold text-rose-800">Declined</span>
+                  <label class="flex items-center gap-1.5 px-2 py-1.5 border border-rose-200 dark:border-rose-700/60 bg-rose-50 dark:bg-rose-950/40 rounded-lg cursor-pointer">
+                    <input type="radio" name="decision" value="rejected" {% if exeat.guardian_decision == 'approved' %}checked{% endif %} class="text-rose-600 focus:ring-rose-500">
+                    <span class="text-[11px] font-bold text-rose-800 dark:text-rose-200">Declined</span>
                   </label>
                 </div>
               </div>
             </div>
             <div>
-              <label class="block text-2xs font-bold text-slate-700 mb-0.5">Call Summary / Notes</label>
-              <input type="text" name="notes" maxlength="280"
-                     placeholder="Spoke with guardian; confirmed consent..."
-                     class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white text-slate-800">
+              <label class="block text-2xs font-bold text-slate-700 dark:text-slate-200 mb-0.5">Call Summary / Notes{% if exeat.guardian_decision %} * (required to update){% endif %}</label>
+              <input type="text" name="notes" maxlength="280" {% if exeat.guardian_decision %}required{% endif %}
+                     placeholder="{% if exeat.guardian_decision %}Explain why the earlier guardian answer is being updated...{% else %}Spoke with guardian; confirmed consent...{% endif %}"
+                     class="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100">
             </div>
             <div class="flex justify-end gap-2 pt-0.5">
               <button type="button"
                       @click="openPhoneConsent{{ forloop.counter }} = false"
-                      class="px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-lg transition">
+                      class="px-3 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white rounded-lg transition">
                 Cancel
               </button>
               <button type="submit"
                       class="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold transition shadow-xs">
-                Save Phone Decision
+                {% if exeat.guardian_decision %}Update Phone Decision{% else %}Save Phone Decision{% endif %}
               </button>
             </div>
           </form>

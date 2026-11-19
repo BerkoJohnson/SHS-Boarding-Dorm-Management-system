@@ -2,8 +2,10 @@ import hashlib
 from contextlib import contextmanager
 from datetime import timedelta
 from functools import wraps
+from types import SimpleNamespace
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import Q
@@ -11,8 +13,17 @@ from django.utils import timezone
 
 from django_pgschemas.schema import get_current_schema
 
+from schoolsystem.cache import cache_set_on_commit
 from tenancy.feature_defaults import PLAN_DEFAULTS
 from tenancy.models import TenantSubscription
+
+SUBSCRIPTION_CACHE_TTL_SECONDS = 300
+_SUBSCRIPTION_NONE = "__none__"
+
+
+def subscription_cache_key(schema_name: str) -> str:
+    """Return the cross-tenant platform cache key for a tenant subscription."""
+    return f"platform:subscription:{schema_name}"
 
 
 def _current_schema_name():
@@ -27,11 +38,32 @@ def _subscription(schema_name=None):
     schema_name = schema_name or _current_schema_name()
     if not schema_name:
         return None
-    return (
+    cache_key = subscription_cache_key(schema_name)
+    cached = cache.get(cache_key)
+    if cached == _SUBSCRIPTION_NONE:
+        return None
+    if isinstance(cached, dict):
+        return SimpleNamespace(
+            plan_tier=cached["plan_tier"],
+            features=dict(cached["features"]),
+        )
+    sub = (
         TenantSubscription.objects.filter(tenant__schema_name=schema_name)
         .only("features", "plan_tier")
         .first()
     )
+    if sub is None:
+        cache_set_on_commit(cache_key, _SUBSCRIPTION_NONE, timeout=SUBSCRIPTION_CACHE_TTL_SECONDS)
+        return None
+    cache_set_on_commit(
+        cache_key,
+        {
+            "plan_tier": sub.plan_tier,
+            "features": dict(sub.features or {}),
+        },
+        timeout=SUBSCRIPTION_CACHE_TTL_SECONDS,
+    )
+    return sub
 
 
 def entitlement_value(key, *, schema_name=None):

@@ -38,7 +38,18 @@ class ExeatAcademicPeriodPolicyTests(TestCase):
             house=self.house,
             dormitory=self.dormitory,
         )
-        self.category = ExeatCategory.objects.get(code="medical")
+        self.category, _ = ExeatCategory.objects.get_or_create(
+            code="medical",
+            defaults={
+                "name": "Medical",
+                "legacy_exeat_type": "Medical",
+                "allows_restricted_override": True,
+                "required_confirmation_roles": ["medical"],
+                "maximum_duration_hours": 72,
+                "guardian_consent_required": True,
+                "is_active": True,
+            },
+        )
         AcademicPeriod.objects.create(
             academic_year=self.year,
             academic_term=self.term,

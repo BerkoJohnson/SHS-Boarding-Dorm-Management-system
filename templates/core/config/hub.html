@@ -435,126 +435,186 @@
     </section>
   </div>
 
-  <dialog id="config-modal-year" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'year' %}" class="space-y-4">
+  <dialog id="config-modal-year" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'year' %}" class="space-y-0">
       {% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add school year</h2></div>
-      <div class="space-y-3 px-5">{{ config_year_form.as_p }}</div>
-      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save year</button></div>
-    </form>
-  </dialog>
-  <dialog id="config-modal-period" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'period' %}" class="space-y-4">{% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add calendar period</h2></div><div class="space-y-3 px-5">{{ config_period_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save period</button></div>
-    </form>
-  </dialog>
-  <dialog id="config-modal-house" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'house' %}" class="space-y-4">{% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add house</h2></div><div class="space-y-3 px-5">{{ config_house_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save house</button></div>
-    </form>
-  </dialog>
-  <dialog id="config-modal-dormitory" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'dormitory' %}" class="space-y-4">{% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add dormitory</h2></div><div class="space-y-3 px-5">{{ config_dormitory_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save dormitory</button></div>
-    </form>
-  </dialog>
-  <dialog id="config-modal-room" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'room' %}" class="space-y-4">{% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add room</h2></div><div class="space-y-3 px-5">{{ config_room_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save room</button></div>
-    </form>
-  </dialog>
-  <dialog id="config-modal-programme" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'programme' %}" class="space-y-4">{% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add programme</h2></div><div class="space-y-3 px-5">{{ config_programme_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save programme</button></div>
-    </form>
-  </dialog>
-  <dialog id="config-modal-classgroup" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'classgroup' %}" class="space-y-4">{% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add class group</h2></div><div class="space-y-3 px-5">{{ config_classgroup_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save class group</button></div>
-    </form>
-  </dialog>
-  <dialog id="config-modal-staff" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'staff' %}" class="space-y-4">{% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add staff member</h2></div><div class="space-y-3 px-5">{{ config_staff_form.as_p }}</div><div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save staff member</button></div>
-    </form>
-  </dialog>
-  <dialog id="config-modal-disciplinary_code" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'disciplinary_code' %}" class="space-y-4">
-      {% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add conduct category</h2></div>
-      <div class="space-y-3 px-5">{{ config_disciplinary_code_form.as_p }}</div>
-      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save code</button></div>
-    </form>
-  </dialog>
-  <dialog id="config-operational-modal" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:operational_settings' %}" class="space-y-4">
-      {% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4">
-        <h2 class="text-base font-bold text-slate-900">Response timings</h2>
-        <p class="mt-1 text-xs text-slate-500">Choose how quickly alerts and follow-ups are sent.</p>
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add school year</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
-      <div class="space-y-3 px-5">{{ config_operational_form.as_p }}</div>
-      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
-        <button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button>
-        <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save timings</button>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_year_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save year</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-period" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'period' %}" class="space-y-0">{% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add calendar period</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_period_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save period</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-house" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'house' %}" class="space-y-0">{% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add house</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_house_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save house</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-dormitory" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'dormitory' %}" class="space-y-0">{% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add dormitory</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_dormitory_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save dormitory</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-room" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'room' %}" class="space-y-0">{% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add room</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_room_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save room</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-programme" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'programme' %}" class="space-y-0">{% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add programme</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_programme_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save programme</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-classgroup" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'classgroup' %}" class="space-y-0">{% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add class group</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_classgroup_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save class group</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-staff" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'staff' %}" class="space-y-0">{% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add staff member</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_staff_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save staff member</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="config-modal-disciplinary_code" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'disciplinary_code' %}" class="space-y-0">
+      {% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add conduct category</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_disciplinary_code_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save code</span></button></div>
+    </form>
+  </dialog>
+  <dialog id="config-operational-modal" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:operational_settings' %}" class="space-y-0">
+      {% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div>
+          <h2 class="text-base font-bold text-white tracking-tight">Response timings</h2>
+          <p class="mt-0.5 text-xs text-slate-400">Choose how quickly alerts and follow-ups are sent.</p>
+        </div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_operational_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button>
+        <button type="submit" class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save timings</span></button>
       </div>
     </form>
   </dialog>
-  <dialog id="config-capacity-modal" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:dormitory_capacity_exceptions' %}" class="space-y-4">
+  <dialog id="config-capacity-modal" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:dormitory_capacity_exceptions' %}" class="space-y-0">
       {% csrf_token %}
       <input type="hidden" name="next" value="{% url 'core:configuration' %}">
-      <div class="border-b border-slate-100 px-5 py-4">
-        <h2 class="text-base font-bold text-slate-900">Extra dormitory places</h2>
-        <p class="mt-1 text-xs text-slate-500">Add places above the normal limit for a set period.</p>
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div>
+          <h2 class="text-base font-bold text-white tracking-tight">Extra dormitory places</h2>
+          <p class="mt-0.5 text-xs text-slate-400">Add places above the normal limit for a set period.</p>
+        </div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
-      <div class="space-y-3 px-5">{{ config_capacity_exception_form.as_p }}</div>
-      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
-        <button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button>
-        <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save extra places</button>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_capacity_exception_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button>
+        <button type="submit" class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save extra places</span></button>
       </div>
     </form>
   </dialog>
-  <dialog id="config-school-identity-modal" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:school_identity_settings' %}" enctype="multipart/form-data" class="space-y-4" onsubmit="return confirm('Save these school-wide identity and contact changes?');">
+  <dialog id="config-school-identity-modal" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:school_identity_settings' %}" enctype="multipart/form-data" class="space-y-0" onsubmit="return confirm('Save these school-wide identity and contact changes?');">
       {% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4">
-        <h2 class="text-base font-bold text-slate-900">Edit school identity</h2>
-        <p class="mt-1 text-xs text-slate-500">These details appear across the school system.</p>
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div>
+          <h2 class="text-base font-bold text-white tracking-tight">Edit school identity</h2>
+          <p class="mt-0.5 text-xs text-slate-400">These details appear across the school system.</p>
+        </div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
-      <div class="space-y-3 px-5">{{ config_school_identity_form.as_p }}</div>
-      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
-        <button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button>
-        <button type="submit" class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save identity</button>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_school_identity_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button>
+        <button type="submit" class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save identity</span></button>
       </div>
     </form>
   </dialog>
-  <dialog id="config-modal-exeat_category" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'exeat_category' %}" class="space-y-4">{% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add leave type</h2></div>
-      <div class="space-y-3 px-5">{{ config_exeat_category_form.as_p }}</div>
-      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save category</button></div>
+  <dialog id="config-modal-exeat_category" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'exeat_category' %}" class="space-y-0">{% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add leave type</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_exeat_category_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save category</span></button></div>
     </form>
   </dialog>
-  <dialog id="config-modal-gate_assignment" class="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'gate_assignment' %}" class="space-y-4">{% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-base font-bold text-slate-900">Add gate duty</h2></div>
-      <div class="space-y-3 px-5">{{ config_gate_assignment_form.as_p }}</div>
-      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4"><button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button><button class="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Save assignment</button></div>
+  <dialog id="config-modal-gate_assignment" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'gate_assignment' %}" class="space-y-0">{% csrf_token %}
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div><h2 class="text-base font-bold text-white tracking-tight">Add gate duty</h2></div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      </div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_gate_assignment_form.as_p }}</div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save assignment</span></button></div>
     </form>
   </dialog>
-  <dialog id="config-delete-modal" class="w-full max-w-md rounded-xl border border-slate-200 bg-white p-0 shadow-xl">
-    <form id="config-delete-form" method="post" action="" class="space-y-4">
+  <dialog id="config-delete-modal" class="w-full max-w-md rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form id="config-delete-form" method="post" action="" class="space-y-0">
       {% csrf_token %}
-      <div class="border-b border-slate-100 px-5 py-4">
-        <h2 class="text-base font-bold text-slate-900">Remove record</h2>
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <div>
+          <h2 class="text-base font-bold text-white tracking-tight">Remove record</h2>
+          <p class="mt-0.5 text-xs text-slate-400">Confirm permanent deletion</p>
+        </div>
+        <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
-      <div class="px-5 text-sm text-slate-600">
-        Remove <strong id="config-delete-name"></strong>? This is only allowed when nothing else uses it.
+      <div class="px-6 py-5 text-xs text-slate-300">
+        Remove <strong id="config-delete-name" class="font-bold text-white"></strong>? This is only allowed when nothing else uses it.
       </div>
-      <div class="flex justify-end gap-2 border-t border-slate-100 px-5 py-4">
-        <button type="button" data-close-config-modal class="rounded-lg border px-4 py-2 text-sm font-semibold">Cancel</button>
-        <button type="submit" aria-label="Remove record" title="Remove record" class="inline-flex w-10 h-10 items-center justify-center rounded-lg bg-rose-600 text-white hover:bg-rose-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button>
+        <button type="submit" aria-label="Remove record" title="Remove record" class="px-4 py-2 bg-rose-900/60 hover:bg-rose-800 border border-rose-700/80 text-rose-200 hover:text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg width="14" height="14" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg><span>Remove Record</span></button>
       </div>
     </form>
   </dialog>

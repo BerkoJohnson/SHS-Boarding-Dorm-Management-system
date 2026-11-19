@@ -51,7 +51,8 @@
            autocomplete="off"
            spellcheck="false"
            hx-get="{% url 'core:global_search' %}"
-           hx-trigger="input changed delay:200ms[this.value.trim().length >= 2], search[this.value.trim().length >= 2]"
+           hx-trigger="input changed delay:350ms[this.value.trim().length >= 2], search[this.value.trim().length >= 2]"
+           hx-sync="this:replace"
            hx-target="#global-search-results"
            hx-indicator="#search-spinner"
            class="w-full pl-9 pr-20 py-1.5 bg-slate-50/80 text-xs text-slate-800 placeholder-slate-400 rounded-lg border border-slate-200 focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition-all shadow-2xs">

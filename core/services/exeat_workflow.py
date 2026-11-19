@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
@@ -136,6 +137,7 @@ def cancel_exeat(exeat, *, actor):
         before={"status": previous_status},
         after={"status": Exeat.Status.CANCELLED},
     )
+    enqueue_exeat_event_sms(locked, SMSDelivery.EventType.CANCELLED)
     return locked
 
 
@@ -190,9 +192,44 @@ def reschedule_exeat(exeat, *, new_departure, new_return, reason, actor):
     )
     change.save()
 
+    previous_guardian_expires_at = locked.guardian_decision_expires_at
+    guardian_link_refreshed = False
+    if (
+        locked.status == Exeat.Status.PENDING
+        and not locked.guardian_decision
+        and locked.guardian_decision_token_hash
+    ):
+        # Keep pending guardian consent links aligned with the updated departure window.
+        ttl_hours = getattr(settings, "GUARDIAN_DECISION_TTL_HOURS", 48)
+        locked.guardian_decision_expires_at = min(
+            timezone.now() + timedelta(hours=ttl_hours),
+            new_departure,
+        )
+        guardian_link_refreshed = True
+
     locked.expected_departure = new_departure
     locked.expected_return = new_return
     locked.save()
+
+    before_payload = {
+        key: value.isoformat() if value else None
+        for key, value in previous.items()
+    }
+    after_payload = {
+        "expected_departure": new_departure.isoformat(),
+        "expected_return": new_return.isoformat(),
+    }
+    if guardian_link_refreshed:
+        before_payload["guardian_decision_expires_at"] = (
+            previous_guardian_expires_at.isoformat()
+            if previous_guardian_expires_at
+            else None
+        )
+        after_payload["guardian_decision_expires_at"] = (
+            locked.guardian_decision_expires_at.isoformat()
+            if locked.guardian_decision_expires_at
+            else None
+        )
 
     AuditEvent.record(
         actor=actor,
@@ -200,13 +237,11 @@ def reschedule_exeat(exeat, *, new_departure, new_return, reason, actor):
         target_type="Exeat",
         target_id=locked.pk,
         summary=f"Rescheduled {locked.exeat_number}: {reason}",
-        before={
-            key: value.isoformat() if value else None
-            for key, value in previous.items()
-        },
-        after={
-            "expected_departure": new_departure.isoformat(),
-            "expected_return": new_return.isoformat(),
+        before=before_payload,
+        after=after_payload,
+        metadata={
+            "guardian_decision_at_reschedule": locked.guardian_decision or None,
+            "guardian_link_expiry_refreshed": guardian_link_refreshed,
         },
     )
     return change
@@ -240,6 +275,10 @@ def approve_exeat(
     locked.policy_evaluation = policy
     if policy["status"] == "blocked":
         raise ValueError(policy["reason"])
+    if policy.get("missing_guardian_consent"):
+        raise ValueError(
+            "Guardian consent is required for this exeat category before ordinary approval."
+        )
     if policy["status"] == "exception_required":
         override_reason = (
             policy_override_reason or locked.policy_override_reason or ""

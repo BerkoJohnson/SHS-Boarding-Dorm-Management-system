@@ -61,19 +61,21 @@
         aria-labelledby="dispute-create-title"
         data-dispute-dialog
         {% if open_dispute_modal %}data-auto-open="true"{% endif %}
-        class="w-[calc(100%-2rem)] max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/60">
-  <div class="p-5 sm:p-6">
-    <header class="mb-5 flex items-start justify-between gap-4">
+        class="w-[calc(100%-2rem)] max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <div class="p-6">
+    <header class="mb-4 flex items-start justify-between gap-4 border-b border-slate-800 pb-3">
       <div>
-        <p class="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Formal dispute</p>
-        <h2 id="dispute-create-title" class="mt-1 text-lg font-bold">Record a dispute for review</h2>
-        <p class="mt-1 text-sm text-slate-600">Choose a category to show its main record. Add a supporting record only if needed.</p>
+        <p class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Formal dispute</p>
+        <h2 id="dispute-create-title" class="text-base font-bold text-white tracking-tight">Record a dispute for review</h2>
+        <p class="mt-0.5 text-xs text-slate-400">Choose a category to show its main record. Add a supporting record only if needed.</p>
       </div>
-      <button type="button" data-close-dispute-modal aria-label="Close dispute form" class="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-slate-300 text-xl text-slate-600 hover:bg-slate-50">
-        <span aria-hidden="true">&times;</span>
+      <button type="button" data-close-dispute-modal aria-label="Close dispute form" class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close modal">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
       </button>
     </header>
-    <div class="mb-5 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-600">
+    <div class="mb-4 rounded-xl border border-slate-800 bg-[#0f172a]/50 p-3.5 text-xs text-slate-300">
       Disputes are visible within the student's house for Housemasters. Headmaster/ADMIN and the Senior Housemaster can decide cases school-wide.
     </div>
     {% include "core/operations/partials/dispute_form.html" with form=form form_action=dispute_modal_action modal_context=True %}

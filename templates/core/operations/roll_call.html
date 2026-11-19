@@ -98,7 +98,7 @@
         <form method="get" action="{% url 'core:roll_call_sessions' %}" class="p-2 border-b border-slate-100 bg-slate-50/40">
           <select name="house" 
                   {% if not can_view_all_houses %}disabled{% endif %}
-                  onchange="this.form.submit()" 
+                  @change="$el.form.submit()"
                   class="w-full text-xs py-1 px-2 border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-brand-500">
             {% if can_view_all_houses %}
               <option value="">All Houses</option>
@@ -186,7 +186,7 @@
            x-transition:leave-start="opacity-100"
            x-transition:leave-end="opacity-0"
            @click="isNewSessionOpen = false"
-           class="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity" 
+           class="fixed inset-0 bg-slate-950/85 backdrop-blur-md transition-opacity"
            aria-hidden="true"></div>
 
       <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
@@ -199,62 +199,68 @@
            x-transition:leave="ease-in duration-150"
            x-transition:leave-start="opacity-100 translate-y-0 sm:scale-100"
            x-transition:leave-end="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-           class="inline-block align-bottom bg-white rounded-xl text-left overflow-hidden shadow-2xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full border border-slate-200">
+           class="inline-block align-bottom bg-[#131b2e] rounded-2xl text-left overflow-hidden shadow-2xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full border border-slate-700/80">
         
         <form method="post" action="{% url 'core:roll_call_create' %}">
           {% csrf_token %}
-          <div class="px-5 pt-5 pb-4">
-            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-              <h3 class="text-sm font-bold text-slate-900" id="modal-title">
-                Start New Roll Call
-              </h3>
-              <button type="button" @click="isNewSessionOpen = false" class="text-slate-400 hover:text-slate-600">
+          <div class="px-6 pt-6 pb-5">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+              <div>
+                <h3 class="text-base font-bold text-white tracking-tight" id="modal-title">
+                  Start New Roll Call
+                </h3>
+                <p class="text-xs text-slate-400 mt-0.5">Initialize dormitory evening, morning, or emergency muster roll</p>
+              </div>
+              <button type="button" @click="isNewSessionOpen = false" class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close modal">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
                 </svg>
               </button>
             </div>
 
-            <div class="space-y-3 mt-4 text-xs">
+            <div class="space-y-4 mt-4 text-xs">
               <!-- Dormitory Selection -->
               <div>
-                <label class="block font-semibold text-slate-700 mb-1">Dormitory *</label>
-                <select name="dormitory" required class="w-full py-1.5 px-2.5 rounded-lg border border-slate-300 text-xs focus:ring-2 focus:ring-brand-500 focus:outline-none bg-slate-50/60">
+                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Dormitory <span class="text-rose-400">*</span></label>
+                <select name="dormitory" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-700/80 bg-[#0f172a]/60 text-white text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 focus:outline-none transition">
                   {% for dormitory in available_roll_call_dormitories %}
-                    <option value="{{ dormitory.id }}">{{ dormitory.house.name }} — {{ dormitory.name }}</option>
+                    <option value="{{ dormitory.id }}" class="bg-slate-900 text-white">{{ dormitory.house.name }} — {{ dormitory.name }}</option>
                   {% endfor %}
                 </select>
               </div>
 
               <!-- Session Type -->
               <div>
-                <label class="block font-semibold text-slate-700 mb-1">Inspection Type *</label>
-                <select name="session_type" required class="w-full py-1.5 px-2.5 rounded-lg border border-slate-300 text-xs focus:ring-2 focus:ring-brand-500 focus:outline-none bg-slate-50/60">
-                  <option value="Evening" selected>Evening Roll Call (Lights Out Check)</option>
-                  <option value="Morning">Morning Roll Call & Assembly</option>
-                  <option value="Special">Special / Emergency Compound Roll Call</option>
+                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Inspection Type <span class="text-rose-400">*</span></label>
+                <select name="session_type" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-700/80 bg-[#0f172a]/60 text-white text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 focus:outline-none transition">
+                  <option value="Evening" selected class="bg-slate-900 text-white">Evening Roll Call (Lights Out Check)</option>
+                  <option value="Morning" class="bg-slate-900 text-white">Morning Roll Call & Assembly</option>
+                  <option value="Special" class="bg-slate-900 text-white">Special / Emergency Compound Roll Call</option>
                 </select>
-                <p class="mt-1 text-[10px] text-slate-500">Morning: 4:30–6:30 AM. Evening: 5:00–10:00 PM. Special / Emergency roll calls may be started at any time.</p>
+                <p class="mt-1.5 text-[11px] text-slate-400">Morning: 4:30–6:30 AM. Evening: 5:00–10:00 PM. Special / Emergency roll calls may be started at any time.</p>
               </div>
 
               <!-- Notes -->
               <div>
-                <label class="block font-semibold text-slate-700 mb-1">Inspection Notes (Optional)</label>
-                <textarea name="notes" rows="2" placeholder="e.g. Rainy evening check, post-prep inspection..." class="w-full p-2 rounded-lg border border-slate-300 text-xs focus:ring-2 focus:ring-brand-500 focus:outline-none bg-slate-50/60"></textarea>
+                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Inspection Notes (Optional)</label>
+                <textarea name="notes" rows="2" placeholder="e.g. Rainy evening check, post-prep inspection..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-700/80 bg-[#0f172a]/60 text-white placeholder-slate-500 text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 focus:outline-none transition"></textarea>
               </div>
 
-              <div class="p-3 bg-blue-50/60 rounded-lg border border-blue-100 text-slate-600 text-[11px]">
-                Students start as <strong>Unmarked</strong> and must be verified before finalizing. Students currently out on active gate exeats will automatically be marked as <strong>On Exeat</strong>.
+              <div class="p-3.5 bg-[#0f172a]/50 rounded-xl border border-slate-800 text-slate-300 text-xs">
+                Students start as <strong class="text-white">Unmarked</strong> and must be verified before finalizing. Students currently out on active gate exeats will automatically be marked as <strong class="text-sky-300">On Exeat</strong>.
               </div>
             </div>
           </div>
 
-          <div class="px-5 py-3 bg-slate-50 border-t border-slate-200/80 flex items-center justify-end gap-2">
-            <button type="button" @click="isNewSessionOpen = false" class="px-3 py-1.5 text-xs text-slate-600 hover:text-slate-800 font-medium">
+          <div class="px-6 py-4 bg-[#131b2e] border-t border-slate-800 flex items-center justify-end gap-2.5">
+            <button type="button" @click="isNewSessionOpen = false" class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">
               Cancel
             </button>
-            <button type="submit" class="px-3 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white font-medium rounded-lg text-xs transition shadow-xs">
-              Load Roster & Begin
+            <button type="submit" class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+              </svg>
+              <span>Load Roster &amp; Begin</span>
             </button>
           </div>
         </form>

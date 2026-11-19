@@ -1,12 +1,14 @@
 """
 Context processor supplying top command bar notifications and authenticated user metadata.
 """
+from types import SimpleNamespace
 from typing import Dict, Any, List
 from django.core.cache import cache
 from django.db import DatabaseError
 from django.urls import reverse
 from django.utils import timezone
 from django.db.models import Count, Q
+from schoolsystem.cache import cache_set_on_commit
 from tenancy.entitlements import feature_enabled
 from core.models import (
     Exeat, ExeatReconciliation, DisciplinaryRecord, SchoolConfiguration,
@@ -45,14 +47,29 @@ def _resolve_header_cache_schema(request=None) -> str:
 
 
 def invalidate_header_context_cache(user_id=None, schema_name=None, request=None):
-    """Invalidate cached header alerts when notifications or assignments change."""
+    """Invalidate cached header alerts and sidebar house counts when data changes."""
+    resolved_schema = schema_name or _resolve_header_cache_schema(request)
+    cache.delete(f"sidebar_houses:{resolved_schema}")
+    if resolved_schema != "public":
+        cache.delete("sidebar_houses:public")
+
     resolved_user_id = getattr(user_id, "pk", user_id)
     if not resolved_user_id:
         return
-    resolved_schema = schema_name or _resolve_header_cache_schema(request)
     cache.delete(f"header_alerts:{resolved_schema}:{resolved_user_id}")
     if resolved_schema != "public":
         cache.delete(f"header_alerts:public:{resolved_user_id}")
+
+
+def _is_htmx_partial_request(request) -> bool:
+    """Return True for non-boosted HTMX fragment requests that omit base.html."""
+    htmx = getattr(request, "htmx", None)
+    if htmx is not None:
+        return bool(htmx) and not getattr(htmx, "boosted", False)
+    headers = getattr(request, "headers", None)
+    if headers is not None:
+        return headers.get("HX-Request") == "true" and headers.get("HX-Boosted") != "true"
+    return False
 
 
 def get_user_initials(user) -> str:
@@ -185,9 +202,13 @@ def header_context(request) -> Dict[str, Any]:
     if getattr(request, "is_public_website", False):
         return _guest_context(SchoolConfiguration())
 
-    school_configuration = get_school_configuration_safe()
     if not hasattr(request, "user") or not request.user.is_authenticated:
-        return _guest_context(school_configuration)
+        return _guest_context(get_school_configuration_safe())
+
+    is_partial = _is_htmx_partial_request(request)
+    school_configuration = (
+        SchoolConfiguration() if is_partial else get_school_configuration_safe()
+    )
 
     now = timezone.now()
     user = request.user
@@ -195,7 +216,6 @@ def header_context(request) -> Dict[str, Any]:
     role = profile.role if profile else None
     housemaster = getattr(user, 'housemaster', None)
     is_school_wide = user.is_superuser or role in ADMIN_ROLES
-    assigned_house = housemaster.house if housemaster else None
     house_scope_id = (
         None if is_school_wide else housemaster.house_id if housemaster else None
     )
@@ -211,303 +231,340 @@ def header_context(request) -> Dict[str, Any]:
         has_house_scope and role in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR)
     )
 
-    sidebar_houses = []
-    if can_view_houses:
-        sidebar_houses_qs = House.objects.annotate(
-            unplaced_count=Count(
-                "students",
-                filter=Q(
-                    students__residency=Student.ResidencyStatus.BOARDING,
-                    students__status__in=ACTIVE_ENROLLMENT_STATUSES,
-                )
-                & (
-                    Q(students__dormitory__isnull=True)
-                    | Q(students__room__isnull=True)
-                    | Q(students__bed_number__isnull=True)
-                ),
-                distinct=True,
-            )
-        ).order_by("display_order", "name")
-        if not is_school_wide:
-            sidebar_houses_qs = (
-                sidebar_houses_qs.filter(pk=house_scope_id)
-                if house_scope_id is not None
-                else sidebar_houses_qs.none()
-            )
-        sidebar_houses = list(sidebar_houses_qs)
-
-    cache_schema = _resolve_header_cache_schema(request)
-    alerts_cache_key = f"header_alerts:{cache_schema}:{user.pk}"
-    cached_alerts = cache.get(alerts_cache_key)
-
-    if cached_alerts is not None:
-        (
-            overdue_count,
-            unresolved_count,
-            pending_count,
-            critical_count,
-            notifications,
-            unassigned_room_count,
-            unassigned_bed_count,
-            unassigned_placement_count,
-            placement_target_url,
-            total_notifications,
-        ) = cached_alerts
-    else:
-            # 1. Overdue Exeats (Students departed through gate but past expected return)
-        overdue_exeats = Exeat.objects.filter(
-            status=Exeat.Status.APPROVED,
-            expected_return__lte=now,
-        ).filter(
-            Q(movement__actual_departure__isnull=False, movement__actual_return__isnull=True)
-            | Q(
-                reconciliation__outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
-                reconciliation__actual_return__isnull=True,
-            )
-        ).select_related("student__house", "student").order_by("expected_return")
-        if not is_school_wide:
-            overdue_exeats = (
-                overdue_exeats.filter(student__house_id=house_scope_id)
-                if house_scope_id is not None
-                else overdue_exeats.none()
-            )
-    
-        overdue_count = overdue_exeats.count()
-    
-        unresolved_exeats = Exeat.objects.filter(
-            status=Exeat.Status.APPROVED,
-            expected_return__lte=now,
-            movement__actual_departure__isnull=True,
-            movement__actual_return__isnull=True,
-            reconciliation__isnull=True,
-        ).select_related("student__house", "student").order_by("expected_return")
-        if not is_school_wide:
-            unresolved_exeats = (
-                unresolved_exeats.filter(student__house_id=house_scope_id)
-                if house_scope_id is not None
-                else unresolved_exeats.none()
-            )
-        unresolved_count = unresolved_exeats.count()
-    
-        # 2. Pending Exeats requiring approval — SCOPED to user jurisdiction
-        #    Admins and Senior Housemasters see all pending requests; regular
-        #    Housemasters only see requests for students in their assigned House.
-        pending_exeats = get_approvable_pending_for_user(request.user)
-        pending_count = pending_exeats.count()
-    
-        # 3. Critical Infractions
-        critical_records = DisciplinaryRecord.objects.filter(
-            severity=DisciplinaryRecord.Severity.CRITICAL,
-            corrected_at__isnull=True,
-        ).select_related("student", "student__house").order_by("-created_at")
-        if role not in CONDUCT_ROLES and role not in ADMIN_ROLES:
-            critical_records = critical_records.none()
-        if not is_school_wide:
-            critical_records = (
-                critical_records.filter(student__house_id=house_scope_id)
-                if house_scope_id is not None
-                else critical_records.none()
-            )
-    
-        critical_count = critical_records.count()
-    
-        # Build structured list of notification items for dropdown presentation
-        notifications: List[Dict[str, Any]] = []
-    
-        for exeat in overdue_exeats[:4]:
-            student = exeat.student
-            hours_overdue = 1
-            if exeat.expected_return:
-                diff = now - exeat.expected_return
-                hours_overdue = max(1, int(diff.total_seconds() // 3600))
-    
-            house_name = student.house.name if student.house else "Boarding House"
-            notifications.append({
-                "category": "overdue",
-                "category_label": "Overdue Gate Alert",
-                "title": f"{student.full_name} is Overdue",
-                "subtitle": f"{hours_overdue}h overdue • {house_name}",
-                "time_ago": f"{hours_overdue}h late",
-                "url": f"/exeats/{exeat.id}/",
-                "badge_color": "rose",
-                "icon": "alert-triangle",
-            })
-    
-        for exeat in unresolved_exeats[:3]:
-            student = exeat.student
-            house_name = student.house.name if student.house else "Boarding House"
-            notifications.append({
-                "category": "unresolved",
-                "category_label": "Pass Movement Follow-up",
-                "title": f"{student.full_name}: pass unresolved",
-                "subtitle": f"No movement record • {house_name}",
-                "time_ago": "Needs follow-up",
-                "url": f"/exeats/{exeat.id}/",
-                "badge_color": "amber",
-                "icon": "alert-triangle",
-            })
-    
-        for exeat in pending_exeats[:3]:
-            student = exeat.student
-            house_name = student.house.name if student.house else "Boarding House"
-            notifications.append({
-                "category": "pending",
-                "category_label": "Pending Sign-off",
-                "title": f"{exeat.get_exeat_type_display()} Leave Request",
-                "subtitle": f"{student.full_name} ({student.admission_no}) • {house_name}",
-                "time_ago": "Needs approval",
-                "url": f"/exeats/{exeat.id}/",
-                "badge_color": "amber",
-                "icon": "clock",
-            })
-    
-        for record in critical_records[:3]:
-            student = record.student
-            house_name = student.house.name if student.house else "School House"
-            notifications.append({
-                "category": "critical",
-                "category_label": "Disciplinary Infraction",
-                "title": f"Critical: {record.offense}",
-                "subtitle": f"{student.full_name} • {record.action_taken}",
-                "time_ago": "Urgent review",
-                "url": "/conduct/?severity=Critical",
-                "badge_color": "red",
-                "icon": "shield-alert",
-            })
-    
-        unread_roll_call_notifications = user.roll_call_notifications.filter(
-            read_at__isnull=True
-        )
-        for notification in unread_roll_call_notifications[:3]:
-            notifications.append({
-                "category": "roll_call_expired",
-                "category_label": "Roll Call Expired",
-                "title": notification.title,
-                "subtitle": notification.message,
-                "time_ago": "Needs attention",
-                "url": "/operations/roll-call/",
-                "read_url": reverse(
-                    "core:roll_call_notification_read", args=[notification.pk]
-                ),
-                "badge_color": "amber",
-                "icon": "clock",
-            })
-    
-        # Persisted alerts (a guardian answering a pass, a dispute, a late return)
-        # are the same feed the mobile app reads, so the web bell shows them too.
-        unread_staff_notifications = StaffNotification.objects.filter(
-            user=user, read_at__isnull=True
-        ).order_by("-created_at")
-        for notification in unread_staff_notifications[:3]:
-            notifications.append({
-                "category": "staff_alert",
-                "category_label": notification.get_kind_display(),
-                "title": notification.title,
-                "subtitle": notification.message,
-                "time_ago": timezone.localtime(notification.created_at).strftime(
-                    "%d %b, %H:%M"
-                ),
-                "url": notification.url or reverse("core:notifications"),
-                "read_url": reverse("core:notification_read", args=[notification.pk]),
-                "badge_color": "sky",
-                "icon": "bell",
-            })
-    
-    # Placement exceptions (Boarders awaiting room or bed assignment)
+    if is_partial:
+        assigned_house = None
+        assigned_dormitory = None
+        sidebar_houses = []
+        overdue_count = 0
+        pending_count = 0
+        critical_count = 0
+        notifications = []
         unassigned_room_count = 0
         unassigned_bed_count = 0
         unassigned_placement_count = 0
-
-        placement_target_url = f"{reverse('core:house_student_roster')}?placement=unplaced"
-        if assigned_house and not is_school_wide:
-            placement_target_url = (
-                f"{reverse('core:house_roster', args=[assigned_house.pk])}?placement=unplaced"
-            )
-        elif sidebar_houses:
-            top_unplaced_house = max(
-                sidebar_houses, key=lambda h: getattr(h, "unplaced_count", 0)
-            )
-            if getattr(top_unplaced_house, "unplaced_count", 0) > 0:
-                placement_target_url = (
-                    f"{reverse('core:house_roster', args=[top_unplaced_house.pk])}?placement=unplaced"
-                )
+        placement_target_url = ""
+        total_notifications = 0
+    else:
+        assigned_house = housemaster.house if housemaster else None
+        assigned_dormitory = housemaster.assigned_dormitory if housemaster else None
+        cache_schema = _resolve_header_cache_schema(request)
+        sidebar_houses = []
+        if can_view_houses:
+            sidebar_cache_key = f"sidebar_houses:{cache_schema}"
+            cached_houses = cache.get(sidebar_cache_key)
+            if isinstance(cached_houses, list):
+                all_sidebar_houses = [SimpleNamespace(**row) for row in cached_houses]
             else:
-                placement_target_url = (
-                    f"{reverse('core:house_roster', args=[sidebar_houses[0].pk])}?placement=unplaced"
-                )
+                sidebar_houses_qs = House.objects.annotate(
+                    unplaced_count=Count(
+                        "students",
+                        filter=Q(
+                            students__residency=Student.ResidencyStatus.BOARDING,
+                            students__status__in=ACTIVE_ENROLLMENT_STATUSES,
+                        )
+                        & (
+                            Q(students__dormitory__isnull=True)
+                            | Q(students__room__isnull=True)
+                            | Q(students__bed_number__isnull=True)
+                        ),
+                        distinct=True,
+                    )
+                ).order_by("display_order", "name")
+                rows = [
+                    {
+                        "pk": house_item.pk,
+                        "name": house_item.name,
+                        "unplaced_count": house_item.unplaced_count,
+                    }
+                    for house_item in sidebar_houses_qs
+                ]
+                cache_set_on_commit(sidebar_cache_key, rows, timeout=30)
+                all_sidebar_houses = [SimpleNamespace(**row) for row in rows]
+            if is_school_wide:
+                sidebar_houses = all_sidebar_houses
+            elif house_scope_id is not None:
+                sidebar_houses = [
+                    house_item
+                    for house_item in all_sidebar_houses
+                    if house_item.pk == house_scope_id
+                ]
 
-        if can_manage_placement:
-            boarders_in_scope = active_boarders()
+        alerts_cache_key = f"header_alerts:{cache_schema}:{user.pk}"
+        cached_alerts = cache.get(alerts_cache_key)
+
+        if cached_alerts is not None:
+            (
+                overdue_count,
+                unresolved_count,
+                pending_count,
+                critical_count,
+                notifications,
+                unassigned_room_count,
+                unassigned_bed_count,
+                unassigned_placement_count,
+                placement_target_url,
+                total_notifications,
+            ) = cached_alerts
+        else:
+            # 1. Overdue Exeats (Students departed through gate but past expected return)
+            overdue_exeats = Exeat.objects.filter(
+                status=Exeat.Status.APPROVED,
+                expected_return__lte=now,
+            ).filter(
+                Q(movement__actual_departure__isnull=False, movement__actual_return__isnull=True)
+                | Q(
+                    reconciliation__outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+                    reconciliation__actual_return__isnull=True,
+                )
+            ).select_related("student__house", "student").order_by("expected_return")
             if not is_school_wide:
-                boarders_in_scope = (
-                    boarders_in_scope.filter(house_id=house_scope_id)
+                overdue_exeats = (
+                    overdue_exeats.filter(student__house_id=house_scope_id)
                     if house_scope_id is not None
-                    else boarders_in_scope.none()
+                    else overdue_exeats.none()
                 )
-            unplaced_dorm_count = boarders_in_scope.filter(dormitory__isnull=True).count()
-            unassigned_room_count = boarders_in_scope.filter(
-                dormitory__isnull=False, room__isnull=True
-            ).count()
-            unassigned_bed_count = boarders_in_scope.filter(
-                room__isnull=False, bed_number__isnull=True
-            ).count()
-            unassigned_placement_count = (
-                unplaced_dorm_count + unassigned_room_count + unassigned_bed_count
-            )
 
-            if unassigned_placement_count > 0:
-                detail_parts = []
-                if unassigned_room_count:
-                    detail_parts.append(f"{unassigned_room_count} need room")
-                if unassigned_bed_count:
-                    detail_parts.append(f"{unassigned_bed_count} need bed")
-                if unplaced_dorm_count:
-                    detail_parts.append(f"{unplaced_dorm_count} need dorm")
-                subtitle = ", ".join(detail_parts)
-                if assigned_house:
-                    subtitle += f" • {assigned_house.name}"
-                elif is_school_wide and sidebar_houses:
-                    house_breakdown = [
-                        f"{h.name}: {h.unplaced_count}"
-                        for h in sidebar_houses
-                        if getattr(h, "unplaced_count", 0) > 0
-                    ]
-                    if house_breakdown:
-                        subtitle += " • " + " · ".join(house_breakdown[:3])
+            overdue_count = overdue_exeats.count()
 
+            unresolved_exeats = Exeat.objects.filter(
+                status=Exeat.Status.APPROVED,
+                expected_return__lte=now,
+                movement__actual_departure__isnull=True,
+                movement__actual_return__isnull=True,
+                reconciliation__isnull=True,
+            ).select_related("student__house", "student").order_by("expected_return")
+            if not is_school_wide:
+                unresolved_exeats = (
+                    unresolved_exeats.filter(student__house_id=house_scope_id)
+                    if house_scope_id is not None
+                    else unresolved_exeats.none()
+                )
+            unresolved_count = unresolved_exeats.count()
+
+            # 2. Pending Exeats requiring approval — SCOPED to user jurisdiction
+            #    Admins and Senior Housemasters see all pending requests; regular
+            #    Housemasters only see requests for students in their assigned House.
+            pending_exeats = get_approvable_pending_for_user(request.user)
+            pending_count = pending_exeats.count()
+
+            # 3. Critical Infractions
+            critical_records = DisciplinaryRecord.objects.filter(
+                severity=DisciplinaryRecord.Severity.CRITICAL,
+                corrected_at__isnull=True,
+            ).select_related("student", "student__house").order_by("-created_at")
+            if role not in CONDUCT_ROLES and role not in ADMIN_ROLES:
+                critical_records = critical_records.none()
+            if not is_school_wide:
+                critical_records = (
+                    critical_records.filter(student__house_id=house_scope_id)
+                    if house_scope_id is not None
+                    else critical_records.none()
+                )
+
+            critical_count = critical_records.count()
+
+            # Build structured list of notification items for dropdown presentation
+            notifications: List[Dict[str, Any]] = []
+
+            for exeat in overdue_exeats[:4]:
+                student = exeat.student
+                hours_overdue = 1
+                if exeat.expected_return:
+                    diff = now - exeat.expected_return
+                    hours_overdue = max(1, int(diff.total_seconds() // 3600))
+
+                house_name = student.house.name if student.house else "Boarding House"
                 notifications.append({
-                    "category": "placement",
-                    "category_label": "Boarding Placement",
-                    "title": f"{unassigned_placement_count} Boarder{'s' if unassigned_placement_count != 1 else ''} Need Placement",
-                    "subtitle": subtitle,
-                    "time_ago": "Action needed",
-                    "url": placement_target_url,
-                    "badge_color": "amber",
-                    "icon": "bed",
+                    "category": "overdue",
+                    "category_label": "Overdue Gate Alert",
+                    "title": f"{student.full_name} is Overdue",
+                    "subtitle": f"{hours_overdue}h overdue • {house_name}",
+                    "time_ago": f"{hours_overdue}h late",
+                    "url": f"/exeats/{exeat.id}/",
+                    "badge_color": "rose",
+                    "icon": "alert-triangle",
                 })
 
-        total_notifications = (
-            overdue_count
-            + unresolved_count
-            + pending_count
-            + critical_count
-            + unread_roll_call_notifications.count()
-            + unread_staff_notifications.count()
-            + (1 if unassigned_placement_count > 0 else 0)
-        )
-        cached_alerts = (
-            overdue_count,
-            unresolved_count,
-            pending_count,
-            critical_count,
-            notifications,
-            unassigned_room_count,
-            unassigned_bed_count,
-            unassigned_placement_count,
-            placement_target_url,
-            total_notifications,
-        )
-        cache.set(alerts_cache_key, cached_alerts, timeout=30)
+            for exeat in unresolved_exeats[:3]:
+                student = exeat.student
+                house_name = student.house.name if student.house else "Boarding House"
+                notifications.append({
+                    "category": "unresolved",
+                    "category_label": "Pass Movement Follow-up",
+                    "title": f"{student.full_name}: pass unresolved",
+                    "subtitle": f"No movement record • {house_name}",
+                    "time_ago": "Needs follow-up",
+                    "url": f"/exeats/{exeat.id}/",
+                    "badge_color": "amber",
+                    "icon": "alert-triangle",
+                })
+
+            for exeat in pending_exeats[:3]:
+                student = exeat.student
+                house_name = student.house.name if student.house else "Boarding House"
+                notifications.append({
+                    "category": "pending",
+                    "category_label": "Pending Sign-off",
+                    "title": f"{exeat.get_exeat_type_display()} Leave Request",
+                    "subtitle": f"{student.full_name} ({student.admission_no}) • {house_name}",
+                    "time_ago": "Needs approval",
+                    "url": f"/exeats/{exeat.id}/",
+                    "badge_color": "amber",
+                    "icon": "clock",
+                })
+
+            for record in critical_records[:3]:
+                student = record.student
+                house_name = student.house.name if student.house else "School House"
+                notifications.append({
+                    "category": "critical",
+                    "category_label": "Disciplinary Infraction",
+                    "title": f"Critical: {record.offense}",
+                    "subtitle": f"{student.full_name} • {record.action_taken}",
+                    "time_ago": "Urgent review",
+                    "url": "/conduct/?severity=Critical",
+                    "badge_color": "red",
+                    "icon": "shield-alert",
+                })
+
+            unread_roll_call_notifications = user.roll_call_notifications.filter(
+                read_at__isnull=True
+            )
+            for notification in unread_roll_call_notifications[:3]:
+                notifications.append({
+                    "category": "roll_call_expired",
+                    "category_label": "Roll Call Expired",
+                    "title": notification.title,
+                    "subtitle": notification.message,
+                    "time_ago": "Needs attention",
+                    "url": "/operations/roll-call/",
+                    "read_url": reverse(
+                        "core:roll_call_notification_read", args=[notification.pk]
+                    ),
+                    "badge_color": "amber",
+                    "icon": "clock",
+                })
+
+            # Persisted alerts (a guardian answering a pass, a dispute, a late return)
+            # are the same feed the mobile app reads, so the web bell shows them too.
+            unread_staff_notifications = StaffNotification.objects.filter(
+                user=user, read_at__isnull=True
+            ).order_by("-created_at")
+            for notification in unread_staff_notifications[:3]:
+                notifications.append({
+                    "category": "staff_alert",
+                    "category_label": notification.get_kind_display(),
+                    "title": notification.title,
+                    "subtitle": notification.message,
+                    "time_ago": timezone.localtime(notification.created_at).strftime(
+                        "%d %b, %H:%M"
+                    ),
+                    "url": notification.url or reverse("core:notifications"),
+                    "read_url": reverse("core:notification_read", args=[notification.pk]),
+                    "badge_color": "sky",
+                    "icon": "bell",
+                })
+
+            # Placement exceptions (Boarders awaiting room or bed assignment)
+            unassigned_room_count = 0
+            unassigned_bed_count = 0
+            unassigned_placement_count = 0
+
+            placement_target_url = f"{reverse('core:house_student_roster')}?placement=unplaced"
+            if assigned_house and not is_school_wide:
+                placement_target_url = (
+                    f"{reverse('core:house_roster', args=[assigned_house.pk])}?placement=unplaced"
+                )
+            elif sidebar_houses:
+                top_unplaced_house = max(
+                    sidebar_houses, key=lambda h: getattr(h, "unplaced_count", 0)
+                )
+                if getattr(top_unplaced_house, "unplaced_count", 0) > 0:
+                    placement_target_url = (
+                        f"{reverse('core:house_roster', args=[top_unplaced_house.pk])}?placement=unplaced"
+                    )
+                else:
+                    placement_target_url = (
+                        f"{reverse('core:house_roster', args=[sidebar_houses[0].pk])}?placement=unplaced"
+                    )
+
+            if can_manage_placement:
+                boarders_in_scope = active_boarders()
+                if not is_school_wide:
+                    boarders_in_scope = (
+                        boarders_in_scope.filter(house_id=house_scope_id)
+                        if house_scope_id is not None
+                        else boarders_in_scope.none()
+                    )
+                placement_counts = boarders_in_scope.aggregate(
+                    unplaced_dorm_count=Count("id", filter=Q(dormitory__isnull=True)),
+                    unassigned_room_count=Count(
+                        "id", filter=Q(dormitory__isnull=False, room__isnull=True)
+                    ),
+                    unassigned_bed_count=Count(
+                        "id", filter=Q(room__isnull=False, bed_number__isnull=True)
+                    ),
+                )
+                unplaced_dorm_count = placement_counts["unplaced_dorm_count"] or 0
+                unassigned_room_count = placement_counts["unassigned_room_count"] or 0
+                unassigned_bed_count = placement_counts["unassigned_bed_count"] or 0
+                unassigned_placement_count = (
+                    unplaced_dorm_count + unassigned_room_count + unassigned_bed_count
+                )
+
+                if unassigned_placement_count > 0:
+                    detail_parts = []
+                    if unassigned_room_count:
+                        detail_parts.append(f"{unassigned_room_count} need room")
+                    if unassigned_bed_count:
+                        detail_parts.append(f"{unassigned_bed_count} need bed")
+                    if unplaced_dorm_count:
+                        detail_parts.append(f"{unplaced_dorm_count} need dorm")
+                    subtitle = ", ".join(detail_parts)
+                    if assigned_house:
+                        subtitle += f" • {assigned_house.name}"
+                    elif is_school_wide and sidebar_houses:
+                        house_breakdown = [
+                            f"{h.name}: {h.unplaced_count}"
+                            for h in sidebar_houses
+                            if getattr(h, "unplaced_count", 0) > 0
+                        ]
+                        if house_breakdown:
+                            subtitle += " • " + " · ".join(house_breakdown[:3])
+
+                    notifications.append({
+                        "category": "placement",
+                        "category_label": "Boarding Placement",
+                        "title": f"{unassigned_placement_count} Boarder{'s' if unassigned_placement_count != 1 else ''} Need Placement",
+                        "subtitle": subtitle,
+                        "time_ago": "Action needed",
+                        "url": placement_target_url,
+                        "badge_color": "amber",
+                        "icon": "bed",
+                    })
+
+            total_notifications = (
+                overdue_count
+                + unresolved_count
+                + pending_count
+                + critical_count
+                + unread_roll_call_notifications.count()
+                + unread_staff_notifications.count()
+                + (1 if unassigned_placement_count > 0 else 0)
+            )
+            cached_alerts = (
+                overdue_count,
+                unresolved_count,
+                pending_count,
+                critical_count,
+                notifications,
+                unassigned_room_count,
+                unassigned_bed_count,
+                unassigned_placement_count,
+                placement_target_url,
+                total_notifications,
+            )
+            cache.set(alerts_cache_key, cached_alerts, timeout=30)
 
     # 4. User identity and Housemaster profile resolution
     user_initials = get_user_initials(user)
@@ -537,7 +594,6 @@ def header_context(request) -> Dict[str, Any]:
         role_display = "House Tutor"
 
     staff_id = housemaster.staff_id if housemaster else getattr(user, 'username', '')
-    assigned_dormitory = housemaster.assigned_dormitory if housemaster else None
     phone_number = housemaster.phone_number if housemaster else (profile.phone_number if profile else '')
 
     if is_school_wide:
@@ -570,9 +626,11 @@ def header_context(request) -> Dict[str, Any]:
     # Mirrors role_required on the guardian SMS page, so the sidebar never offers
     # a link that bounces the account back to its dashboard.
     can_send_guardian_sms = (
-        (is_super or role in ADMIN_ROLES) and sms_dispatch_entitled_safe()
+        False
+        if is_partial
+        else ((is_super or role in ADMIN_ROLES) and sms_dispatch_entitled_safe())
     )
-    sms_enabled = sms_dispatch_enabled_safe()
+    sms_enabled = False if is_partial else sms_dispatch_enabled_safe()
     can_view_config = is_super or role == StaffRole.ADMIN
     can_view_config_audit = is_super or role in ADMIN_ROLES
     can_manage_students = is_super or role in STUDENT_MANAGEMENT_ROLES
@@ -628,7 +686,13 @@ def header_context(request) -> Dict[str, Any]:
         "user_jurisdiction_scope": jurisdiction_scope,
         "user_profile": profile,
         "user_housemaster": housemaster,
-        "is_senior_housemaster": bool(profile and profile.is_senior_housemaster),
+        "is_senior_housemaster": bool(
+            profile
+            and (
+                profile.role == StaffRole.SENIOR_HOUSEMASTER
+                or (housemaster and housemaster.is_senior_housemaster)
+            )
+        ),
         "is_gate_officer": bool(profile and profile.is_gate_officer),
         "can_view_houses": can_view_houses,
         "can_view_house_overview": can_view_house_overview,

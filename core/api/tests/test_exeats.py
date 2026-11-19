@@ -207,6 +207,56 @@ class ExeatLifecycleTests(TestCase):
             Exeat.Status.PENDING,
         )
 
+    def test_approval_blocked_when_category_requires_guardian_consent(self):
+        category, _ = ExeatCategory.objects.get_or_create(
+            code="medical",
+            defaults={
+                "name": "Medical",
+                "legacy_exeat_type": "Medical",
+                "allows_restricted_override": True,
+                "guardian_consent_required": True,
+                "is_active": True,
+            },
+        )
+        if not category.guardian_consent_required:
+            category.guardian_consent_required = True
+            category.save(update_fields=["guardian_consent_required"])
+
+        medical = self._create_exeat(
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            category_id=str(category.pk),
+        )
+        response = self._post("hm", f"/api/v1/exeats/{medical['id']}/approve/")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["error"]["code"], "missing_guardian_consent")
+
+    def test_bulk_approval_skips_missing_guardian_consent(self):
+        category, _ = ExeatCategory.objects.get_or_create(
+            code="medical",
+            defaults={
+                "name": "Medical",
+                "legacy_exeat_type": "Medical",
+                "allows_restricted_override": True,
+                "guardian_consent_required": True,
+                "is_active": True,
+            },
+        )
+        if not category.guardian_consent_required:
+            category.guardian_consent_required = True
+            category.save(update_fields=["guardian_consent_required"])
+
+        medical = self._create_exeat(
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            category_id=str(category.pk),
+        )
+        response = self._post(
+            "admin",
+            "/api/v1/exeats/bulk-approve/",
+            {"exeat_ids": [medical["id"]]},
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["counts"]["missing_guardian_consent"], 1)
+
     def test_bulk_approval_validates_ids_and_batch_size(self):
         invalid_id = self._post(
             "admin",

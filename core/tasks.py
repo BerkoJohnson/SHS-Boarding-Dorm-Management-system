@@ -290,7 +290,11 @@ def _dispatch_queued_sms_deliveries_for_current_tenant() -> int:
         .values_list("pk", flat=True)[:100]
     )
     for delivery_id in queued_ids:
-        enqueue_sms_delivery_task(delivery_id, tenant_schema=tenant_schema)
+        enqueue_sms_delivery_task(
+            delivery_id,
+            tenant_schema=tenant_schema,
+            force_immediate=True,
+        )
     return len(queued_ids)
 
 

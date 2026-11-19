@@ -2200,15 +2200,20 @@ ALLOWED_HOSTS=*
 PUBLIC_WEBSITE_DOMAIN=ecreativesys.com,www.ecreativesys.com
 CSRF_TRUSTED_ORIGINS=https://*.ecreativesys.com,https://ecreativesys.com,https://www.ecreativesys.com
 
-# Local Redis for session caching and rate-limiting
+# Local Redis for session caching and rate-limiting.
+# When CACHE_BACKEND uses RedisCache, SESSION_ENGINE automatically defaults
+# to django.contrib.sessions.backends.cache (zero PostgreSQL session writes).
 CACHE_BACKEND=django.core.cache.backends.redis.RedisCache
 CACHE_LOCATION=redis://127.0.0.1:6379/1
 REDIS_URL=redis://127.0.0.1:6379/1
 
-# Single-VPS Task Mode: Cron executes scheduled jobs via run_periodic_job
+# Single-VPS Task Mode: Cron executes scheduled jobs via run_periodic_job.
+# SMS_DEFER_DISPATCH_IN_EAGER_MODE=True prevents web requests from blocking on
+# outbound SMSOnlineGH HTTP calls; cron dispatches queued SMS every 1-2 mins.
 BACKGROUND_JOBS_ENABLED=False
 CELERY_TASK_ALWAYS_EAGER=True
 CELERY_ALLOW_LOOPBACK_BROKER=True
+SMS_DEFER_DISPATCH_IN_EAGER_MODE=True
 
 # Media / Storage (Filesystem or S3)
 MEDIA_STORAGE_BACKEND=filesystem
@@ -2272,6 +2277,8 @@ WorkingDirectory=/var/www/schoolsystem
 EnvironmentFile=/var/www/schoolsystem/.env
 ExecStart=/var/www/schoolsystem/.venv/bin/gunicorn \
           --workers 3 \
+          --threads 4 \
+          --worker-class gthread \
           --bind unix:/run/schoolsystem.sock \
           --timeout 120 \
           --access-logfile /var/log/gunicorn-access.log \
@@ -2300,15 +2307,24 @@ server {
     server_name atebubushs.ecreativesys.com *.ecreativesys.com ecreativesys.com;
 
     client_max_body_size 50M;
+    keepalive_timeout 65;
+
+    gzip on;
+    gzip_vary on;
+    gzip_proxied any;
+    gzip_comp_level 5;
+    gzip_min_length 256;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml text/javascript image/svg+xml;
 
     location /static/ {
         alias /var/www/schoolsystem/staticfiles/;
-        expires 30d;
-        add_header Cache-Control "public, max-age=2592000";
+        expires 1y;
+        add_header Cache-Control "public, max-age=31536000, immutable";
     }
 
     location / {
         include proxy_params;
+        proxy_buffering on;
         proxy_pass http://unix:/run/schoolsystem.sock;
     }
 
@@ -2325,6 +2341,26 @@ nginx -t && systemctl reload nginx
 
 ```bash
 certbot --nginx -d atebubushs.ecreativesys.com -d ecreativesys.com -d www.ecreativesys.com --non-interactive --agree-tos -m ops@ecreativesys.com --redirect
+```
+
+> **HTTP/2 & TLS reuse note:** After Certbot generates the TLS `server` block, ensure `http2 on;` is present inside the `listen 443 ssl` block so mobile browsers multiplex requests over a single connection on high-latency links.
+
+#### Step 5 — Optional PostgreSQL 16 VPS Performance Tuning
+
+On SSD-backed KVM VPS hosts, lower random-I/O cost hints and optional trigram indexes speed up multi-thousand-student `icontains` searches:
+
+```sql
+-- Run as postgres superuser on the database:
+ALTER SYSTEM SET random_page_cost = 1.1;
+SELECT pg_reload_conf();
+
+-- Optional: install pg_trgm in public and add GIN indexes per tenant schema
+CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
+-- Example per tenant schema (replace <schema_name>):
+-- CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_<schema_name>_student_name_trgm
+--   ON <schema_name>.core_student USING gin (full_name public.gin_trgm_ops);
+-- CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_<schema_name>_student_adm_trgm
+--   ON <schema_name>.core_student USING gin (admission_no public.gin_trgm_ops);
 ```
 
 ---

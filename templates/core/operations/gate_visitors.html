@@ -261,26 +261,26 @@
   </div>
 
   <!-- Check In Modal -->
-  <div x-show="showCheckinModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
-    <div @click.away="showCheckinModal = false" class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl max-w-lg w-full p-6 overflow-y-auto max-h-[90vh]">
-      <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
+  <div x-show="showCheckinModal" x-cloak class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-md">
+    <div @click.away="showCheckinModal = false" class="bg-[#131b2e] border border-slate-700/80 rounded-2xl shadow-2xl max-w-lg w-full p-6 overflow-y-auto max-h-[90vh] text-left">
+      <div class="flex items-center justify-between border-b border-slate-800 pb-3">
         <div>
-          <h2 class="text-base font-bold text-slate-900 dark:text-white">Gate Visitor Check-In</h2>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Record guest entry for visiting days, meetings, or deliveries.</p>
+          <h2 class="text-base font-bold text-white tracking-tight">Gate Visitor Check-In</h2>
+          <p class="text-xs text-slate-400 mt-0.5">Record guest entry for visiting days, meetings, or deliveries.</p>
         </div>
-        <button type="button" @click="showCheckinModal = false" class="text-slate-400 hover:text-slate-600 dark:hover:text-white p-1">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <button type="button" @click="showCheckinModal = false" class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close modal">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
           </svg>
         </button>
       </div>
 
-      <form method="post" action="{% url 'core:gate_visitors' %}" class="mt-4 space-y-3.5">
+      <form method="post" action="{% url 'core:gate_visitors' %}" class="mt-4 space-y-4">
         {% csrf_token %}
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div class="sm:col-span-2">
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Student Being Visited (Optional Lookup)</label>
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Student Being Visited (Optional Lookup)</label>
             <input type="hidden" name="student_id" :value="selectedStudentId">
             <div x-show="!selectedStudentId" class="relative">
               <input type="text"
@@ -290,71 +290,74 @@
                      hx-get="{% url 'core:student_search' %}?mode=visitor"
                      hx-trigger="input changed delay:250ms"
                      hx-target="#visitor-student-search-results"
-                     class="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500">
+                     class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
               <div id="visitor-student-search-results"></div>
             </div>
-            <div x-show="selectedStudentId" x-cloak class="flex items-center justify-between gap-2 px-3 py-2 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-lg text-xs">
-              <span class="font-semibold text-emerald-800 dark:text-emerald-200" x-text="selectedStudentLabel"></span>
-              <button type="button" @click="clearVisitorStudent()" class="text-[11px] font-semibold text-rose-600 hover:text-rose-700">Remove</button>
+            <div x-show="selectedStudentId" x-cloak class="flex items-center justify-between gap-2 px-3.5 py-2.5 bg-emerald-950/40 border border-emerald-800/80 rounded-xl text-xs">
+              <span class="font-semibold text-emerald-300" x-text="selectedStudentLabel"></span>
+              <button type="button" @click="clearVisitorStudent()" class="text-xs font-semibold text-rose-400 hover:text-rose-300">Remove</button>
             </div>
           </div>
 
           <div class="sm:col-span-2">
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Visitor Full Name *</label>
-            <input type="text" name="visitor_name" x-model="visitorName" required placeholder="e.g. Kwame Mensah" class="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500">
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Visitor Full Name <span class="text-rose-400">*</span></label>
+            <input type="text" name="visitor_name" x-model="visitorName" required placeholder="e.g. Kwame Mensah" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Phone Number *</label>
-            <input type="tel" name="visitor_phone" x-model="visitorPhone" required placeholder="e.g. 0244123456" class="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500">
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Phone Number <span class="text-rose-400">*</span></label>
+            <input type="tel" name="visitor_phone" x-model="visitorPhone" required placeholder="e.g. 0244123456" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Ghana Card / ID #</label>
-            <input type="text" name="visitor_id_number" placeholder="GHA-123456789-0" class="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500">
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Ghana Card / ID #</label>
+            <input type="text" name="visitor_id_number" placeholder="GHA-123456789-0" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Relationship</label>
-            <select name="relationship" x-model="relationship" class="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500">
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Relationship</label>
+            <select name="relationship" x-model="relationship" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
               {% for val, label in relationships %}
-              <option value="{{ val }}" {% if val == 'Parent/Guardian' %}selected{% endif %}>{{ label }}</option>
+              <option value="{{ val }}" {% if val == 'Parent/Guardian' %}selected{% endif %} class="bg-slate-900 text-white">{{ label }}</option>
               {% endfor %}
             </select>
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Visitor Badge / Tag #</label>
-            <input type="text" name="badge_number" placeholder="e.g. TAG-08" class="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500">
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Visitor Badge / Tag #</label>
+            <input type="text" name="badge_number" placeholder="e.g. TAG-08" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div class="sm:col-span-2">
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Purpose of Visit *</label>
-            <input type="text" name="purpose" required placeholder="e.g. Visiting Day / Provision drop-off / Meeting Housemaster" class="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500">
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Purpose of Visit <span class="text-rose-400">*</span></label>
+            <input type="text" name="purpose" required placeholder="e.g. Visiting Day / Provision drop-off / Meeting Housemaster" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Host Staff / Department</label>
-            <input type="text" name="host_name" placeholder="e.g. Senior Housemaster / Bursar" class="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500">
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Host Staff / Department</label>
+            <input type="text" name="host_name" placeholder="e.g. Senior Housemaster / Bursar" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Gate Station</label>
-            <input type="text" name="gate_station" value="Main Gate" class="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500">
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Gate Station</label>
+            <input type="text" name="gate_station" value="Main Gate" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div class="sm:col-span-2">
-            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Notes / Additional Details</label>
-            <textarea name="notes" rows="2" placeholder="Vehicle reg #, item description, remarks..." class="w-full text-xs px-3 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500"></textarea>
+            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Notes / Additional Details</label>
+            <textarea name="notes" rows="2" placeholder="Vehicle reg #, item description, remarks..." class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition"></textarea>
           </div>
         </div>
 
-        <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
-          <button type="button" @click="showCheckinModal = false" class="px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-300 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 rounded-lg transition">
+        <div class="flex items-center justify-end gap-2.5 pt-4 mt-2 border-t border-slate-800">
+          <button type="button" @click="showCheckinModal = false" class="px-4 py-2 text-xs font-medium text-slate-300 hover:text-white bg-slate-800/60 hover:bg-slate-800 border border-slate-700/80 rounded-xl transition">
             Cancel
           </button>
-          <button type="submit" class="px-4 py-2 text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition shadow-xs">
-            Confirm Check-In
+          <button type="submit" class="px-4 py-2 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-600 rounded-xl transition shadow-sm border border-emerald-600/50 inline-flex items-center gap-1.5">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+            </svg>
+            <span>Confirm Check-In</span>
           </button>
         </div>
       </form>

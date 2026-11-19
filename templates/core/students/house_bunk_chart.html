@@ -31,7 +31,7 @@
         <label for="chart-dorm-filter" class="text-xs font-medium text-slate-600 dark:text-slate-300">Dormitory:</label>
         <select id="chart-dorm-filter"
                 name="dormitory"
-                onchange="this.form.submit()"
+                @change="$el.form.submit()"
                 class="min-h-9 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
           <option value="">All Dormitories</option>
           {% for d in dormitories %}

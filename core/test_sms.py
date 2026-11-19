@@ -602,7 +602,7 @@ class ExeatSMSTests(TestCase):
             defaults={"role": StaffRole.SENIOR_HOUSEMASTER},
         )
 
-        with self.assertRaisesMessage(PermissionDenied, "Headmaster account"):
+        with self.assertRaisesMessage(PermissionDenied, "Only an ADMIN account may manage group SMS"):
             create_group_sms_campaign(
                 actor=senior,
                 scope=GroupSMSCampaign.Scope.ALL_BOARDERS,

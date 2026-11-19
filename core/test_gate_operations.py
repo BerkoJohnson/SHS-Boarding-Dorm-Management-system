@@ -251,6 +251,29 @@ class GateOperationsTests(TestCase):
             ).exists()
         )
 
+    def test_gate_verify_pass_displays_guardian_consent_status(self):
+        now = timezone.now()
+        consented_exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.TOWN,
+            expected_departure=now + timezone.timedelta(minutes=20),
+            expected_return=now + timezone.timedelta(hours=3),
+            destination="Town",
+            reason="Family visit",
+            status=Exeat.Status.APPROVED,
+            approved_by=self.housemaster,
+            guardian_decision=Exeat.GuardianDecision.APPROVED,
+            guardian_decision_channel=Exeat.GuardianDecisionChannel.PHONE_CALL,
+        )
+        self.client.force_login(self.user_gate)
+
+        response = self.client.get(
+            f"/operations/gate/verify/?q={consented_exeat.exeat_number}"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Guardian consented (Phone)")
+
     def test_find_student_shows_basic_info_and_blocks_exeat_actions(self):
         """Find Student page provides basic school info and housemaster contact, view-only."""
         self.client.force_login(self.user_gate)

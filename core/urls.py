@@ -40,6 +40,11 @@ urlpatterns = [
         name="exeat_record_guardian_decision",
     ),
     path(
+        "exeats/<uuid:pk>/reissue-guardian-link/",
+        views.exeat_reissue_guardian_link_view,
+        name="exeat_reissue_guardian_link",
+    ),
+    path(
         "exeats/<uuid:pk>/confirmation/",
         views.exeat_confirmation_view,
         name="exeat_confirmation",

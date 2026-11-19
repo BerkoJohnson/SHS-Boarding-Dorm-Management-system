@@ -115,10 +115,22 @@ class ExeatLifecyclePersistenceTests(TestCase):
             start_date=self.term.start_date,
             end_date=self.term.end_date,
         )
+        category, _ = ExeatCategory.objects.get_or_create(
+            code="medical",
+            defaults={
+                "name": "Medical",
+                "legacy_exeat_type": "Medical",
+                "allows_restricted_override": True,
+                "required_confirmation_roles": ["medical"],
+                "maximum_duration_hours": 72,
+                "guardian_consent_required": True,
+                "is_active": True,
+            },
+        )
         self.exeat = Exeat.objects.create(
             student=self.student,
             academic_term=self.term,
-            category=ExeatCategory.objects.get(code="medical"),
+            category=category,
             exeat_type=Exeat.ExeatType.MEDICAL,
             reason="Medical appointment",
             destination="Regional Hospital",

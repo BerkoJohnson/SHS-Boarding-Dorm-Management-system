@@ -13,6 +13,7 @@ import uuid
 from urllib.parse import urlparse
 
 from django.conf import settings
+from django.core.cache import cache
 from django.core.exceptions import DisallowedHost, ValidationError
 from django.http import Http404, JsonResponse
 from django.middleware.csrf import CsrfViewMiddleware
@@ -20,7 +21,29 @@ from django.urls import set_urlconf
 from django_pgschemas.routing.info import DomainInfo
 from django_pgschemas.schema import activate, activate_public
 
-from .models import Domain, normalize_domain
+from schoolsystem.cache import cache_set_on_commit
+
+from .models import Domain, Tenant, normalize_domain
+
+DOMAIN_CACHE_TTL_SECONDS = 300
+
+
+def domain_cache_key(host: str) -> str:
+    """Return the cross-tenant platform cache key for a verified hostname."""
+    return f"platform:domain:{host}"
+
+
+def _tenant_from_cache_payload(payload: dict) -> Tenant:
+    tenant = Tenant(
+        id=payload["id"],
+        schema_name=payload["schema_name"],
+        name=payload["name"],
+        is_active=payload["is_active"],
+        created_at=payload.get("created_at"),
+    )
+    tenant._state.adding = False
+    tenant._state.db = "default"
+    return tenant
 
 logger = logging.getLogger(__name__)
 
@@ -148,29 +171,46 @@ class VerifiedDomainRoutingMiddleware:
                 set_urlconf(None)
             return response
 
-        domain = (
-            Domain.objects.select_related("tenant")
-            .filter(
-                domain=host,
-                folder="",
-                is_verified=True,
-                tenant__is_active=True,
-            )
-            .first()
-        )
-        if domain is None:
-            if is_api:
-                return _api_error(
-                    request,
-                    code="tenant_not_found",
-                    message="No active school is configured for this hostname.",
-                    status=404,
+        cache_key = domain_cache_key(host)
+        cached_payload = cache.get(cache_key)
+        if isinstance(cached_payload, dict) and cached_payload.get("is_active"):
+            tenant = _tenant_from_cache_payload(cached_payload)
+        else:
+            domain = (
+                Domain.objects.select_related("tenant")
+                .filter(
+                    domain=host,
+                    folder="",
+                    is_verified=True,
+                    tenant__is_active=True,
                 )
-            raise Http404(
-                "No active school is configured for this hostname."
+                .first()
             )
+            if domain is None:
+                if is_api:
+                    return _api_error(
+                        request,
+                        code="tenant_not_found",
+                        message="No active school is configured for this hostname.",
+                        status=404,
+                    )
+                raise Http404(
+                    "No active school is configured for this hostname."
+                )
 
-        tenant = domain.tenant
+            tenant = domain.tenant
+            if isinstance(tenant, Tenant) and tenant.pk is not None:
+                cache_set_on_commit(
+                    cache_key,
+                    {
+                        "id": tenant.pk,
+                        "schema_name": tenant.schema_name,
+                        "name": tenant.name,
+                        "is_active": tenant.is_active,
+                        "created_at": tenant.created_at,
+                    },
+                    timeout=DOMAIN_CACHE_TTL_SECONDS,
+                )
         tenant.routing = DomainInfo(domain=host)
         request.tenant = tenant
         request.urlconf = settings.TENANTS["default"]["URLCONF"]

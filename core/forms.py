@@ -375,17 +375,21 @@ class ExeatRequestForm(forms.ModelForm):
         window_end = getattr(settings, "EXEAT_ALLOWED_END_HOUR", 18)
         window_label = exeat_window_label()
         self.fields["expected_departure"].help_text = (
-            f"Departure must be within {window_label} school time."
+            f"Departure must be within {window_label} school time (emergency and medical passes may be drafted outside this window for emergency review)."
         )
         self.fields["expected_return"].help_text = (
             f"Return must also be within {window_label} school time."
         )
 
         # Default to a valid departure and return in the school's local time.
+        # Add a 15-minute buffer so normal form entry does not push the default
+        # departure into the past and skip generating the guardian consent link.
         zone = exeat_timezone()
         now = timezone.localtime(timezone.now(), zone)
         if not self.initial.get("expected_departure"):
-            departure = now.replace(second=0, microsecond=0)
+            departure = (now + timezone.timedelta(minutes=15)).replace(
+                second=0, microsecond=0
+            )
             if not window_start <= departure.hour < window_end:
                 if departure.hour >= window_end:
                     departure += timezone.timedelta(days=1)
@@ -709,25 +713,25 @@ class DisciplinaryRecordForm(forms.ModelForm):
             "offense": forms.TextInput(
                 attrs={
                     "placeholder": "e.g. Overstayed Exeat, Sneaking to Town, Missing Roll Call, Bullying",
-                    "class": "w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-slate-50/80 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-500 text-slate-800 placeholder-slate-400 transition",
+                    "class": "w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-700/80 bg-[#0f172a]/60 focus:bg-[#0f172a] focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 text-white placeholder-slate-500 transition",
                 }
             ),
             "severity": forms.Select(
                 attrs={
-                    "class": "w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-slate-50/80 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-500 font-medium text-slate-800 transition"
+                    "class": "w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-700/80 bg-[#0f172a]/60 focus:bg-[#0f172a] focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 font-medium text-white transition",
                 }
             ),
             "action_taken": forms.TextInput(
                 attrs={
                     "placeholder": "e.g. Gating for 1 weekend, campus grounds work, warning letter, suspension referral",
-                    "class": "w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-slate-50/80 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-500 text-slate-800 placeholder-slate-400 transition",
+                    "class": "w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-700/80 bg-[#0f172a]/60 focus:bg-[#0f172a] focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 text-white placeholder-slate-500 transition",
                 }
             ),
             "description": forms.Textarea(
                 attrs={
                     "rows": 3,
                     "placeholder": "Provide specific details regarding the incident, time/location observed, and any witness statements...",
-                    "class": "w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-slate-50/80 focus:bg-white focus:outline-none focus:ring-1 focus:ring-brand-500 text-slate-800 placeholder-slate-400 transition",
+                    "class": "w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-700/80 bg-[#0f172a]/60 focus:bg-[#0f172a] focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 text-white placeholder-slate-500 transition",
                 }
             ),
         }
@@ -940,19 +944,18 @@ class StudentRegistrationForm(forms.ModelForm):
         )
         bed_choices = [("", "Select a bed")]
         if selected_room is not None:
-            other_boarders = Student.objects.filter(
+            other_boarders_qs = Student.objects.filter(
                 room=selected_room,
                 residency=Student.ResidencyStatus.BOARDING,
             ).exclude(status=Student.EnrollmentStatus.COMPLETED)
             if self.instance.pk:
-                other_boarders = other_boarders.exclude(pk=self.instance.pk)
-            occupied_beds = set(
-                other_boarders.exclude(bed_number__isnull=True).values_list(
-                    "bed_number", flat=True
-                )
+                other_boarders_qs = other_boarders_qs.exclude(pk=self.instance.pk)
+            boarder_bed_numbers = list(
+                other_boarders_qs.values_list("bed_number", flat=True)
             )
+            occupied_beds = {num for num in boarder_bed_numbers if num is not None}
             places_available = max(
-                selected_room.capacity - other_boarders.count(), 0
+                selected_room.capacity - len(boarder_bed_numbers), 0
             )
             free_beds = [
                 number
@@ -1334,19 +1337,18 @@ class HouseBoardingAssignmentForm(forms.ModelForm):
         selected_room = rooms.filter(pk=selected_room_id).first()
         bed_choices = [("", "Select a bed")]
         if selected_room is not None:
-            other_boarders = Student.objects.filter(
+            other_boarders_qs = Student.objects.filter(
                 room=selected_room,
                 residency=Student.ResidencyStatus.BOARDING,
             ).exclude(status=Student.EnrollmentStatus.COMPLETED)
             if self.instance.pk:
-                other_boarders = other_boarders.exclude(pk=self.instance.pk)
-            occupied_beds = set(
-                other_boarders.exclude(bed_number__isnull=True).values_list(
-                    "bed_number", flat=True
-                )
+                other_boarders_qs = other_boarders_qs.exclude(pk=self.instance.pk)
+            boarder_bed_numbers = list(
+                other_boarders_qs.values_list("bed_number", flat=True)
             )
+            occupied_beds = {num for num in boarder_bed_numbers if num is not None}
             places_available = max(
-                selected_room.capacity - other_boarders.count(), 0
+                selected_room.capacity - len(boarder_bed_numbers), 0
             )
             free_beds = [
                 number
@@ -1571,7 +1573,7 @@ class StudentRosterUploadForm(forms.Form):
 # ---------------------------------------------------------------------------
 
 _INPUT_CLASS = (
-    "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm "
+    "w-full rounded-lg border border-slate-300 dark:border-slate-700 dark:bg-slate-900/60 dark:text-white px-3 py-2 text-sm "
     "focus:outline-none focus:ring-2 focus:ring-brand-500"
 )
 _TEXTAREA_CLASS = _INPUT_CLASS

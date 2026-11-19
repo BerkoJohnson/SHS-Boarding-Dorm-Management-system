@@ -290,7 +290,7 @@
           <label for="academic-year-select" class="text-xs text-slate-500 dark:text-slate-400 font-medium whitespace-nowrap">Academic Year:</label>
           <select id="academic-year-select"
                   name="academic_year"
-                  onchange="this.form.submit()"
+                  @change="$el.form.submit()"
                   class="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 py-1.5 pl-2.5 pr-8 text-xs font-semibold text-slate-700 dark:text-slate-200 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100 dark:focus:ring-brand-900/40 shadow-2xs">
             {% for yr in academic_years %}
               <option value="{{ yr.pk }}" {% if selected_academic_year and selected_academic_year.pk == yr.pk %}selected{% endif %}>

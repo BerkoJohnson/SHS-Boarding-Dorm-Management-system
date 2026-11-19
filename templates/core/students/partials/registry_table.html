@@ -22,7 +22,7 @@
         <td class="px-4 py-3">
           <div class="flex items-center gap-2.5">
             {% if student.photo %}
-            <img src="{% url 'core:student_photo' student.pk %}" alt="" class="h-10 w-8 shrink-0 rounded border border-slate-200 object-cover">
+            <img src="{% url 'core:student_photo' student.pk %}?size=thumb" alt="" loading="lazy" decoding="async" class="h-10 w-8 shrink-0 rounded border border-slate-200 object-cover">
             {% else %}
             <span class="flex h-10 w-8 shrink-0 items-center justify-center rounded bg-slate-100 text-xs font-bold text-slate-500">{{ student.full_name|slice:":1" }}</span>
             {% endif %}

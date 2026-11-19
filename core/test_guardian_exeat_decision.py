@@ -29,6 +29,8 @@ from core.models import (
     AcademicTerm,
     AuditEvent,
     Exeat,
+    ExeatCategory,
+    ExeatReview,
     Guardian,
     SMSConfiguration,
     SMSDelivery,
@@ -36,13 +38,22 @@ from core.models import (
     StaffRole,
 )
 from core.services.guardian_decisions import (
+    LINK_ANSWERED,
     GuardianDecisionError,
+    decision_link_status,
     issue_decision_link,
     issue_decision_link_for_request,
     record_guardian_decision,
+    record_guardian_phone_decision,
+    reissue_guardian_decision_link,
     resolve_decision_link,
 )
-from core.services.exeat_workflow import approve_with_override, cancel_exeat
+from core.services.exeat_workflow import (
+    approve_exeat,
+    approve_with_override,
+    cancel_exeat,
+    reschedule_exeat,
+)
 from core.services.sms import (
     enqueue_exeat_event_sms,
     enqueue_secondary_guardian_fallback,
@@ -155,7 +166,8 @@ class GuardianDecisionLinkTests(TestCase):
         self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.REJECTED)
         self.assertIsNotNone(exeat.guardian_decided_at)
         self.assertEqual(exeat.guardian_decision_phone, "+233200000222")
-        self.assertEqual(exeat.guardian_decision_token_hash, "")
+        self.assertNotEqual(exeat.guardian_decision_token_hash, "")
+        self.assertEqual(decision_link_status(link.token), LINK_ANSWERED)
         self.assertIsNone(resolve_decision_link(link.token))
 
     def test_a_second_decision_on_the_same_exeat_is_rejected(self):
@@ -259,14 +271,15 @@ class GuardianDecisionPageTests(TestCase):
         self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.REJECTED)
         self.assertEqual(exeat.guardian_decision_phone, "+233200000222")
 
-    def test_using_the_link_twice_does_not_reveal_its_answered_state(self):
+    def test_using_the_link_twice_reports_already_answered_and_blocks_replay(self):
         exeat, link = self._link()
         self.client.post(self._page(link), {"decision": "approved"})
 
         response = self.client.post(
             self._page(link), {"decision": "rejected"}
         )
-        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.status_code, 410)
+        self.assertContains(response, "already been answered", status_code=410)
         exeat.refresh_from_db()
         self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.APPROVED)
 
@@ -324,7 +337,8 @@ class GuardianDecisionPageTests(TestCase):
         self.assertEqual(response.status_code, 200)
         exeat.refresh_from_db()
         self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.APPROVED)
-        self.assertEqual(exeat.guardian_decision_token_hash, "")
+        self.assertIsNone(resolve_decision_link(link.token))
+        self.assertEqual(decision_link_status(link.token), LINK_ANSWERED)
 
 
 # Production tenancy runs with ALLOWED_HOSTS = ["*"] and validates the host
@@ -404,7 +418,7 @@ class GuardianDecisionMessageTests(TestCase):
         self.assertNotIn(link.url, alternate_message)
         self.assertIn("Please ask the primary guardian", alternate_message)
 
-    def test_secondary_guardian_fallback_does_not_receive_primary_link(self):
+    def test_secondary_guardian_fallback_carries_link_while_pass_is_pending_unanswered(self):
         secondary = Guardian.objects.create(
             full_name="Secondary Guardian",
             phone_number="+233200000224",
@@ -421,8 +435,28 @@ class GuardianDecisionMessageTests(TestCase):
         fallback = enqueue_secondary_guardian_fallback(primary_delivery)
 
         self.assertIsNotNone(fallback)
+        self.assertIn(link.url, fallback.message)
+
+    def test_secondary_guardian_fallback_omits_link_when_pass_already_answered(self):
+        secondary = Guardian.objects.create(
+            full_name="Secondary Guardian 2",
+            phone_number="+233200000225",
+        )
+        self.student.secondary_guardian = secondary
+        self.student.save(update_fields=["secondary_guardian"])
+        exeat = self._exeat()
+        link = issue_decision_link_for_request(exeat, self._request())
+        enqueue_exeat_event_sms(
+            exeat, SMSDelivery.EventType.REQUESTED, decision_link=link.url
+        )
+        record_guardian_decision(exeat, Exeat.GuardianDecision.APPROVED)
+        primary_delivery = SMSDelivery.objects.get(phone_number="+233200000222")
+
+        fallback = enqueue_secondary_guardian_fallback(primary_delivery)
+
+        self.assertIsNotNone(fallback)
         self.assertNotIn(link.url, fallback.message)
-        self.assertIn("Please ask the primary guardian", fallback.message)
+        self.assertIn("Please ask the primary guardian or contact the school", fallback.message)
 
     def test_the_housemaster_copy_does_not_carry_the_link(self):
         exeat = self._exeat()
@@ -544,9 +578,17 @@ class GuardianDecisionCreateTests(TestCase):
             guardian=self.guardian,
         )
         self.hm = create_staff("hm", role=StaffRole.HOUSEMASTER, house=self.house)
+        self.category, _ = ExeatCategory.objects.get_or_create(
+            code="town",
+            defaults={
+                "name": "Town Leave",
+                "legacy_exeat_type": Exeat.ExeatType.TOWN,
+                "is_active": True,
+            },
+        )
 
     def test_creating_a_request_queues_a_guardian_link_on_the_school_host(self):
-        now = timezone.now()
+        now = timezone.now().replace(hour=10, minute=0, second=0, microsecond=0)
         payload = {
             "student_id": str(self.student.pk),
             "exeat_type": Exeat.ExeatType.TOWN,
@@ -575,15 +617,18 @@ class GuardianDecisionCreateTests(TestCase):
         self.assertEqual(resolve_decision_link(token_in_link).pk, exeat.pk)
 
     def test_web_create_warns_about_domain_when_no_public_origin(self):
-        now = timezone.now()
+        departure = (timezone.now() + timedelta(days=1)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+        expected_return = departure.replace(hour=14)
         self.client.force_login(self.hm)
         response = self.client.post(
             "/exeats/new/",
             data={
                 "student": str(self.student.pk),
                 "exeat_type": Exeat.ExeatType.TOWN,
-                "expected_departure": (now + timedelta(hours=2)).strftime("%Y-%m-%dT%H:%M"),
-                "expected_return": (now + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M"),
+                "expected_departure": departure.strftime("%Y-%m-%dT%H:%M"),
+                "expected_return": expected_return.strftime("%Y-%m-%dT%H:%M"),
                 "destination": "Cape Coast",
                 "reason": "Dental appointment",
             },
@@ -596,15 +641,18 @@ class GuardianDecisionCreateTests(TestCase):
         self.assertIn("verified public HTTPS school domain", messages_text)
 
     def test_web_create_warns_about_past_departure_when_origin_is_valid(self):
-        now = timezone.now()
+        past_departure = (timezone.now() - timedelta(days=1)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+        past_return = past_departure.replace(hour=14)
         self.client.force_login(self.hm)
         response = self.client.post(
             "/exeats/new/",
             data={
                 "student": str(self.student.pk),
                 "exeat_type": Exeat.ExeatType.TOWN,
-                "expected_departure": (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M"),
-                "expected_return": (now + timedelta(hours=4)).strftime("%Y-%m-%dT%H:%M"),
+                "expected_departure": past_departure.strftime("%Y-%m-%dT%H:%M"),
+                "expected_return": past_return.strftime("%Y-%m-%dT%H:%M"),
                 "destination": "Cape Coast",
                 "reason": "Dental appointment",
             },
@@ -905,7 +953,7 @@ class GuardianDecisionStaffVisibilityTests(_AnsweredRequest, TestCase):
 
         response = self.client.get("/exeats/pending-approvals/")
 
-        self.assertContains(response, "Awaiting guardian answer")
+        self.assertContains(response, "Awaiting online consent link")
 
     def test_the_exeat_page_shows_the_guardians_answer(self):
         exeat = self._answered(Exeat.GuardianDecision.REJECTED)
@@ -958,6 +1006,26 @@ class GuardianDecisionStaffVisibilityTests(_AnsweredRequest, TestCase):
         response = self.client.get(reverse("core:exeat_review", args=[exeat.pk]))
 
         self.assertContains(response, "Guardian declined consent")
+
+    def test_the_exeat_register_table_shows_guardian_consent_and_inline_reject_remarks(self):
+        exeat = self._answered(Exeat.GuardianDecision.REJECTED)
+        self.client.force_login(self.hm)
+
+        response = self.client.get(reverse("core:exeat_list"))
+
+        self.assertContains(response, "Guardian declined consent")
+        self.assertContains(response, 'name="approval_remarks"')
+        self.assertContains(response, "Confirm Reject")
+
+        reject_response = self.client.post(
+            reverse("core:exeat_action", args=[exeat.pk, "reject"]),
+            {"approval_remarks": "Declined by guardian."},
+            HTTP_REFERER=reverse("core:exeat_list"),
+        )
+        self.assertEqual(reject_response.status_code, 302)
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.REJECTED)
+        self.assertEqual(exeat.approval_remarks, "Declined by guardian.")
 
 
 class GuardianDecisionBellTests(_AnsweredRequest, TestCase):
@@ -1025,6 +1093,9 @@ class GuardianDecisionBellTests(_AnsweredRequest, TestCase):
         notification = StaffNotification.objects.get(user=self.hm)
         notification.read_at = timezone.now()
         notification.save(update_fields=["read_at"])
+        from core.context_processors import invalidate_header_context_cache
+
+        invalidate_header_context_cache(self.hm)
 
         context = self._bell(self.hm)
 
@@ -1033,3 +1104,325 @@ class GuardianDecisionBellTests(_AnsweredRequest, TestCase):
             [item["title"] for item in context["notifications"]],
         )
         self.assertLess(context["notification_count"], before)
+
+
+class GuardianConsentPhase2WorkflowTests(_AnsweredRequest, TestCase):
+    """Phase 2: Enforce category consent, audited decision update, reissuance, and reschedule."""
+
+    def setUp(self):
+        super().setUp()
+        self.category, _ = ExeatCategory.objects.get_or_create(
+            code="medical",
+            defaults={
+                "name": "Medical",
+                "legacy_exeat_type": "Medical",
+                "allows_restricted_override": True,
+                "guardian_consent_required": True,
+                "is_active": True,
+            },
+        )
+        if not self.category.guardian_consent_required:
+            self.category.guardian_consent_required = True
+            self.category.save(update_fields=["guardian_consent_required"])
+
+    def test_category_guardian_consent_required_blocks_ordinary_single_approval(self):
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            category=self.category,
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            reason="Hospital checkup",
+            destination="Hospital",
+            expected_departure=now + timedelta(hours=2),
+            expected_return=now + timedelta(hours=6),
+            status=Exeat.Status.PENDING,
+        )
+
+        with self.assertRaises(ValueError) as ctx:
+            approve_exeat(exeat, actor=self.hm)
+        self.assertIn("Guardian consent is required", str(ctx.exception))
+
+        # Through web action view
+        self.client.force_login(self.hm)
+        response = self.client.post(
+            reverse("core:exeat_action", args=[exeat.pk, "approve"]),
+            follow=True,
+        )
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.PENDING)
+
+    def test_category_guardian_consent_required_blocks_bulk_approval(self):
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            category=self.category,
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            reason="Hospital checkup",
+            destination="Hospital",
+            expected_departure=now + timedelta(hours=2),
+            expected_return=now + timedelta(hours=6),
+            status=Exeat.Status.PENDING,
+        )
+        self.client.force_login(self.admin)
+        response = self.client.post(
+            reverse("core:exeat_bulk_approve"),
+            {"exeat_ids": [str(exeat.pk)]},
+            follow=True,
+        )
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.PENDING)
+        messages_text = " ".join(str(m) for m in response.context["messages"])
+        self.assertIn("require guardian consent before approval", messages_text)
+
+    def test_category_guardian_consent_required_allows_emergency_override(self):
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            category=self.category,
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            reason="Acute pain referral",
+            destination="Emergency Ward",
+            expected_departure=now + timedelta(hours=1),
+            expected_return=now + timedelta(hours=5),
+            status=Exeat.Status.PENDING,
+        )
+        approved, review = approve_with_override(
+            exeat, actor=self.admin, reason="Immediate acute treatment needed."
+        )
+        self.assertEqual(approved.status, Exeat.Status.APPROVED)
+        self.assertTrue(approved.is_emergency_override)
+        self.assertIsInstance(review, ExeatReview)
+
+    def test_updating_existing_guardian_decision_restricted_to_admin_with_notes(self):
+        exeat = self._answered(Exeat.GuardianDecision.APPROVED)
+
+        # 1. Housemaster cannot update
+        with self.assertRaises(GuardianDecisionError) as ctx:
+            record_guardian_phone_decision(
+                exeat,
+                Exeat.GuardianDecision.REJECTED,
+                actor=self.hm,
+                notes="Mother revoked consent verbally.",
+                allow_update=True,
+            )
+        self.assertIn("Only an Administrator or Senior Housemaster", str(ctx.exception))
+
+        # 2. Admin cannot update without notes
+        with self.assertRaises(GuardianDecisionError) as ctx:
+            record_guardian_phone_decision(
+                exeat,
+                Exeat.GuardianDecision.REJECTED,
+                actor=self.admin,
+                notes="   ",
+                allow_update=True,
+            )
+        self.assertIn("Provide call notes explaining why", str(ctx.exception))
+
+        # 3. Admin updates with notes
+        updated = record_guardian_phone_decision(
+            exeat,
+            Exeat.GuardianDecision.REJECTED,
+            actor=self.admin,
+            notes="Mother phoned back: travel plans cancelled.",
+            allow_update=True,
+        )
+        self.assertEqual(updated.guardian_decision, Exeat.GuardianDecision.REJECTED)
+        audit = AuditEvent.objects.filter(
+            action=AuditEvent.Action.GUARDIAN_DECISION_RECORDED,
+            target_id=str(exeat.pk),
+        ).latest("created_at")
+        self.assertTrue(audit.metadata.get("updated_existing"))
+        self.assertEqual(audit.metadata.get("previous_decision"), Exeat.GuardianDecision.APPROVED)
+        self.assertEqual(audit.before.get("decision"), Exeat.GuardianDecision.APPROVED)
+
+    @override_settings(SMS_ENABLED=True, ALLOWED_HOSTS=["unity.example.gh", "testserver", "localhost"])
+    def test_reissue_guardian_decision_link_queues_sms_with_unique_dedupe_key(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.TOWN,
+            reason="Shopping",
+            destination="Town",
+            expected_departure=now + timedelta(hours=3),
+            expected_return=now + timedelta(hours=6),
+            status=Exeat.Status.PENDING,
+        )
+        issue_decision_link(exeat, origin="http://testserver")
+        initial_hash = exeat.guardian_decision_token_hash
+
+        # Initial request SMS
+        enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.REQUESTED)
+        initial_count = SMSDelivery.objects.filter(
+            exeat=exeat, event_type=SMSDelivery.EventType.REQUESTED
+        ).count()
+
+        # Reissue link via web view
+        self.client.force_login(self.hm)
+        response = self.client.post(
+            reverse("core:exeat_reissue_guardian_link", args=[exeat.pk]),
+            HTTP_HOST="unity.example.gh",
+            secure=True,
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        exeat.refresh_from_db()
+        self.assertNotEqual(exeat.guardian_decision_token_hash, initial_hash)
+
+        reissued_count = SMSDelivery.objects.filter(
+            exeat=exeat, event_type=SMSDelivery.EventType.REQUESTED
+        ).count()
+        self.assertGreater(reissued_count, initial_count)
+
+    def test_reschedule_pending_exeat_refreshes_token_expiry_and_logs_audit(self):
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.TOWN,
+            reason="Family event",
+            destination="Home",
+            expected_departure=now + timedelta(hours=2),
+            expected_return=now + timedelta(hours=6),
+            status=Exeat.Status.PENDING,
+        )
+        issue_decision_link(exeat, origin="http://testserver")
+        old_expiry = exeat.guardian_decision_expires_at
+
+        new_departure = now + timedelta(hours=10)
+        new_return = now + timedelta(hours=15)
+        reschedule_exeat(
+            exeat,
+            new_departure=new_departure,
+            new_return=new_return,
+            reason="Bus schedule delayed",
+            actor=self.hm,
+        )
+        exeat.refresh_from_db()
+        self.assertGreater(exeat.guardian_decision_expires_at, old_expiry)
+        audit = AuditEvent.objects.filter(
+            action=AuditEvent.Action.EXEAT_RESCHEDULED, target_id=str(exeat.pk)
+        ).latest("created_at")
+        self.assertTrue(audit.metadata.get("guardian_link_expiry_refreshed"))
+
+    def test_cancel_approved_pass_before_departure_allows_cancellation(self):
+        exeat = self._answered(Exeat.GuardianDecision.APPROVED)
+        approve_exeat(exeat, actor=self.hm)
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.APPROVED)
+
+        self.client.force_login(self.hm)
+        response = self.client.post(
+            reverse("core:exeat_action", args=[exeat.pk, "cancel"]),
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.CANCELLED)
+
+
+class GuardianConsentPhase3WorkflowTests(_AnsweredRequest, TestCase):
+    """Phase 3: SMS delivery transparency, fallback link delivery, and cancellation SMS."""
+
+    @override_settings(SMS_ENABLED=True)
+    def test_cancel_exeat_enqueues_cancelled_sms(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
+        exeat = self._answered(Exeat.GuardianDecision.APPROVED)
+        approve_exeat(exeat, actor=self.hm)
+        exeat.refresh_from_db()
+
+        cancel_exeat(exeat, actor=self.hm)
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.CANCELLED)
+
+        deliveries = SMSDelivery.objects.filter(
+            exeat=exeat,
+            event_type=SMSDelivery.EventType.CANCELLED,
+        )
+        self.assertTrue(deliveries.exists())
+        guardian_sms = deliveries.get(phone_number="+233200000222")
+        self.assertIn("cancelled", guardian_sms.message)
+        self.assertIn("remains on campus", guardian_sms.message)
+
+    def test_detail_view_shows_honest_sms_failure_state(self):
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.TOWN,
+            reason="Market",
+            destination="Town",
+            expected_departure=now + timedelta(hours=2),
+            expected_return=now + timedelta(hours=6),
+            status=Exeat.Status.PENDING,
+        )
+        issue_decision_link(exeat, origin="http://testserver")
+
+        # Record a failed delivery
+        SMSDelivery.objects.create(
+            exeat=exeat,
+            phone_number="+233200000222",
+            event_type=SMSDelivery.EventType.REQUESTED,
+            status=SMSDelivery.Status.FAILED,
+            last_error="Provider network error 503",
+            message="Test message",
+            dedupe_key=f"requested:{exeat.pk}:+233200000222:test",
+        )
+
+        self.client.force_login(self.hm)
+        response = self.client.get(reverse("core:exeat_detail", args=[exeat.pk]))
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn("Primary SMS to +233200000222 failed", content)
+        self.assertIn("Provider network error", content)
+        self.assertNotIn("Decision link sent to", content)
+
+    def test_detail_view_shows_secondary_guardian_fallback_trace(self):
+        now = timezone.now()
+        secondary = Guardian.objects.create(
+            full_name="Secondary Parent",
+            phone_number="+233200000888",
+        )
+        self.student.secondary_guardian = secondary
+        self.student.save(update_fields=["secondary_guardian"])
+
+        exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.TOWN,
+            reason="Doctor",
+            destination="Clinic",
+            expected_departure=now + timedelta(hours=2),
+            expected_return=now + timedelta(hours=6),
+            status=Exeat.Status.PENDING,
+        )
+        issue_decision_link(exeat, origin="http://testserver")
+
+        primary_failed = SMSDelivery.objects.create(
+            exeat=exeat,
+            phone_number="+233200000222",
+            event_type=SMSDelivery.EventType.REQUESTED,
+            status=SMSDelivery.Status.FAILED,
+            last_error="Unreachable",
+            message="Primary msg",
+            dedupe_key=f"requested:{exeat.pk}:+233200000222:fail",
+        )
+        SMSDelivery.objects.create(
+            exeat=exeat,
+            fallback_for=primary_failed,
+            phone_number="+233200000888",
+            event_type=SMSDelivery.EventType.REQUESTED,
+            status=SMSDelivery.Status.QUEUED,
+            message="Secondary fallback msg",
+            dedupe_key=f"fallback:{primary_failed.pk}",
+        )
+
+        self.client.force_login(self.hm)
+        response = self.client.get(reverse("core:exeat_detail", args=[exeat.pk]))
+        self.assertEqual(response.status_code, 200)
+        content = response.content.decode()
+        self.assertIn("Secondary guardian fallback (+233200000888)", content)

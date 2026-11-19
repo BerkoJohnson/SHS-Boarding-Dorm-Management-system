@@ -3,7 +3,7 @@
 from django.db.models import Q
 from django.utils import timezone
 
-from core.models import AcademicPeriod, ExeatConfirmation
+from core.models import AcademicPeriod, Exeat, ExeatConfirmation
 
 
 def ensure_required_confirmations(exeat):
@@ -176,6 +176,12 @@ def evaluate_exeat_policy(exeat):
         allowed = True
         reason = "The restricted-period exception is authorized with a recorded reason."
 
+    guardian_consent_required = bool(category and category.guardian_consent_required)
+    missing_guardian_consent = bool(
+        guardian_consent_required
+        and exeat.guardian_decision != Exeat.GuardianDecision.APPROVED
+    )
+
     result = {
         "allowed": allowed,
         "status": status,
@@ -184,5 +190,7 @@ def evaluate_exeat_policy(exeat):
         "required_confirmations": required_confirmations,
         "missing_confirmations": missing_confirmations,
         "category": category.code if category else None,
+        "guardian_consent_required": guardian_consent_required,
+        "missing_guardian_consent": missing_guardian_consent,
     }
     return result

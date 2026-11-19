@@ -61,8 +61,11 @@ from core.services.exeat_workflow import (
 )
 from core.services.guardian_decisions import (
     GUARDIAN_REJECTION_WARNING,
+    GuardianDecisionError,
+    guardian_decision_origin,
     guardian_rejected,
     issue_decision_link_for_request,
+    reissue_guardian_decision_link,
 )
 from core.services.exeat_policy import ensure_required_confirmations, evaluate_exeat_policy
 from core.services.exeat_times import in_allowed_exeat_window
@@ -318,6 +321,7 @@ def bulk_approve_exeats(request):
         "not_approvable": 0,
         "emergency_requires_individual_review": 0,
         "guardian_rejected": 0,
+        "missing_guardian_consent": 0,
         "outside_allowed_window": 0,
         "validation_failed": 0,
     }
@@ -327,7 +331,7 @@ def bulk_approve_exeats(request):
                 exeat = (
                     get_approvable_pending_for_user(request.api_user)
                     .select_for_update(of=("self",))
-                    .select_related("student", "student__house", "approved_by")
+                    .select_related("category", "student", "student__house", "approved_by")
                     .filter(pk=exeat_id)
                     .first()
                 )
@@ -340,6 +344,11 @@ def bulk_approve_exeats(request):
                     }
                 elif guardian_rejected(exeat):
                     result = {"exeat_id": exeat_id, "result": "guardian_rejected"}
+                elif evaluate_exeat_policy(exeat).get("missing_guardian_consent"):
+                    result = {
+                        "exeat_id": exeat_id,
+                        "result": "missing_guardian_consent",
+                    }
                 elif not exeat.is_emergency_override and not (
                     in_allowed_exeat_window(exeat.expected_departure)
                     and in_allowed_exeat_window(exeat.expected_return)
@@ -596,6 +605,11 @@ def approve_exeat(request, exeat_id):
             GUARDIAN_REJECTION_WARNING,
             code="guardian_rejected",
         )
+    if evaluate_exeat_policy(exeat).get("missing_guardian_consent"):
+        raise Conflict(
+            "Guardian consent is required for this exeat category before ordinary approval.",
+            code="missing_guardian_consent",
+        )
 
     remarks = str(payload.get("approval_remarks") or "").strip()
     policy_override_reason = str(payload.get("policy_override_reason") or "").strip()
@@ -776,6 +790,18 @@ def reschedule_exeat_view(request, exeat_id):
     except ValueError as error:
         raise Conflict(str(error), code="invalid_state")
     exeat.refresh_from_db()
+    if (
+        exeat.status == Exeat.Status.PENDING
+        and not exeat.guardian_decision
+        and not exeat.guardian_decision_token_hash
+        and guardian_decision_origin(request)
+    ):
+        try:
+            reissue_guardian_decision_link(exeat, request, actor=request.api_user)
+        except GuardianDecisionError:
+            pass
+        else:
+            exeat.refresh_from_db()
     return success(request, _detail_payload(exeat))
 
 

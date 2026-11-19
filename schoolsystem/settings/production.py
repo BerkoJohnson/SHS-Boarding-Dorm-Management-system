@@ -108,8 +108,8 @@ if not os.getenv("SERVER_EMAIL", "").strip():
 
 CSP_REPORT_ONLY_POLICY = (
     "default-src 'self'; "
-    "script-src 'self' 'nonce-{nonce}'; "
-    "style-src 'self' 'nonce-{nonce}'; "
+    "script-src 'self' 'unsafe-eval' 'nonce-{nonce}'; "
+    "style-src 'self' 'unsafe-inline' 'nonce-{nonce}'; "
     "img-src 'self' data: https:; "
     "font-src 'self' data:; "
     "connect-src 'self'; "

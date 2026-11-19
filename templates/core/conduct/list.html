@@ -272,14 +272,14 @@
          x-transition:leave="ease-in duration-150"
          x-transition:leave-start="opacity-100"
          x-transition:leave-end="opacity-0"
-         class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+         class="fixed inset-0 z-50 overflow-y-auto bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
         
         <div @click.outside="createModalOpen = false"
              x-show="createModalOpen"
              x-transition:enter="ease-out duration-200"
              x-transition:enter-start="opacity-0 scale-95"
              x-transition:enter-end="opacity-100 scale-100"
-             class="relative w-full max-w-xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+             class="relative w-full max-w-xl bg-[#131b2e] rounded-2xl shadow-2xl border border-slate-700/80 overflow-hidden text-left">
             <div id="incident-modal-content"
                  hx-get="{% url 'core:incident_create' %}?modal=1"
                  hx-trigger="intersect once"
@@ -313,7 +313,7 @@
          x-transition:leave-start="opacity-100"
          x-transition:leave-end="opacity-0"
          @click="detailOpen = false"
-         class="fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs"
+         class="fixed inset-0 z-40 bg-slate-950/85 backdrop-blur-md"
          aria-hidden="true"></div>
 
     <!-- Panel -->

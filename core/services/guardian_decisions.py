@@ -24,8 +24,15 @@ from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 
-from core.models import AuditEvent, Exeat, StaffNotification, UserProfile
-from core.services.sms import normalize_phone_number
+from core.models import (
+    AuditEvent,
+    Exeat,
+    SMSDelivery,
+    StaffNotification,
+    UserProfile,
+    get_user_profile,
+)
+from core.services.sms import enqueue_exeat_event_sms, normalize_phone_number
 
 logger = logging.getLogger(__name__)
 
@@ -229,7 +236,6 @@ def record_guardian_decision(exeat, decision, *, phone_number=None):
     exeat.guardian_decision = decision
     exeat.guardian_decided_at = timezone.now()
     exeat.guardian_decision_channel = Exeat.GuardianDecisionChannel.LINK
-    exeat.guardian_decision_token_hash = ""
     if phone_number:
         exeat.guardian_decision_phone = phone_number
     exeat.guardian_decision_expires_at = None
@@ -238,7 +244,6 @@ def record_guardian_decision(exeat, decision, *, phone_number=None):
             "guardian_decision",
             "guardian_decided_at",
             "guardian_decision_channel",
-            "guardian_decision_token_hash",
             "guardian_decision_phone",
             "guardian_decision_expires_at",
             "updated_at",
@@ -256,10 +261,13 @@ def record_guardian_phone_decision(
     actor,
     phone_number="",
     notes="",
+    allow_update=False,
 ):
     """
     Store guardian consent received verbally by phone call.
     Staff member (Housemaster/Admin) records this directly from the approvals or detail view.
+    When ``allow_update=True``, Administrators and Senior Housemasters may revise an
+    already-recorded decision on a still-pending request with mandatory call notes.
     """
     if decision not in Exeat.GuardianDecision.values:
         raise GuardianDecisionError("Choose consent or decline consent.")
@@ -268,13 +276,48 @@ def record_guardian_phone_decision(
         raise GuardianDecisionError(
             "This request has already been decided by the school."
         )
-    if exeat.guardian_decision:
-        raise GuardianDecisionError("This request has already been answered.")
+
+    cleaned_notes = (notes or "").strip()
+    is_update = bool(exeat.guardian_decision)
+    previous_snapshot = {}
+    if is_update:
+        if not allow_update:
+            raise GuardianDecisionError("This request has already been answered.")
+        actor_profile = get_user_profile(actor) if actor else None
+        can_override_answer = bool(
+            actor
+            and (
+                getattr(actor, "is_superuser", False)
+                or (
+                    actor_profile
+                    and (actor_profile.is_admin or actor_profile.is_senior_housemaster)
+                )
+            )
+        )
+        if not can_override_answer:
+            raise GuardianDecisionError(
+                "Only an Administrator or Senior Housemaster can update an existing guardian decision."
+            )
+        if not cleaned_notes:
+            raise GuardianDecisionError(
+                "Provide call notes explaining why the previous guardian answer is being updated."
+            )
+        previous_snapshot = {
+            "decision": exeat.guardian_decision,
+            "channel": exeat.guardian_decision_channel or None,
+            "decided_at": (
+                exeat.guardian_decided_at.isoformat()
+                if exeat.guardian_decided_at
+                else None
+            ),
+            "phone": exeat.guardian_decision_phone or "",
+            "notes": exeat.guardian_decision_notes or "",
+            "recorded_by": exeat.guardian_decision_recorded_by_name_snapshot or "",
+        }
 
     now = timezone.now()
     actor_name = ""
     if actor:
-        profile = getattr(actor, "profile", None)
         actor_name = actor.get_full_name() or actor.username
 
     resolved_phone = phone_number.strip() or _guardian_phone(exeat)
@@ -285,7 +328,7 @@ def record_guardian_phone_decision(
     exeat.guardian_decision_recorded_by = actor
     exeat.guardian_decision_recorded_by_name_snapshot = actor_name
     exeat.guardian_decision_phone = resolved_phone
-    exeat.guardian_decision_notes = notes.strip()
+    exeat.guardian_decision_notes = cleaned_notes
     # Invalidate any live online decision token so old SMS links cannot overwrite this decision
     exeat.guardian_decision_token_hash = ""
     exeat.guardian_decision_expires_at = None
@@ -304,32 +347,122 @@ def record_guardian_phone_decision(
         ]
     )
 
-    student_name = exeat.student.full_name if exeat.student else "Student"
     decision_label = exeat.get_guardian_decision_display()
-    detail_parts = [
-        f"Guardian decision recorded by staff via phone call: {decision_label}.",
-        f"Contact: {resolved_phone or 'Not recorded'}.",
-    ]
-    if notes.strip():
-        detail_parts.append(f"Notes: {notes.strip()}")
+    action_verb = "updated" if is_update else "recorded"
+    summary = (
+        f"Guardian decision {action_verb} by staff via phone call: {decision_label}."
+    )
 
     AuditEvent.record(
         action=AuditEvent.Action.GUARDIAN_DECISION_RECORDED,
         actor=actor,
         target_type="Exeat",
         target_id=str(exeat.pk),
-        summary=f"Guardian decision recorded by staff via phone call: {decision_label}.",
+        summary=summary,
+        before=previous_snapshot if is_update else None,
+        after={
+            "channel": "phone_call",
+            "decision": decision,
+            "phone": resolved_phone,
+            "notes": cleaned_notes,
+        },
         metadata={
             "channel": "phone_call",
             "decision": decision,
             "phone": resolved_phone,
-            "notes": notes.strip(),
+            "notes": cleaned_notes,
             "actor_name": actor_name,
+            "updated_existing": is_update,
+            **(
+                {
+                    "previous_decision": previous_snapshot["decision"],
+                    "previous_channel": previous_snapshot["channel"],
+                }
+                if is_update
+                else {}
+            ),
         },
     )
 
     _notify_staff_of_guardian_decision(exeat, decision)
     return exeat
+
+
+@transaction.atomic
+def reissue_guardian_decision_link(exeat, request, *, actor=None):
+    """Issue a new guardian consent link on a pending pass and queue its SMS."""
+    exeat = (
+        Exeat.objects.select_for_update(of=("self",))
+        .select_related(
+            "student",
+            "student__guardian",
+            "student__secondary_guardian",
+            "student__house",
+        )
+        .get(pk=exeat.pk)
+    )
+    if exeat.status != Exeat.Status.PENDING:
+        raise GuardianDecisionError(
+            "Only pending requests can receive a new guardian consent link."
+        )
+    if exeat.guardian_decision:
+        raise GuardianDecisionError("This request has already been answered.")
+    if not _guardian_phone(exeat):
+        raise GuardianDecisionError(
+            "Record a primary or secondary guardian phone number before sending a consent link."
+        )
+    if exeat.expected_departure <= timezone.now():
+        raise GuardianDecisionError(
+            "Expected departure has passed; reschedule the departure time or record verbal phone consent."
+        )
+    origin = _guardian_decision_origin(request)
+    if not origin:
+        raise GuardianDecisionError(
+            "A verified public school domain is required to send a guardian consent link."
+        )
+
+    had_previous_token = bool(exeat.guardian_decision_token_hash)
+    previous_expires_at = exeat.guardian_decision_expires_at
+    link = issue_decision_link(exeat, origin=origin)
+    if link is None:
+        raise GuardianDecisionError(
+            "Could not generate an active guardian consent link for this departure window."
+        )
+
+    # Pass a token-derived occurrence_key so SMSDelivery.dedupe_key allows resending.
+    deliveries = enqueue_exeat_event_sms(
+        exeat,
+        SMSDelivery.EventType.REQUESTED,
+        occurrence_key=f"reissue:{exeat.guardian_decision_token_hash[:12]}",
+        decision_link=link.url,
+    )
+    AuditEvent.record(
+        action=AuditEvent.Action.ADMIN_EDIT,
+        actor=actor,
+        target_type="Exeat",
+        target_id=str(exeat.pk),
+        summary=f"Guardian consent link reissued for {exeat.exeat_number}.",
+        before={
+            "had_active_token": had_previous_token,
+            "guardian_decision_expires_at": (
+                previous_expires_at.isoformat() if previous_expires_at else None
+            ),
+        },
+        after={
+            "guardian_decision_expires_at": (
+                exeat.guardian_decision_expires_at.isoformat()
+                if exeat.guardian_decision_expires_at
+                else None
+            ),
+            "sms_queued": len(deliveries),
+        },
+        metadata={
+            "event": "guardian_link_reissued",
+            "had_previous_token": had_previous_token,
+            "sms_delivery_ids": [str(delivery.pk) for delivery in deliveries],
+        },
+    )
+    return link, deliveries
 
 
 def _notify_staff_of_guardian_decision(exeat, decision):

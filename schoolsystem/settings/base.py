@@ -256,9 +256,19 @@ CACHES = {
         "BACKEND": os.getenv("CACHE_BACKEND", "").strip()
         or "django.core.cache.backends.locmem.LocMemCache",
         "LOCATION": os.getenv("CACHE_LOCATION", "").strip() or "schoolsystem-cache",
+        "KEY_FUNCTION": "schoolsystem.cache.make_tenant_cache_key",
         "OPTIONS": {"db": env_int("CACHE_REDIS_DB", 1)},
     }
 }
+
+# Automatically keep sessions in Redis (zero DB writes per request) when a
+# Redis cache backend is active, while retaining database sessions otherwise.
+_default_session_engine = (
+    "django.contrib.sessions.backends.cache"
+    if "redis" in CACHES["default"]["BACKEND"].lower()
+    else "django.contrib.sessions.backends.db"
+)
+SESSION_ENGINE = os.getenv("SESSION_ENGINE", "").strip() or _default_session_engine
 
 # Login throttling: max attempts per client IP within the window (seconds).
 LOGIN_RATE_LIMIT = env_int("LOGIN_RATE_LIMIT", 10)
@@ -499,6 +509,13 @@ CELERY_TASK_ALWAYS_EAGER = env_bool("CELERY_TASK_ALWAYS_EAGER", False)
 CELERY_TASK_EAGER_PROPAGATES = env_bool(
     "CELERY_TASK_EAGER_PROPAGATES",
     CELERY_TASK_ALWAYS_EAGER,
+)
+# When running in single-VPS eager+cron mode (BACKGROUND_JOBS_ENABLED=False,
+# CELERY_TASK_ALWAYS_EAGER=True), setting this to True leaves newly created
+# SMSDelivery rows QUEUED for the periodic cron dispatcher instead of making
+# synchronous outbound SMSOnlineGH HTTP calls inside web request workers.
+SMS_DEFER_DISPATCH_IN_EAGER_MODE = env_bool(
+    "SMS_DEFER_DISPATCH_IN_EAGER_MODE", False
 )
 
 CELERY_BROKER_URL = os.getenv("REDIS_URL", "redis://127.0.0.1:6379/0")
