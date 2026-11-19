@@ -58,24 +58,9 @@
   </div>
 </section>
 
-<section class="site-wrap py-14 lg:py-16" aria-labelledby="notes-heading">
-  <div class="max-w-3xl">
-    <div class="section-rule"></div>
-    <h2 id="notes-heading" class="mt-5 text-2xl font-bold sm:text-3xl">Worth knowing before you start</h2>
-    <p class="lede mt-4">
-      These are the practical details that tend to matter most in the first weeks.
-    </p>
-  </div>
-
-  <ul class="mt-10 grid gap-5 sm:grid-cols-2">
-    {% for note in rollout_notes %}
-      <li class="card">
-        <h3 class="text-base font-bold">{{ note.title }}</h3>
-        <p class="mt-2 text-sm leading-relaxed text-eden-slate">{{ note.body }}</p>
-      </li>
-    {% endfor %}
-  </ul>
-</section>
+<p class="site-wrap pb-12 text-sm text-eden-slate">
+  For support after setup, see <a href="{% url 'website:services' %}" class="link">school support</a>.
+</p>
 
 {% include "website/partials/_cta.html" %}
 

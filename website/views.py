@@ -130,15 +130,7 @@ def home(request):
         {
             "headline": content.HEADLINE,
             "subheadline": content.SUBHEADLINE,
-            "challenges": content.CHALLENGES,
-            "shs_realities": content.SHS_REALITIES,
-            "benefits": content.BENEFITS,
-            "features": content.FEATURES,
-            "steps": content.STEPS,
-            "preview": content.PRODUCT_PREVIEW,
-            "privacy_facts": content.TRUST_FACTS[:6],
-            "faq_preview": content.FAQS[:4],
-            "pricing_published": pricing.pricing_is_published(),
+            "home_screens": content.HOME_SCREENS,
             "structured_data": _organisation_json_ld(),
         }
     )
@@ -150,7 +142,6 @@ def home(request):
 def features(request):
     context = _base_context(request, "features", nav_key="features")
     context["features"] = content.FEATURES
-    context["shs_realities"] = content.SHS_REALITIES
     context["not_included"] = content.NOT_INCLUDED
     return _render(request, "website/features.html", context)
 
@@ -177,7 +168,6 @@ def how_it_works(request):
         {
             "steps": content.STEPS,
             "preparation": content.ROLLOUT_PREPARATION,
-            "rollout_notes": content.ROLLOUT_NOTES,
         }
     )
     return _render(request, "website/how_it_works.html", context)

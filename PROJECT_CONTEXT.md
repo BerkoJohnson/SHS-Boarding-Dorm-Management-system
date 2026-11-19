@@ -18,6 +18,13 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - UI uses Django templates, Tailwind CSS, HTMX and Alpine.js where already present.
 - Read `README.md` for developer setup and the project map. `task_plan.md` currently
   tracks Guardian SMS work; keep unrelated task notes out of it.
+- The public Eden Creative Systems site is the separate `website` app, rendered by
+  `website/views.py` and `website/templates/website/`; it must not read school
+  tenant records. Public copy and real, redacted application-screen metadata live
+  in `website/content.py`; captures are in `static/img/eden/screens/`. Do not
+  reintroduce synthetic school/student previews. Build its Tailwind stylesheet with
+  `npm run build:site`; run its tests with
+  `python manage.py test website --settings=schoolsystem.settings.test`.
 - **htmx 4 / older iOS invariant:** `static/js/htmx.min.js` is htmx 4.0.0, whose constructor
   injects indicator CSS via `new CSSStyleSheet()` + `adoptedStyleSheets` — this throws on
   iOS WebKit < 16.4 (iPhone 7/7 Plus max iOS 15.8; Chrome/Firefox on iOS are WebKit) and kills
@@ -27,6 +34,13 @@ Do not use this as a second task plan or copy unrelated task details into it.
   Guarded by `static/js/htmx_ios_compat.test.mjs` (`npm run test:js`).
 
 ## Production UX Refinements & Roster/Incident Enhancements (2026-11-19)
+
+- **Dormitories & Rooms Configuration Hub Hierarchy & Filtering (2026-11-19):**
+  - **Dormitory Block Affiliation & Metrics:** In `templates/core/config/hub.html` (`structure-panel-dormitories`), each dormitory row now explicitly displays its parent House badge (`item.house.name`), gender badge (`Boys Dormitory` sky-blue / `Girls Dormitory` rose-pink), and real-time room count (`item.room_count`). Added a clean House filter bar (`All Houses` and per-house pill buttons) to isolate blocks by house.
+  - **Rooms Hierarchical Breadcrumbs & 2-Tier Filtering:** In `templates/core/config/hub.html` (`structure-panel-rooms`), replaced the flat list with a 2-tier breadcrumb trail (`House Name › Dormitory Name`) and gender badge on each room item. Added a dynamic cascading filter bar (House select $\rightarrow$ Dormitory select) synchronized with `houses-dormitories-data`.
+  - **Modal Form Selection Clarity:** In `core/forms.py:DormitoryRoomForm`, formatted dormitory select options as `f"{obj.house.name} — {obj.name} ({obj.get_gender_display()})"` and pre-selects the active filtered dormitory when opening the Add Room modal.
+  - **Optimized Backend Queries:** In `core/views.py:configuration_hub_view`, added `.annotate(room_count=Count("rooms"))` to `Dormitory` query with zero N+1 database queries, supported `dormitory_house`, `room_house`, and `room_dormitory` GET query filters, and updated `structurePaginationTabs` in JS to auto-activate the appropriate structure sub-tabs upon filtering or pagination.
+  - **Verification:** Verified with `python manage.py check` (0 issues), `npm run test:js` (31/31 passed), and `python manage.py test core.test_staff_management --settings=schoolsystem.settings.test` (5/5 passed).
 
 - **Staff Account Management & Password Reset Architecture:**
   - **Decoupled Account Updates:** Removed the password field from the Edit Staff modal (`core/forms.py:StaffAccountForm(is_edit=True)`). Editing an account updates identity and role assignments without modifying or wiping existing passwords.

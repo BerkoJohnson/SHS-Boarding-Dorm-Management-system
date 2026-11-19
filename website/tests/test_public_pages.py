@@ -27,9 +27,9 @@ PUBLIC_PATHS = (
 # Marker text that must appear on each page. Kept deliberately loose so the
 # tests fail on structural breakage rather than on copy edits.
 PAGE_MARKERS = {
-    "/": "Smarter Boarding. Safer Students. Simpler School Operations.",
+    "/": "The boarding system for Ghanaian senior high schools.",
     "/features/": "What the boarding system actually does",
-    "/services/": "Support before, during and after go-live",
+    "/services/": "Support for your school system",
     "/how-it-works/": "From first conversation to a working boarding system",
     "/pricing/": "How the cost is put together",
     "/faqs/": "Frequently asked questions",
@@ -127,7 +127,7 @@ class PublicPageTests(TestCase):
         response = self.client.get("/")
         self.assertContains(
             response,
-            "Smarter Boarding. Safer Students. Simpler School Operations.",
+            "The boarding system for Ghanaian senior high schools.",
         )
         self.assertContains(response, "Request a Demo")
         self.assertContains(response, "Contact Us")
@@ -243,7 +243,6 @@ class PublicPageTests(TestCase):
         body = self.client.get("/").content.decode("utf-8")
         for label in (
             "Features",
-            "Services",
             "How it works",
             "Pricing",
             "FAQs",
@@ -251,6 +250,7 @@ class PublicPageTests(TestCase):
         ):
             with self.subTest(label=label):
                 self.assertIn(label, body)
+        self.assertIn(">Support</a>", body)
 
 
 @override_settings(ROOT_URLCONF="schoolsystem.urls_public")

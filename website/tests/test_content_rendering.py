@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils.html import escape
 from django.utils.text import slugify
 
@@ -50,34 +51,10 @@ class ContentRenderingTests(TestCase):
         for text in (content.HEADLINE, content.SUBHEADLINE, content.PRODUCT_SUMMARY):
             self.assert_rendered(body, text, "home")
 
-        for item in content.CHALLENGES:
-            self.assert_rendered(body, item["title"], "home/challenges")
-            self.assert_rendered(body, item["body"], "home/challenges")
-
-        for item in content.SHS_REALITIES:
-            self.assert_rendered(body, item["tag"], "home/shs-realities")
-            self.assert_rendered(body, item["title"], "home/shs-realities")
-            self.assert_rendered(body, item["body"], "home/shs-realities")
-
-        for item in content.BENEFITS:
-            self.assert_rendered(body, item["title"], "home/benefits")
-            self.assert_rendered(body, item["body"], "home/benefits")
-
-        for feature in content.FEATURES:
-            self.assert_rendered(body, feature["number"], "home/features")
-            self.assert_rendered(body, feature["title"], "home/features")
-            self.assert_rendered(body, feature["summary"], "home/features")
-            self.assert_rendered(body, feature["benefit"], "home/features")
-
-        for step in content.STEPS:
-            self.assert_rendered(body, step["title"], "home/steps")
-            self.assert_rendered(body, step["body"], "home/steps")
-
-        for item in content.FAQS[:4]:
-            self.assert_rendered(body, item["question"], "home/faq-preview")
-
-        for fact in content.TRUST_FACTS[:6]:
-            self.assert_rendered(body, fact["title"], "home/trust")
+        for screen in content.HOME_SCREENS:
+            self.assert_rendered(body, screen["caption"], "home/screens")
+            self.assert_rendered(body, screen["detail"], "home/screens")
+            self.assert_rendered(body, screen["alt"], "home/screens")
 
         for link in content.NAV_LINKS:
             self.assert_rendered(body, link["label"], "home/nav")
@@ -85,44 +62,17 @@ class ContentRenderingTests(TestCase):
         for marker in CONTACTS:
             self.assert_rendered(body, marker, "home/footer")
 
-    def test_home_renders_the_product_preview(self):
+    def test_home_uses_project_screens_instead_of_synthetic_mockups(self):
         body = self.render("/")
-        preview = content.PRODUCT_PREVIEW
+        for screen in content.HOME_SCREENS:
+            self.assertIn(f"/static/{screen['src']}", body)
 
-        self.assert_rendered(body, preview["roll_call"]["title"], "preview")
-        self.assert_rendered(body, preview["roll_call"]["meta"], "preview")
-        for stat in preview["roll_call"]["stats"]:
-            self.assert_rendered(body, stat["label"], "preview/stat")
-            self.assert_rendered(body, stat["value"], "preview/stat")
-        for row in preview["roll_call"]["rows"]:
-            self.assert_rendered(body, row["name"], "preview/row")
-            self.assert_rendered(body, row["room"], "preview/row")
-            self.assert_rendered(body, row["status"], "preview/row")
-
-        self.assert_rendered(body, preview["exeat"]["title"], "preview/exeat")
-        self.assert_rendered(body, preview["exeat"]["meta"], "preview/exeat")
-        for row in preview["exeat"]["rows"]:
-            self.assert_rendered(body, row["reference"], "preview/exeat")
-            self.assert_rendered(body, row["detail"], "preview/exeat")
-            self.assert_rendered(body, row["window"], "preview/exeat")
-            self.assert_rendered(body, row["status"], "preview/exeat")
-
-        for note in preview["notifications"]:
-            self.assert_rendered(body, note, "preview/notifications")
-
-        self.assert_rendered(body, preview["school_label"], "preview/school")
-        self.assert_rendered(body, preview["term_label"], "preview/term")
-        for nav_item in preview["sidebar_nav"]:
-            self.assert_rendered(body, nav_item["label"], "preview/sidebar")
-
-        for tab in preview["workspace_tabs"]:
-            self.assert_rendered(body, tab["label"], "preview/workspace-tab")
-            self.assert_rendered(body, tab["title"], "preview/workspace-tab")
-            self.assert_rendered(body, tab["subtitle"], "preview/workspace-tab")
-            self.assert_rendered(body, tab["footnote"], "preview/workspace-tab")
-
-        # The mock interface must say that it is a mock.
-        self.assert_rendered(body, preview["disclaimer"], "preview/disclaimer")
+        for fictional_example in (
+            "Demo Senior High School",
+            "EX-2026-0418",
+            "All student initials, house names",
+        ):
+            self.assertNotIn(fictional_example, body)
 
     # --------------------------------------------------------- features -----
     def test_features_renders_every_capability_and_point(self):
@@ -138,10 +88,10 @@ class ContentRenderingTests(TestCase):
             for point in feature["points"]:
                 self.assert_rendered(body, point, "features/points")
 
-        for item in content.SHS_REALITIES:
-            self.assert_rendered(body, item["tag"], "features/shs-realities")
-            self.assert_rendered(body, item["title"], "features/shs-realities")
-            self.assert_rendered(body, item["body"], "features/shs-realities")
+            if feature.get("screen"):
+                self.assertIn(feature["screen"]["src"], body)
+                self.assert_rendered(body, feature["screen"]["caption"], "features/screens")
+                self.assert_rendered(body, feature["screen"]["alt"], "features/screens")
 
         for limit in content.NOT_INCLUDED:
             self.assert_rendered(body, limit, "features/limits")
@@ -169,16 +119,20 @@ class ContentRenderingTests(TestCase):
             self.assert_rendered(body, item["title"], "how-it-works")
             self.assert_rendered(body, item["body"], "how-it-works")
 
-        for item in content.ROLLOUT_NOTES:
-            self.assert_rendered(body, item["title"], "how-it-works")
-            self.assert_rendered(body, item["body"], "how-it-works")
-
     # ------------------------------------------------------------ faq ------
     def test_faq_renders_every_question_and_answer(self):
         body = self.render("/faqs/")
         for item in content.FAQS:
             self.assert_rendered(body, item["question"], "faq")
             self.assert_rendered(body, item["answer"], "faq")
+            self.assert_rendered(body, item["category"], "faq/category")
+            if item.get("related_url"):
+                self.assert_rendered(body, item["related_label"], "faq/link")
+                if item.get("related_anchor"):
+                    self.assertIn(
+                        f'href="{reverse(item["related_url"])}#{item["related_anchor"]}"',
+                        body,
+                    )
 
     # -------------------------------------------------------- contact ------
     def test_contact_renders_every_channel_and_guidance_item(self):
