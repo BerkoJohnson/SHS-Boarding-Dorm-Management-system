@@ -26,7 +26,7 @@ class MigrateNeonCommandTests(SimpleTestCase):
         )
 
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Production requires PGSSLMODE", result.stderr)
+        self.assertIn("PGSSLMODE must be one of", result.stderr)
 
     def test_manage_py_respects_explicit_settings_option(self):
         environment = os.environ.copy()
@@ -132,7 +132,6 @@ class MigrateNeonCommandTests(SimpleTestCase):
                 os.environ,
                 {"DJANGO_SETTINGS_MODULE": "schoolsystem.settings.development"},
             ),
-            override_settings(DATABASE_PROFILE="neon"),
         ):
             with self.assertRaisesMessage(
                 CommandError, "--settings=schoolsystem.settings.production"
@@ -145,14 +144,13 @@ class MigrateNeonCommandTests(SimpleTestCase):
                 os.environ,
                 {"DJANGO_SETTINGS_MODULE": "schoolsystem.settings.production"},
             ),
-            override_settings(DATABASE_PROFILE="neon"),
             patch.dict(
                 settings.DATABASES["default"],
                 {"HOST": "ep-example-pooler.neon.tech"},
             ),
             patch("core.management.commands.migrate_neon.call_command") as migrate,
         ):
-            with self.assertRaisesMessage(CommandError, "direct Neon endpoint"):
+            with self.assertRaisesMessage(CommandError, "direct PostgreSQL endpoint"):
                 call_command("migrate_neon")
 
         migrate.assert_not_called()
@@ -163,7 +161,7 @@ class MigrateNeonCommandTests(SimpleTestCase):
                 os.environ,
                 {"DJANGO_SETTINGS_MODULE": "schoolsystem.settings.production"},
             ),
-            override_settings(DATABASE_PROFILE="neon", TENANCY_ENABLED=True),
+            override_settings(TENANCY_ENABLED=True),
             patch("core.management.commands.migrate_neon.call_command") as migrate,
         ):
             call_command("migrate_neon")
@@ -182,7 +180,7 @@ class MigrateNeonCommandTests(SimpleTestCase):
                 os.environ,
                 {"DJANGO_SETTINGS_MODULE": "schoolsystem.settings.production"},
             ),
-            override_settings(DATABASE_PROFILE="neon", TENANCY_ENABLED=False),
+            override_settings(TENANCY_ENABLED=False),
             patch("core.management.commands.migrate_neon.call_command") as migrate,
         ):
             call_command("migrate_neon")

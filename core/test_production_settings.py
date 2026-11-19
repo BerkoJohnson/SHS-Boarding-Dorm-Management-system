@@ -60,7 +60,7 @@ REQUIRED_PRODUCTION_VARIABLES = {
     "ALLOWED_HOSTS": "school.example.org",
     "CACHE_BACKEND": "django.core.cache.backends.redis.RedisCache",
     "CACHE_LOCATION": "redis://localhost:6379/1",
-    "DATABASE_PROFILE": "neon",
+    "DJANGO_ADMINS": "Operations <ops@example.test>",
     "DJANGO_SECRET_KEY": TEST_SECRET_KEY,
     "EMAIL_BACKEND": "django.core.mail.backends.smtp.EmailBackend",
     "PGDATABASE": "neon_db",
@@ -68,6 +68,7 @@ REQUIRED_PRODUCTION_VARIABLES = {
     "PGPASSWORD": "test-password",
     "PGSSLMODE": "require",
     "PGUSER": "neon_user",
+    "SERVER_EMAIL": "server@example.test",
     "TENANCY_ENABLED": "false",
 }
 
@@ -79,7 +80,10 @@ REQUIRED_PRODUCTION_VARIABLES = {
 # one read that instead aborts on an empty value, so it has to carry its real
 # default here; blanking it would have every hermetic subprocess fail for a
 # configuration no CI environment produces.
-BASELINE_ENVIRONMENT_VARIABLES = {"MEDIA_STORAGE_BACKEND": "filesystem"}
+BASELINE_ENVIRONMENT_VARIABLES = {
+    "LOG_LEVEL": "INFO",
+    "MEDIA_STORAGE_BACKEND": "filesystem",
+}
 
 
 def host_independent_environment(**overrides):
@@ -114,7 +118,7 @@ class ProductionSettingsTests(SimpleTestCase):
         *,
         secret_key,
         allowed_hosts,
-        database_profile="neon",
+        legacy_database_profile="neon",
         pg_sslmode="require",
         secure_hsts_seconds=None,
         hsts_subdomains=None,
@@ -127,7 +131,7 @@ class ProductionSettingsTests(SimpleTestCase):
             "ALLOWED_HOSTS": allowed_hosts,
             "CACHE_BACKEND": cache_backend,
             "CACHE_LOCATION": cache_location,
-            "DATABASE_PROFILE": database_profile,
+            "DATABASE_PROFILE": legacy_database_profile,
             "DJANGO_SECRET_KEY": secret_key,
             "PGSSLMODE": pg_sslmode,
             "SECURE_HSTS_INCLUDE_SUBDOMAINS": "",
@@ -156,7 +160,8 @@ class ProductionSettingsTests(SimpleTestCase):
                 "print('Content-Security-Policy-Report-Only'); "
                 "print('schoolsystem.security.ContentSecurityPolicyReportOnlyMiddleware' "
                 "in settings.MIDDLEWARE); "
-                "print(settings.DATABASE_PROFILE)",
+                "print(settings.DATABASES['default']['HOST'], "
+                "settings.DATABASES['default']['OPTIONS'].get('sslmode', ''))",
             ],
             cwd=PROJECT_ROOT,
             env=environment,
@@ -313,29 +318,67 @@ class ProductionSettingsTests(SimpleTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_production_settings_force_the_neon_database_profile(self):
-        # production.py pins DATABASE_PROFILE to neon before it reads the
-        # environment, so a deployment that still carries DATABASE_PROFILE=local
-        # cannot make production use the local database. The profile is not a
-        # supported production knob; this asserts the pin rather than a rejection.
+    def test_production_settings_use_pg_variables_with_legacy_local_profile(self):
         result = self.run_settings_import(
             secret_key=TEST_SECRET_KEY,
             allowed_hosts="school.example.org",
-            database_profile="local",
+            legacy_database_profile="local",
         )
 
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip().splitlines()[-1], "neon")
+        self.assertEqual(
+            result.stdout.strip().splitlines()[-1],
+            "neon.example.neon.tech require",
+        )
 
-    def test_production_settings_require_an_explicit_secure_tls_mode(self):
+    def test_production_settings_require_pg_connection_values(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import schoolsystem.settings.production",
+            ],
+            cwd=PROJECT_ROOT,
+            env=production_environment(
+                PGHOST="",
+                PGDATABASE="",
+                PGUSER="",
+                PGPASSWORD="",
+            ),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(
+            "Production requires these PostgreSQL environment variables: "
+            "PGHOST, PGDATABASE, PGUSER, PGPASSWORD",
+            result.stderr,
+        )
+
+    def test_production_settings_allow_local_postgres_without_ssl(self):
         result = self.run_settings_import(
             secret_key=TEST_SECRET_KEY,
             allowed_hosts="school.example.org",
             pg_sslmode="",
         )
 
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.strip().splitlines()[-1],
+            "neon.example.neon.tech",
+        )
+
+    def test_production_settings_reject_invalid_ssl_mode(self):
+        result = self.run_settings_import(
+            secret_key=TEST_SECRET_KEY,
+            allowed_hosts="school.example.org",
+            pg_sslmode="invalid",
+        )
+
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("Production requires PGSSLMODE", result.stderr)
+        self.assertIn("PGSSLMODE must be one of", result.stderr)
 
     def test_production_settings_default_to_year_long_host_only_hsts(self):
         result = self.run_settings_import(
@@ -416,7 +459,44 @@ class ProductionSettingsTests(SimpleTestCase):
             "existing-policy",
         )
 
-    def test_neon_profile_uses_pg_variables_and_requires_ssl(self):
+    def test_base_database_uses_pg_variables_independent_of_legacy_profile(self):
+        for profile in ("local", "neon"):
+            with self.subTest(profile=profile):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        "from schoolsystem.settings.base import DATABASES; "
+                        "db = DATABASES['default']; "
+                        "assert (db['NAME'], db['USER'], db['PASSWORD'], "
+                        "db['HOST'], db['PORT']) == "
+                        "('pg_db', 'pg_user', 'pg-password', "
+                        "'db.example.test', '5433'); "
+                        "assert db['OPTIONS']['sslmode'] == 'require'",
+                    ],
+                    cwd=PROJECT_ROOT,
+                    env=host_independent_environment(
+                        DATABASE_PROFILE=profile,
+                        DB_NAME="legacy_db",
+                        DB_USER="legacy_user",
+                        DB_PASSWORD="legacy-password",
+                        DB_HOST="legacy.example.test",
+                        DB_PORT="5434",
+                        PGHOST="db.example.test",
+                        PGDATABASE="pg_db",
+                        PGUSER="pg_user",
+                        PGPASSWORD="pg-password",
+                        PGPORT="5433",
+                        PGSSLMODE="require",
+                    ),
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+
+                self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_base_database_defaults_to_local_postgres_without_connection_values(self):
         result = subprocess.run(
             [
                 sys.executable,
@@ -424,50 +504,18 @@ class ProductionSettingsTests(SimpleTestCase):
                 "from schoolsystem.settings.base import DATABASES; "
                 "db = DATABASES['default']; "
                 "assert (db['NAME'], db['USER'], db['PASSWORD'], db['HOST'], "
-                "db['PORT']) == ('neon_db', 'neon_user', 'test-password', "
-                "'neon.example.neon.tech', '5432'); "
-                "assert db['OPTIONS']['sslmode'] == 'require'",
-            ],
-            cwd=PROJECT_ROOT,
-            env=host_independent_environment(
-                DATABASE_PROFILE="neon",
-                PGHOST="neon.example.neon.tech",
-                PGDATABASE="neon_db",
-                PGUSER="neon_user",
-                PGPASSWORD="test-password",
-            ),
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-        self.assertEqual(result.returncode, 0, result.stderr)
-
-    def test_local_profile_keeps_db_variables_when_neon_variables_are_set(self):
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "from schoolsystem.settings.base import DATABASES; "
-                "db = DATABASES['default']; "
-                "assert (db['NAME'], db['USER'], db['PASSWORD'], db['HOST'], "
-                "db['PORT']) == ('local_db', 'local_user', 'local-password', "
-                "'localhost', '5433'); "
+                "db['PORT']) == ('schoolsystem_db', 'postgres', 'postgres', "
+                "'localhost', '5432'); "
                 "assert 'sslmode' not in db['OPTIONS']",
             ],
             cwd=PROJECT_ROOT,
             env=host_independent_environment(
-                DATABASE_PROFILE="local",
-                DB_NAME="local_db",
-                DB_USER="local_user",
-                DB_PASSWORD="local-password",
-                DB_HOST="localhost",
-                DB_PORT="5433",
-                DB_SSLMODE="",
-                PGHOST="neon.example.neon.tech",
-                PGDATABASE="neon_db",
-                PGUSER="neon_user",
-                PGPASSWORD="test-password",
+                PGHOST="",
+                PGDATABASE="",
+                PGUSER="",
+                PGPASSWORD="",
+                PGPORT="",
+                PGSSLMODE="",
             ),
             capture_output=True,
             text=True,
@@ -541,32 +589,6 @@ class ProductionSettingsTests(SimpleTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("AWS_ENDPOINT_URL_S3", result.stderr)
 
-    def test_neon_profile_reports_missing_connection_settings(self):
-        environment = host_independent_environment(
-            DJANGO_SECRET_KEY=TEST_SECRET_KEY,
-            DATABASE_PROFILE="neon",
-            PGHOST="",
-            PGDATABASE="",
-            PGUSER="",
-            PGPASSWORD="",
-        )
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-c",
-                "import schoolsystem.settings.base",
-            ],
-            cwd=PROJECT_ROOT,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn("DATABASE_PROFILE='neon' requires", result.stderr)
-
-
 class BuildSettingsTests(SimpleTestCase):
     """``collectstatic`` must not depend on runtime secrets.
 
@@ -581,7 +603,6 @@ class BuildSettingsTests(SimpleTestCase):
         # read, which is the point: collectstatic must import with the runtime
         # secrets a hosting dashboard commonly leaves empty.
         environment = host_independent_environment(
-            DATABASE_PROFILE="",
             MEDIA_STORAGE_BACKEND="",
             TENANCY_ENABLED=tenancy_enabled,
         )
@@ -621,12 +642,12 @@ class BuildSettingsTests(SimpleTestCase):
 
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_build_settings_preserve_explicit_neon_profile(self):
+    def test_build_settings_use_the_unified_pg_configuration(self):
         environment = host_independent_environment(
-            DATABASE_PROFILE="neon",
-            PGHOST="neon.example.neon.tech",
-            PGDATABASE="neon_db",
-            PGUSER="neon_user",
+            DATABASE_PROFILE="local",
+            PGHOST="postgres.example.test",
+            PGDATABASE="production_db",
+            PGUSER="production_user",
             PGPASSWORD="test-password",
             PGSSLMODE="require",
             MEDIA_STORAGE_BACKEND="filesystem",
@@ -637,9 +658,11 @@ class BuildSettingsTests(SimpleTestCase):
                 sys.executable,
                 "-c",
                 "import schoolsystem.settings.build as settings; "
-                "assert settings.DATABASE_PROFILE == 'neon'; "
+                "assert not hasattr(settings, 'DATABASE_PROFILE'); "
                 "assert settings.DATABASES['default']['HOST'] == "
-                "'neon.example.neon.tech'",
+                "'postgres.example.test'; "
+                "assert settings.DATABASES['default']['NAME'] == "
+                "'production_db'",
             ],
             cwd=PROJECT_ROOT,
             env=environment,

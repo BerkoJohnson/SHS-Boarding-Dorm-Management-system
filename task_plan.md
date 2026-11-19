@@ -181,7 +181,9 @@ HEAD: `git worktree add ../shs-baseline HEAD --detach`, copy `.env` in, run with
   the repo (e.g. `%TEMP%\shs-full\iso\`), each `from schoolsystem.settings.test import *` then
   `DATABASES["default"].setdefault("TEST", {})["NAME"] = "test_shs_scratch_core"`. Run with
   `export PYTHONPATH="C:/Users/COBBY/AppData/Local/Temp/shs-full/iso"` then `--settings=shs_scratch_core`. This avoids
-  the shared-DB destruction below and honours `README` §13.12's `DATABASE_PROFILE=local` warning by pinning the name.
+  the shared-DB destruction below and honours `README` §13.12's local-PostgreSQL warning by pinning the
+  test database name. Set the `PG*` connection variables to the local test instance; profiles no longer
+  switch database credentials.
 - **Single test:** `… manage.py test core.test_audit_batch1.SMSSenderBatch1Tests --settings=schoolsystem.settings.test --noinput`
 - **Never** pipe test output through `tail`/`head` — the pipeline exit code replaces the suite's and a 18-error run
   reports "exit code 0". Redirect to a log, then grep it for `^(Ran|OK|FAILED|ERROR:|FAIL:)`.

@@ -6,7 +6,7 @@ from django.core.management.base import BaseCommand, CommandError
 
 
 class Command(BaseCommand):
-    help = "Apply pending migrations to the production Neon database."
+    help = "Apply pending migrations to the production PostgreSQL database."
 
     def handle(self, *args, **options):
         if (
@@ -16,15 +16,11 @@ class Command(BaseCommand):
             raise CommandError(
                 "Run this command with --settings=schoolsystem.settings.production."
             )
-        if getattr(settings, "DATABASE_PROFILE", None) != "neon":
-            raise CommandError(
-                "Production settings must use DATABASE_PROFILE='neon'."
-            )
         database_host = str(settings.DATABASES["default"]["HOST"]).lower()
         if "pooler" in database_host:
             raise CommandError(
-                "Use the direct Neon endpoint in PGHOST; pooled endpoints do not "
-                "preserve schema routing."
+                "Use a direct PostgreSQL endpoint in PGHOST; transaction-mode "
+                "poolers do not preserve schema routing."
             )
 
         if settings.TENANCY_ENABLED:

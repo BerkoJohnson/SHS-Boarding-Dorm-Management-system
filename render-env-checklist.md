@@ -44,20 +44,19 @@ EDEN_PORTAL_LOGIN_URL
 
 ---
 
-## 1. Database — Neon (required)
+## 1. Database — PostgreSQL (required)
 
-`DATABASE_PROFILE=neon` makes `base.py` read the standard libpq `PG*` names instead of the `DB_*`
-ones. `production.py` refuses to boot if any are missing.
+The same standard PostgreSQL `PG*` variables are used by local development and production.
+Production refuses to boot if the database host, name, user, or password is missing.
 
 | Key | Value | |
 | :--- | :--- | :--- |
-| `DATABASE_PROFILE` | `neon` | R |
-| `PGHOST` | your Neon **direct** host, e.g. `ep-xxx-xxx.eu-central-1.aws.neon.tech` | R S |
-| `PGDATABASE` | Neon database name | R S |
-| `PGUSER` | Neon role | R S |
-| `PGPASSWORD` | Neon password | R S |
+| `PGHOST` | PostgreSQL host reachable from the service | R S |
+| `PGDATABASE` | PostgreSQL database name | R S |
+| `PGUSER` | PostgreSQL role | R S |
+| `PGPASSWORD` | PostgreSQL password | R S |
 | `PGPORT` | `5432` | R |
-| `PGSSLMODE` | `require` (or `verify-ca` / `verify-full`) | R |
+| `PGSSLMODE` | `require` when the endpoint requires TLS; otherwise leave blank | — |
 
 > ⚠️ `PGHOST` must be the **direct** host, **never** the `-pooler` host. Schema-per-tenant isolation
 > depends on session-level `search_path`, which transaction pooling does not preserve.
@@ -194,12 +193,11 @@ Replace every `<...>` before pasting.
 ```ini
 DJANGO_SETTINGS_MODULE=schoolsystem.settings.production
 PYTHON_VERSION=3.12
-DATABASE_PROFILE=neon
 TENANCY_ENABLED=True
-PGHOST=<neon-direct-host-no-pooler>
-PGDATABASE=<neon-db-name>
-PGUSER=<neon-user>
-PGPASSWORD=<neon-password>
+PGHOST=<reachable-postgresql-host>
+PGDATABASE=<postgresql-database-name>
+PGUSER=<postgresql-user>
+PGPASSWORD=<postgresql-password>
 PGPORT=5432
 PGSSLMODE=require
 DJANGO_SECRET_KEY=<64-char-random-string>

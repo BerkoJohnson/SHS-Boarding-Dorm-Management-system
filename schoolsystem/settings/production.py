@@ -3,26 +3,31 @@ from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 
-# Production defaults to the PG* database configuration (Neon), while permitting
-# local PostgreSQL on a production VPS (e.g. 127.0.0.1) when explicitly configured.
-if "DATABASE_PROFILE" not in os.environ:
-    os.environ["DATABASE_PROFILE"] = "neon"
-
 from .base import *
 
-database_profile = os.getenv("DATABASE_PROFILE", "neon").strip().lower()
-if database_profile not in {"neon", "local"}:
+required_pg_settings = ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD")
+missing_pg_settings = [
+    name for name in required_pg_settings if not os.getenv(name, "").strip()
+]
+if missing_pg_settings:
     raise ImproperlyConfigured(
-        "Production database profile must be either 'neon' or 'local'."
+        "Production requires these PostgreSQL environment variables: "
+        + ", ".join(missing_pg_settings)
     )
 
-if database_profile == "neon":
-    ssl_mode = os.getenv("PGSSLMODE", "").strip().lower()
-    if ssl_mode not in {"require", "verify-ca", "verify-full"}:
-        raise ImproperlyConfigured(
-            "Production requires PGSSLMODE to be one of: require, verify-ca, "
-            "verify-full."
-        )
+ssl_mode = os.getenv("PGSSLMODE", "").strip().lower()
+if ssl_mode and ssl_mode not in {
+    "disable",
+    "allow",
+    "prefer",
+    "require",
+    "verify-ca",
+    "verify-full",
+}:
+    raise ImproperlyConfigured(
+        "PGSSLMODE must be one of: disable, allow, prefer, require, "
+        "verify-ca, verify-full."
+    )
 
 SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "").strip()
 if len(SECRET_KEY) < 50 or len(set(SECRET_KEY)) < 5:

@@ -70,11 +70,9 @@ services:
         value: schoolsystem.settings.production
       - key: PYTHON_VERSION
         value: "3.12"
-      - key: DATABASE_PROFILE
-        value: neon
       - key: TENANCY_ENABLED
         value: "True"
-      # Neon DIRECT (non-pooler) connection details.
+      # PostgreSQL connection details.
       - key: PGHOST
         sync: false
       - key: PGDATABASE
@@ -243,8 +241,8 @@ services:
 #       startCommand: celery -A schoolsystem worker --loglevel=INFO
 #   * a second Background Worker for Beat:
 #       startCommand: celery -A schoolsystem beat --loglevel=INFO
-# Give both the same env vars as the web service (at minimum DATABASE_PROFILE,
-# PG*, TENANCY_ENABLED, REDIS_URL, MEDIA_STORAGE_BACKEND + S3 keys, SMS_*), and
+# Give both the same env vars as the web service (at minimum PG*, TENANCY_ENABLED,
+# REDIS_URL, MEDIA_STORAGE_BACKEND + S3 keys, SMS_*), and
 # set BACKGROUND_JOBS_ENABLED=True and CELERY_TASK_ALWAYS_EAGER=False on all
 # services. Keep staging SMS disabled unless real, chargeable messages are
 # explicitly intended.

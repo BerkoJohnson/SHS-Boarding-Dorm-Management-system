@@ -306,11 +306,11 @@ Copy-Item .env.example .env
 ```
 
 Open `.env` in a text editor and fill in at least the values shown in section 6. At minimum you
-must set a `DJANGO_SECRET_KEY`, choose a `DATABASE_PROFILE`, and provide that profile's database
-details.
+must set a `DJANGO_SECRET_KEY` and the PostgreSQL connection values.
 
-> **Local PostgreSQL example** — set `DATABASE_PROFILE=local` and use the `DB_*` block
-> (`DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`) with your own PostgreSQL password.
+> **PostgreSQL** — use the same `PG*` variables for local development and the VPS. Set `PGHOST`
+> to the database host (for example `localhost` on the same machine) and use your PostgreSQL
+> database name, user and password.
 
 #### Step 5 — Create the local database
 
@@ -424,8 +424,8 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit `.env` and fill in the values from section 6. For local PostgreSQL set
-`DATABASE_PROFILE=local`.
+Edit `.env` and fill in the values from section 6. Use the `PG*` variables for your local
+PostgreSQL connection.
 
 #### Step 5 — Create the local database
 
@@ -517,8 +517,8 @@ Rules of thumb:
 
 - **Development** values are convenient; **production** values must be secret and strict.
 - Empty values fall back to the defaults shown below.
-- Two settings are **validated**: `DATABASE_PROFILE` must be `local` or `neon`; and in production
-  `PGSSLMODE` must be `require`, `verify-ca` or `verify-full`.
+- Production requires `PGHOST`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`. `PGSSLMODE` is optional
+  for local PostgreSQL and validated when explicitly set.
 
 ### 6.1 Django core
 
@@ -530,43 +530,20 @@ Rules of thumb:
 | `ALLOWED_HOSTS` | **Required in single-school production** | Comma-separated hostnames. In tenancy mode it is forced to `*` and ignored (the `Domain` table is the real gate). | `127.0.0.1,localhost` | Dev default `127.0.0.1,localhost`. Prod (single-school): `ImproperlyConfigured`. |
 | `CSRF_TRUSTED_ORIGINS` | **Required in production** | Full HTTPS origins allowed to submit forms. | `https://your-app.onrender.com` | Empty; browsers may reject form posts with a 403 CSRF error. |
 
-### 6.2 Database — choose one profile
+### 6.2 Database — PostgreSQL
 
-`DATABASE_PROFILE` decides which block is read. It must be `local` or `neon`.
+The same PostgreSQL connection variables are used on a developer PC, a VPS, and hosted
+PostgreSQL. Development and build settings default to a local `schoolsystem_db` database; production
+requires explicit connection values and does not silently fall back to localhost.
 
-When you explicitly run with `--settings=schoolsystem.settings.production`, Django
-automatically selects the Neon `PG*` database settings even if your `.env` keeps
-`DATABASE_PROFILE=local` for development. That means production-settings management commands
-connect to the configured Neon database; use `schoolsystem.settings.development` for local work.
-Set the Neon connection details and a shared Redis cache in `.env` once, or provide them through
-the process environment. Production does not fall back to a local database or process-local cache.
-
-| Variable | Required? | Controls | Safe example |
+| Variable | Required? | Default | Controls |
 | :--- | :--- | :--- | :--- |
-| `DATABASE_PROFILE` | Yes (defaults to `local`) | `local` = use the `DB_*` block; `neon` = use the `PG*` block. | `local` (dev) / `neon` (prod) |
-
-**Local profile (`DATABASE_PROFILE=local`):**
-
-| Variable | Default | Controls |
-| :--- | :--- | :--- |
-| `DB_NAME` | `schoolsystem_db` | Database name |
-| `DB_USER` | `postgres` | Database user |
-| `DB_PASSWORD` | `postgres` | Database password |
-| `DB_HOST` | `localhost` | Database host |
-| `DB_PORT` | `5432` | Database port |
-| `DB_SSLMODE` | *(empty)* | Optional `sslmode` for the connection |
-
-**Neon profile (`DATABASE_PROFILE=neon`):** all four of `PGHOST`, `PGDATABASE`, `PGUSER`,
-`PGPASSWORD` are **required**; the app refuses to start without them.
-
-| Variable | Default | Controls |
-| :--- | :--- | :--- |
-| `PGHOST` | *(required)* | Neon **direct** host (do **not** use a `-pooler` host — see section 9.2) |
-| `PGDATABASE` | *(required)* | Neon database name |
-| `PGUSER` | *(required)* | Neon username |
-| `PGPASSWORD` | *(required)* | Neon password |
-| `PGPORT` | `5432` | Neon port |
-| `PGSSLMODE` | `require` | TLS mode: `require`, `verify-ca`, `verify-full` |
+| `PGHOST` | **Required in production** | `localhost` | Database host |
+| `PGDATABASE` | **Required in production** | `schoolsystem_db` | Database name |
+| `PGUSER` | **Required in production** | `postgres` | Database user |
+| `PGPASSWORD` | **Required in production** | `postgres` | Database password |
+| `PGPORT` | No | `5432` | Database port |
+| `PGSSLMODE` | No | *(empty)* | Optional PostgreSQL TLS mode; set `require` when the endpoint requires TLS |
 
 ### 6.3 Multi-tenancy
 
@@ -849,12 +826,12 @@ live service.
 ```
 
 For a live import, run from an environment securely configured for the production service. The
-production settings require `DATABASE_PROFILE=neon`, `PGHOST`, `PGDATABASE`, `PGUSER`,
-`PGPASSWORD`, an accepted `PGSSLMODE`, `DJANGO_SECRET_KEY`, `CACHE_BACKEND`, `CACHE_LOCATION`,
-and a real `EMAIL_BACKEND`. Single-school mode also requires `ALLOWED_HOSTS`; multi-school mode
-requires `TENANCY_ENABLED=true` and the matching `--schema`. A dry run still connects to the live
-database and requires the same settings. Do not use `schoolsystem.settings.build` for imports or
-copy production credentials into source control.
+production settings require `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `DJANGO_SECRET_KEY`,
+`CACHE_BACKEND`, `CACHE_LOCATION`, and a real `EMAIL_BACKEND`. `PGSSLMODE` is optional for local
+PostgreSQL and must be a supported mode when set. Single-school mode also requires `ALLOWED_HOSTS`;
+multi-school mode requires `TENANCY_ENABLED=true` and the matching `--schema`. A dry run still
+connects to the live database and requires the same settings. Do not use
+`schoolsystem.settings.build` for imports or copy production credentials into source control.
 Interactive imports ask for confirmation; non-interactive imports require `--yes`. Operational
 imports reject inactive tenant schemas.
 
@@ -933,7 +910,7 @@ $env:SYNTHETIC_PILOT_DATABASE = "schoolsystem_staging"
 **`demo_requests`** reviews demonstration enquiries from the public site. Because the `website` app
 lives in the `public` schema (not visible on school hosts) there is no admin page for it — this
 command is the intended tool. Run it against the database that holds the enquiries, in the `public`
-schema (the default for management commands): locally against your `DATABASE_PROFILE=local` database,
+schema (the default for management commands): locally against your PostgreSQL database,
 or via the Render **Shell** in production. Enquiries contain confidential contact details, so run it
 only on a machine and account authorised to hold them.
 
@@ -1824,8 +1801,8 @@ Workers** for Celery, and optional **Neon object storage** for media. The reposi
    ```powershell
    uv export --format requirements-txt --no-hashes --locked --output-file requirements.txt
    ```
-3. **Verify the production settings** load (this also validates `DATABASE_PROFILE=neon`,
-   `PGSSLMODE`, `DJANGO_SECRET_KEY`, and the S3 variables if used):
+3. **Verify the production settings** load (this also validates the PostgreSQL connection,
+   optional `PGSSLMODE`, `DJANGO_SECRET_KEY`, and the S3 variables if used):
    ```powershell
    .\.venv\Scripts\python.exe .\manage.py check --deploy --settings=schoolsystem.settings.production
    ```
@@ -1922,15 +1899,14 @@ host-specific; use the exact names.
 ```env
 DJANGO_SETTINGS_MODULE=schoolsystem.settings.production
 PYTHON_VERSION=3.12
-DATABASE_PROFILE=neon
 DATABASE_CONNECTION_OPTIONS=-c statement_timeout=30000ms
 TENANCY_ENABLED=True
-PGHOST=ep-xxxx.<region>.aws.neon.tech          # DIRECT host, never a -pooler host
+PGHOST=<reachable-postgresql-host>
 PGDATABASE=your_database_name
-PGUSER=your_neon_user
-PGPASSWORD=your_neon_password
+PGUSER=your_postgresql_user
+PGPASSWORD=your_postgresql_password
 PGPORT=5432
-PGSSLMODE=require
+PGSSLMODE=require                                # only when the server requires TLS
 DJANGO_SECRET_KEY=at-least-50-random-characters-kept-secret
 DJANGO_ADMINS=Operations Team <ops@example.com>
 SERVER_EMAIL=server-errors@example.com
@@ -1985,7 +1961,8 @@ Notes:
 `schoolsystem/settings/production.py` and `base.py` already:
 
 - Force `DEBUG=False`.
-- Require `DATABASE_PROFILE=neon`, a valid `PGSSLMODE`, and a strong `DJANGO_SECRET_KEY`.
+- Require complete PostgreSQL connection values and a strong `DJANGO_SECRET_KEY`; validate
+  `PGSSLMODE` when it is set.
 - Set `SECURE_SSL_REDIRECT=True`, secure session/CSRF cookies, `SECURE_PROXY_SSL_HEADER`, secure
   referrer policy, and `SECURE_CONTENT_TYPE_NOSNIFF`.
 - Set HSTS (default one year) and enforce that preload/subdomain options require HSTS first.
@@ -2187,13 +2164,12 @@ Create `/var/www/schoolsystem/.env` with your production settings:
 cat << 'EOF' > /var/www/schoolsystem/.env
 DJANGO_SETTINGS_MODULE=schoolsystem.settings.production
 DJANGO_SECRET_KEY=<AT_LEAST_50_RANDOM_CHARACTERS_KEPT_SECRET>
-DATABASE_PROFILE=neon
 PGHOST=127.0.0.1
 PGDATABASE=eden_dorm_system_db
 PGUSER=eden_db_admin
 PGPASSWORD=<STRONG_LOCAL_PASSWORD>
 PGPORT=5432
-PGSSLMODE=prefer
+PGSSLMODE=disable
 
 TENANCY_ENABLED=True
 ALLOWED_HOSTS=*
@@ -2890,20 +2866,17 @@ token if a card is lost. The public verification page requires the `student_id_c
 
 ### 13.3 Missing environment variables / settings will not load
 
-- **Observed:** `ImproperlyConfigured` such as "Production requires DATABASE_PROFILE=neon ..." or
-  "requires these environment variables: PGHOST, ...".
+- **Observed:** `ImproperlyConfigured` reporting missing PostgreSQL connection values.
 - **Cause:** a required variable is unset.
 - **Check/fix:** confirm `.env` exists and is complete (section 6). Production checks the secret
-  key length/entropy, `PGSSLMODE`, and (for S3) all five storage variables.
+  key length/entropy, validates `PGSSLMODE` when set, and checks (for S3) all five storage variables.
 
 ### 13.4 Database connection failures
 
 - **Observed:** `connection refused` / `password authentication failed` / `could not connect`.
-- **Cause:** wrong credentials/host in `.env`, PostgreSQL not running, or wrong `DATABASE_PROFILE`.
-- **Check/fix:** confirm the profile matches the block you filled in; verify the server is running
-  (`Test-NetConnection localhost -Port 5432` on Windows); check credentials with `psql`.
-  **Note:** if `DATABASE_PROFILE=neon` your local Django commands will use Neon, not a local
-  database. Set `DATABASE_PROFILE=local` for local work.
+- **Cause:** wrong PostgreSQL credentials/host in `.env` or PostgreSQL is not running.
+- **Check/fix:** verify `PGHOST`, `PGDATABASE`, `PGUSER` and `PGPASSWORD`; confirm the server is
+  running (`Test-NetConnection localhost -Port 5432` on Windows) and check credentials with `psql`.
 
 ### 13.5 Pending migrations / missing tables
 
@@ -2975,9 +2948,9 @@ token if a card is lost. The public verification page requires the `student_id_c
   .\.venv\Scripts\python.exe .\manage.py test tenancy --settings=schoolsystem.settings.tenancy_test
   ```
   `test.py` uses `test_schoolsystem_core`; `tenancy_test.py` uses `test_schoolsystem_tenancy`, so
-  they do not collide. **Tests need PostgreSQL and honour `DATABASE_PROFILE`.** Set
-  `DATABASE_PROFILE=local` before running them, or you will create test databases in your configured
-  (possibly production) database.
+  they do not collide. **Tests need PostgreSQL and use the configured `PG*` connection values.**
+  Point those values at a local PostgreSQL test instance before running them; do not run tests
+  against a production database.
 
 ---
 
@@ -2998,18 +2971,20 @@ token if a card is lost. The public verification page requires the `student_id_c
 **Could not be executed during this audit (documented honestly):**
 
 - **The database-backed test suite** was **not run**, because the local PostgreSQL instance did not
-  accept the available credentials and the configured profile (`DATABASE_PROFILE=neon`) points at a
-  remote Neon database — running the suite there would create test databases on it. Run the tests
-  yourself against a local PostgreSQL with `DATABASE_PROFILE=local` before deploying.
+  accept the available credentials and the environment selected a remote Neon database — running
+  the suite there would create test databases on it. This is a historical audit note; current
+  settings use `PG*` variables for both local and hosted PostgreSQL. Run tests against a local
+  PostgreSQL configured through those variables.
 - **A live Render/Neon deployment** was not performed here; section 9 is based on the repository's
   own `render.yaml`, `Procfile`, and settings, which are internally consistent, but the deployment
   itself should be validated in your own Render account.
 
 **Gaps and cautions found:**
 
-1. **The `.env` in the working tree is set to `DATABASE_PROFILE=neon`.** For local development,
-   change it to `local` or Django commands and tests will target the remote Neon database. (`.env`
-   is git-ignored — never commit it.)
+1. **At the time of this audit, `.env` was configured for a remote Neon database.** Current
+   settings use the `PG*` variables directly; a leftover profile entry no longer selects the
+   database. Configure `PGHOST`, `PGDATABASE`, `PGUSER` and `PGPASSWORD` for the intended database.
+   (`.env` is git-ignored — never commit it.)
 2. **The repository currently has uncommitted work** in progress, including a new `website/`
    application, `schoolsystem/urls_public.py`, and template changes. Commit or review these before
    deploying.

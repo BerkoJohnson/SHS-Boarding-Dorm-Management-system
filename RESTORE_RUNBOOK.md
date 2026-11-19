@@ -108,12 +108,10 @@ $env:PATH = "C:\Program Files\PostgreSQL\18\bin;" + $env:PATH
 
 # Local non-SSL cluster: pg_dump/pg_restore inherit PGSSLMODE.
 $env:PGSSLMODE = "disable"
-$env:DATABASE_PROFILE = "local"
-$env:DB_USER = "postgres"
-$env:DB_PASSWORD = ""
-$env:DB_HOST = "127.0.0.1"
-$env:DB_PORT = "55432"
-$env:DB_SSLMODE = "disable"
+$env:PGUSER = "postgres"
+$env:PGPASSWORD = ""
+$env:PGHOST = "127.0.0.1"
+$env:PGPORT = "55432"
 $env:TENANCY_ENABLED = "true"
 
 dropdb  -h 127.0.0.1 -p 55432 -U postgres --if-exists restore_drill_source
@@ -122,14 +120,13 @@ createdb -h 127.0.0.1 -p 55432 -U postgres restore_drill_source
 createdb -h 127.0.0.1 -p 55432 -U postgres restore_drill_target
 ```
 
-> For Neon or another SSL-only target, omit `PGSSLMODE=disable`, use
-> `DATABASE_PROFILE=neon`, and set `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`,
+> For an SSL-only target, set `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD` and
 > `PGSSLMODE=require`. Never point a drill at the production database.
 
 ### 4.2 Prepare the public schema and a sample tenant in the source
 
 ```powershell
-$env:DB_NAME = "restore_drill_source"
+$env:PGDATABASE = "restore_drill_source"
 .\.venv\Scripts\python.exe .\manage.py migrate --schema public `
   --settings=schoolsystem.settings.development
 

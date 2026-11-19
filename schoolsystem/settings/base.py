@@ -48,10 +48,6 @@ def env_bool(name, default=False):
     return value in {"1", "true", "yes", "on"}
 
 
-DATABASE_PROFILE = os.getenv("DATABASE_PROFILE", "local").strip().lower() or "local"
-if DATABASE_PROFILE not in {"local", "neon"}:
-    raise ValueError("DATABASE_PROFILE must be either 'local' or 'neon'")
-
 TENANCY_ENABLED = os.getenv("TENANCY_ENABLED", "false").strip().lower() in {
     "1",
     "true",
@@ -60,31 +56,12 @@ TENANCY_ENABLED = os.getenv("TENANCY_ENABLED", "false").strip().lower() in {
 }
 PLATFORM_ADMIN_DOMAIN = os.getenv("PLATFORM_ADMIN_DOMAIN", "").strip() or None
 
-if DATABASE_PROFILE == "neon":
-    required_neon_settings = ("PGHOST", "PGDATABASE", "PGUSER", "PGPASSWORD")
-    missing_neon_settings = [
-        name for name in required_neon_settings if not os.getenv(name, "").strip()
-    ]
-    if missing_neon_settings:
-        missing_settings = ", ".join(missing_neon_settings)
-        raise ValueError(
-            f"DATABASE_PROFILE='neon' requires these environment variables: "
-            f"{missing_settings}"
-        )
-
-    DB_NAME = os.environ["PGDATABASE"]
-    DB_USER = os.environ["PGUSER"]
-    DB_PASSWORD = os.environ["PGPASSWORD"]
-    DB_HOST = os.environ["PGHOST"]
-    DB_PORT = os.getenv("PGPORT", "5432").strip() or "5432"
-    DB_SSLMODE = os.getenv("PGSSLMODE", "require").strip() or "require"
-else:
-    DB_NAME = os.getenv("DB_NAME", "schoolsystem_db")
-    DB_USER = os.getenv("DB_USER", "postgres")
-    DB_PASSWORD = os.getenv("DB_PASSWORD", "postgres")
-    DB_HOST = os.getenv("DB_HOST", "localhost")
-    DB_PORT = os.getenv("DB_PORT", "5432")
-    DB_SSLMODE = os.getenv("DB_SSLMODE", "").strip()
+DB_NAME = os.getenv("PGDATABASE", "").strip() or "schoolsystem_db"
+DB_USER = os.getenv("PGUSER", "").strip() or "postgres"
+DB_PASSWORD = os.getenv("PGPASSWORD", "") or "postgres"
+DB_HOST = os.getenv("PGHOST", "").strip() or "localhost"
+DB_PORT = os.getenv("PGPORT", "").strip() or "5432"
+DB_SSLMODE = os.getenv("PGSSLMODE", "").strip()
 
 # Application definition
 

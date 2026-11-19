@@ -24,12 +24,11 @@ jobs:
           --health-retries 5
     env:
       TENANCY_ENABLED: "true"
-      DATABASE_PROFILE: local
-      DB_NAME: schoolsystem_test
-      DB_USER: postgres
-      DB_PASSWORD: postgres
-      DB_HOST: 127.0.0.1
-      DB_PORT: "5432"
+      PGDATABASE: schoolsystem_test
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -88,12 +87,11 @@ jobs:
           --health-retries 5
     env:
       TENANCY_ENABLED: "false"
-      DATABASE_PROFILE: local
-      DB_NAME: schoolsystem_test
-      DB_USER: postgres
-      DB_PASSWORD: postgres
-      DB_HOST: 127.0.0.1
-      DB_PORT: "5432"
+      PGDATABASE: schoolsystem_test
+      PGUSER: postgres
+      PGPASSWORD: postgres
+      PGHOST: 127.0.0.1
+      PGPORT: "5432"
       REDIS_URL: redis://127.0.0.1:6379/0
       DJANGO_SECRET_KEY: ci-only-secret-key-with-more-than-fifty-characters-1234567890
       DEBUG: "False"
@@ -116,7 +114,6 @@ jobs:
           --noinput
       - name: Check production security configuration
         env:
-          DATABASE_PROFILE: neon
           PGHOST: 127.0.0.1
           PGDATABASE: postgres
           PGUSER: postgres

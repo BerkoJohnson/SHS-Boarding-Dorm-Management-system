@@ -7,7 +7,7 @@ from django.test import SimpleTestCase
 
 
 class ProductionSettingsTests(SimpleTestCase):
-    def test_production_settings_select_neon_when_env_profile_is_local(self):
+    def test_production_settings_use_pg_variables_with_legacy_local_profile(self):
         environment = os.environ.copy()
         environment.update(
             {
@@ -30,7 +30,7 @@ class ProductionSettingsTests(SimpleTestCase):
         )
         script = (
             "from django.conf import settings; "
-            "assert settings.DATABASE_PROFILE == 'neon'; "
+            "assert not hasattr(settings, 'DATABASE_PROFILE'); "
             "assert settings.DATABASES['default']['HOST'] == "
             "'production-db.example.test'; "
             "assert settings.DATABASES['default']['NAME'] == "
