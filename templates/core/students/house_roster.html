@@ -3,72 +3,11 @@
 {% block title %}{{ house.name }} Students &amp; Placement | SHS Management System{% endblock %}
 
 {% block content %}
-<div class="mx-auto max-w-7xl space-y-4" x-data="{
-       placementModalOpen: false,
-       selectedStudentIds: [],
-       getPageCheckboxes(event) {
-         const container = (event && event.target ? event.target.closest('table') : null)
-           || document.getElementById('house-roster-workspace')
-           || (this.$root ? this.$root : document);
-         return Array.from(container.querySelectorAll('input[data-boarder-checkbox]'));
-       },
-       isAllOnPageSelected() {
-         const boxes = this.getPageCheckboxes();
-         if (!boxes.length) return false;
-         return boxes.every(cb => this.selectedStudentIds.includes(cb.value));
-       },
-       toggleAllOnPage(event) {
-         const boxes = this.getPageCheckboxes(event);
-         const pageIds = boxes.map(cb => cb.value);
-         if (!pageIds.length) return;
-         if (event.target.checked) {
-           const merged = new Set([...this.selectedStudentIds, ...pageIds]);
-           this.selectedStudentIds = Array.from(merged);
-           boxes.forEach(cb => { cb.checked = true; });
-         } else {
-           this.selectedStudentIds = this.selectedStudentIds.filter(id => !pageIds.includes(id));
-           boxes.forEach(cb => { cb.checked = false; });
-         }
-       },
-       clearSelection() {
-         this.selectedStudentIds = [];
-         const boxes = this.getPageCheckboxes();
-         boxes.forEach(cb => { cb.checked = false; });
-       },
-       openBulkRoomModal() {
-         if (!this.selectedStudentIds.length) return;
-         this.placementModalOpen = true;
-         const params = new URLSearchParams();
-         params.set('student_ids', this.selectedStudentIds.join(','));
-         htmx.ajax('GET', '{% url 'core:house_bulk_room_assignment' house.pk %}?' + params.toString(), {
-           target: '#placement-modal-content',
-           swap: 'innerHTML'
-         });
-       },
-       removeSelectedStudent(idToRemove) {
-         this.selectedStudentIds = this.selectedStudentIds.filter(id => id !== idToRemove);
-         const cb = document.querySelector(`input[data-boarder-checkbox][value=" ${idToRemove}"]`); if (cb)
-  cb.checked=false; if (!this.selectedStudentIds.length) { this.placementModalOpen=false; return; } const params=new
-  URLSearchParams(); params.set('student_ids', this.selectedStudentIds.join(','));
-  htmx.ajax('GET', '{% url "core:house_bulk_room_assignment" house.pk %}?' + params.toString(), {
-  target: '#placement-modal-content' , swap: 'innerHTML' }); }, openAutoPlacementModal(dormId='' ) {
-  this.placementModalOpen=true; const params=new URLSearchParams(); if (dormId) params.set('dormitory', dormId); const
-  queryStr=params.toString(); htmx.ajax('GET', '{% url "core:house_auto_placement" house.pk %}' + (queryStr ? '?' +
-  queryStr : '' ), { target: '#placement-modal-content' , swap: 'innerHTML' }); }, selectGenderOnPage(gender) { const
-  boxes=this.getPageCheckboxes(); const matchingIds=boxes.filter(cb=> cb.dataset.studentGender === gender).map(cb =>
-  cb.value);
-  this.selectedStudentIds = matchingIds;
-  boxes.forEach(cb => { cb.checked = matchingIds.includes(cb.value); });
-  },
-  refreshRosterWorkspace() {
-  this.placementModalOpen = false;
-  this.clearSelection();
-  htmx.ajax('GET', window.location.pathname + window.location.search, {
-  target: '#house-roster-workspace',
-  swap: 'innerHTML'
-  });
-  }
-  }"
+<div class="mx-auto max-w-7xl space-y-4"
+  x-data="houseRosterManager({
+    bulkUrl: '{% url 'core:house_bulk_room_assignment' house.pk %}',
+    autoPlacementUrl: '{% url 'core:house_auto_placement' house.pk %}'
+  })"
   @placement-saved.window="refreshRosterWorkspace()"
   @keydown.escape.window="placementModalOpen = false">
 
@@ -151,6 +90,115 @@
 </div>
 
 <script nonce="{{ request.csp_nonce }}">
+  window.houseRosterManager = function (config) {
+    const bulkUrl = (config && config.bulkUrl) || '';
+    const autoPlacementUrl = (config && config.autoPlacementUrl) || '';
+
+    return {
+      placementModalOpen: false,
+      selectedStudentIds: [],
+
+      getPageCheckboxes(event) {
+        const container = (event && event.target ? event.target.closest('table') : null)
+          || document.getElementById('house-roster-workspace')
+          || (this.$root ? this.$root : document);
+        return Array.from(container.querySelectorAll('input[data-boarder-checkbox]'));
+      },
+
+      isAllOnPageSelected() {
+        const boxes = this.getPageCheckboxes();
+        if (!boxes.length) return false;
+        return boxes.every(cb => this.selectedStudentIds.includes(cb.value));
+      },
+
+      toggleAllOnPage(event) {
+        const boxes = this.getPageCheckboxes(event);
+        const pageIds = boxes.map(cb => cb.value);
+        if (!pageIds.length) return;
+        if (event && event.target && event.target.checked) {
+          const merged = new Set([...this.selectedStudentIds, ...pageIds]);
+          this.selectedStudentIds = Array.from(merged);
+          boxes.forEach(cb => { cb.checked = true; });
+        } else {
+          this.selectedStudentIds = this.selectedStudentIds.filter(id => !pageIds.includes(id));
+          boxes.forEach(cb => { cb.checked = false; });
+        }
+      },
+
+      clearSelection() {
+        this.selectedStudentIds = [];
+        const boxes = this.getPageCheckboxes();
+        boxes.forEach(cb => { cb.checked = false; });
+      },
+
+      openBulkRoomModal() {
+        if (!this.selectedStudentIds.length) return;
+        this.placementModalOpen = true;
+        const params = new URLSearchParams();
+        params.set('student_ids', this.selectedStudentIds.join(','));
+        htmx.ajax('GET', bulkUrl + '?' + params.toString(), {
+          target: '#placement-modal-content',
+          swap: 'innerHTML'
+        });
+      },
+
+      removeSelectedStudent(idToRemove) {
+        this.selectedStudentIds = this.selectedStudentIds.filter(id => id !== idToRemove);
+        const cb = document.querySelector('input[data-boarder-checkbox][value="' + idToRemove + '"]');
+        if (cb) cb.checked = false;
+        if (!this.selectedStudentIds.length) {
+          this.placementModalOpen = false;
+          return;
+        }
+        const params = new URLSearchParams();
+        params.set('student_ids', this.selectedStudentIds.join(','));
+        htmx.ajax('GET', bulkUrl + '?' + params.toString(), {
+          target: '#placement-modal-content',
+          swap: 'innerHTML'
+        });
+      },
+
+      openAutoPlacementModal(dormId) {
+        this.placementModalOpen = true;
+        const params = new URLSearchParams();
+        if (dormId) params.set('dormitory', dormId);
+        const queryStr = params.toString();
+        htmx.ajax('GET', autoPlacementUrl + (queryStr ? '?' + queryStr : ''), {
+          target: '#placement-modal-content',
+          swap: 'innerHTML'
+        });
+      },
+
+      selectGenderOnPage(gender) {
+        const boxes = this.getPageCheckboxes();
+        const matchingIds = boxes
+          .filter(cb => cb.dataset.studentGender === gender)
+          .map(cb => cb.value);
+        this.selectedStudentIds = matchingIds;
+        boxes.forEach(cb => {
+          cb.checked = matchingIds.includes(cb.value);
+        });
+      },
+
+      refreshRosterWorkspace() {
+        this.placementModalOpen = false;
+        this.clearSelection();
+        htmx.ajax('GET', window.location.pathname + window.location.search, {
+          target: '#house-roster-workspace',
+          swap: 'innerHTML'
+        });
+      }
+    };
+  };
+
+  if (window.Alpine) {
+    Alpine.data('houseRosterManager', window.houseRosterManager);
+  } else {
+    document.addEventListener('alpine:init', function () {
+      Alpine.data('houseRosterManager', window.houseRosterManager);
+    });
+  }
+
   document.body.addEventListener("placementSaved", function () {
     window.dispatchEvent(new CustomEvent("placement-saved"));
   });
