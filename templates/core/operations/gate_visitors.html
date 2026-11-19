@@ -37,13 +37,13 @@
 
   <!-- Quick Metrics & Actions Bar -->
   <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-2xs">
+    <div class="bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-700/80 rounded-xl p-4 shadow-xs">
       <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">On Campus Now</span>
+        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">On Campus Now</span>
         <span class="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
       </div>
-      <div class="mt-2 flex items-baseline gap-2">
-        <span class="text-2xl font-black text-emerald-600 dark:text-emerald-400">{{ on_campus_count }}</span>
+      <div class="mt-1 flex items-baseline gap-2">
+        <span class="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{{ on_campus_count }}</span>
         <span class="text-xs text-slate-500 dark:text-slate-400">visitors</span>
         {% if overstay_count %}
         <span class="ml-auto inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-800">
@@ -53,42 +53,42 @@
       </div>
     </div>
 
-    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-2xs">
+    <div class="bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-700/80 rounded-xl p-4 shadow-xs">
       <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Checked Out Today</span>
+        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Checked Out Today</span>
         <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
         </svg>
       </div>
-      <div class="mt-2 flex items-baseline gap-2">
-        <span class="text-2xl font-black text-slate-700 dark:text-slate-300">{{ checked_out_count }}</span>
+      <div class="mt-1 flex items-baseline gap-2">
+        <span class="text-2xl font-bold text-slate-700 dark:text-slate-200">{{ checked_out_count }}</span>
         <span class="text-xs text-slate-500 dark:text-slate-400">visitors</span>
       </div>
     </div>
 
-    <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-2xs">
+    <div class="bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-700/80 rounded-xl p-4 shadow-xs">
       <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Logged Today</span>
+        <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Total Logged Today</span>
         <svg class="w-4 h-4 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
         </svg>
       </div>
-      <div class="mt-2 flex items-baseline gap-2">
-        <span class="text-2xl font-black text-brand-600 dark:text-brand-400">{{ total_today_count }}</span>
+      <div class="mt-1 flex items-baseline gap-2">
+        <span class="text-2xl font-bold text-slate-900 dark:text-white">{{ total_today_count }}</span>
         <span class="text-xs text-slate-500 dark:text-slate-400">{{ today_date|date:"d M Y" }}</span>
       </div>
     </div>
 
     <div class="flex flex-col justify-center gap-2">
-      <button type="button" @click="showCheckinModal = true" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 active:bg-emerald-800 text-white font-semibold text-xs rounded-xl shadow-xs transition">
-        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <button type="button" @click="showCheckinModal = true" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white font-semibold text-xs rounded-lg dark:bg-[#0f172a] dark:border dark:border-slate-700/80 shadow-xs transition">
+        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
         </svg>
         <span>Check In New Visitor</span>
       </button>
 
-      <a href="{% url 'core:gate_visitors_print' %}" target="_blank" class="w-full inline-flex items-center justify-center gap-2 px-4 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 font-semibold text-xs rounded-xl shadow-2xs transition">
-        <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <a href="{% url 'core:gate_visitors_print' %}" target="_blank" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white dark:bg-slate-800/60 border border-slate-300 dark:border-slate-700/80 hover:bg-slate-50 dark:hover:bg-slate-700/60 text-slate-700 dark:text-slate-200 font-semibold text-xs rounded-lg shadow-xs transition">
+        <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
         </svg>
         <span>Print Today's Register</span>
@@ -98,11 +98,11 @@
       <form method="post" action="{% url 'core:gate_visitor_bulk_checkout' %}" onsubmit="return confirm('Check out all {{ on_campus_count }} visitor(s) currently marked on campus?');">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ request.get_full_path }}">
-        <button type="submit" class="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-amber-500 hover:bg-amber-600 active:bg-amber-700 text-white font-semibold text-xs rounded-xl shadow-xs transition">
-          <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <button type="submit" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs rounded-lg shadow-xs transition">
+          <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
           </svg>
-          <span>Check Out All Remaining ({{ on_campus_count }})</span>
+          <span>Check Out Remaining ({{ on_campus_count }})</span>
         </button>
       </form>
       {% endif %}
@@ -110,16 +110,16 @@
   </div>
 
   <!-- Search & View Filter Tabs -->
-  <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 shadow-2xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+  <div class="bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-700/80 rounded-xl p-3 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
     <!-- Filter Tabs -->
-    <div class="flex items-center gap-1.5 p-1 bg-slate-100 dark:bg-slate-800/70 rounded-xl border border-slate-200/80 dark:border-slate-700/60 text-xs font-semibold">
-      <a href="?tab=on_campus{% if search_query %}&q={{ search_query }}{% endif %}" class="px-3 py-1.5 rounded-lg transition {% if current_tab == 'on_campus' %}bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs{% else %}text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white{% endif %}">
+    <div class="flex items-center gap-1.5 text-xs font-medium">
+      <a href="?tab=on_campus{% if search_query %}&q={{ search_query }}{% endif %}" class="px-3 py-1.5 rounded-lg border transition {% if current_tab == 'on_campus' %}bg-white border-brand-300 text-brand-700 dark:bg-slate-800 dark:border-slate-600 dark:text-white shadow-2xs font-semibold{% else %}border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/50{% endif %}">
         On Campus ({{ on_campus_count }})
       </a>
-      <a href="?tab=checked_out{% if search_query %}&q={{ search_query }}{% endif %}" class="px-3 py-1.5 rounded-lg transition {% if current_tab == 'checked_out' %}bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs{% else %}text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white{% endif %}">
+      <a href="?tab=checked_out{% if search_query %}&q={{ search_query }}{% endif %}" class="px-3 py-1.5 rounded-lg border transition {% if current_tab == 'checked_out' %}bg-white border-brand-300 text-brand-700 dark:bg-slate-800 dark:border-slate-600 dark:text-white shadow-2xs font-semibold{% else %}border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/50{% endif %}">
         Checked Out ({{ checked_out_count }})
       </a>
-      <a href="?tab=all_today{% if search_query %}&q={{ search_query }}{% endif %}" class="px-3 py-1.5 rounded-lg transition {% if current_tab == 'all_today' %}bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-2xs{% else %}text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white{% endif %}">
+      <a href="?tab=all_today{% if search_query %}&q={{ search_query }}{% endif %}" class="px-3 py-1.5 rounded-lg border transition {% if current_tab == 'all_today' %}bg-white border-brand-300 text-brand-700 dark:bg-slate-800 dark:border-slate-600 dark:text-white shadow-2xs font-semibold{% else %}border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-slate-800/50{% endif %}">
         All Today ({{ total_today_count }})
       </a>
     </div>
@@ -128,12 +128,9 @@
     <form method="get" class="flex items-center gap-2 max-w-md w-full">
       <input type="hidden" name="tab" value="{{ current_tab }}">
       <div class="relative flex-1">
-        <input type="text" name="q" value="{{ search_query }}" placeholder="Search by name, phone, Ghana Card, student, badge..." class="w-full pl-9 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-900 dark:text-white focus:outline-hidden focus:ring-2 focus:ring-brand-500">
-        <svg class="w-4 h-4 text-slate-400 absolute left-3 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-        </svg>
+        <input type="text" name="q" value="{{ search_query }}" placeholder="Search by name, phone, Ghana Card, student, badge..." class="w-full px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 placeholder-slate-400 focus:border-brand-500 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white dark:placeholder-slate-500">
       </div>
-      <button type="submit" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-medium rounded-lg transition">
+      <button type="submit" class="px-3 py-2 text-xs font-semibold text-white rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-[#0f172a] dark:border dark:border-slate-700/80 shadow-xs transition">
         Filter
       </button>
       {% if search_query %}
@@ -143,10 +140,10 @@
   </div>
 
   <!-- Visitors List Table -->
-  <div class="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden shadow-2xs">
+  <div class="bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-700/80 rounded-xl overflow-hidden shadow-xs">
     <div class="overflow-x-auto">
       <table class="w-full text-left text-xs border-collapse">
-        <thead class="bg-slate-50 dark:bg-slate-950/60 border-b border-slate-200 dark:border-slate-800 text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
+        <thead class="bg-slate-50 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:bg-[#0f172a]/60 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
           <tr>
             <th class="py-3 px-4">Visitor & ID</th>
             <th class="py-3 px-4">Purpose & Relationship</th>

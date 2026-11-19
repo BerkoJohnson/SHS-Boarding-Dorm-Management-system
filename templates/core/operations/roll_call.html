@@ -7,15 +7,17 @@
 <div class="space-y-4" x-data="{ isNewSessionOpen: false }">
 
   <!-- ROLL CALL HEADER -->
-  <div class="bg-white rounded-xl border border-slate-200/90 p-4 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3">
+  <header
+    class="flex flex-col gap-3 p-4 bg-white border shadow-xs rounded-xl border-slate-200 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700/80 dark:bg-[#131b2e]">
     <div>
       <div class="flex items-center gap-2">
-        <h1 class="text-base font-bold text-slate-900">Roll Call Sessions</h1>
-        <span class="px-2 py-0.5 text-[10px] font-semibold bg-slate-100 text-slate-700 rounded-md">
+        <h1 class="text-base font-bold text-slate-900 dark:text-white">Roll Call Sessions</h1>
+        <span
+          class="px-2 py-0.5 text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-md">
           House Attendance
         </span>
       </div>
-      <p class="text-xs text-slate-500 mt-0.5">
+      <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
         Manage roll-call sessions and attendance for boarders in your authorized house scope.
       </p>
     </div>
@@ -23,35 +25,34 @@
     <div class="flex flex-wrap items-center gap-2">
       {% if can_manage_roll_call_corrections %}
       <a href="{% url 'core:roll_call_corrections' %}"
-         class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-50">
-        <span>Roll Call Corrections</span>
+        class="px-3 py-2 text-xs font-semibold border rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition inline-flex items-center gap-1.5">
+        <span>Corrections</span>
       </a>
       {% endif %}
       {% if can_manage_roll_call_staff %}
       <a href="{% url 'core:roll_call_staff_accounts' %}"
-         class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-50">
-        <span>Manage Roll Call Staff</span>
+        class="px-3 py-2 text-xs font-semibold border rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition inline-flex items-center gap-1.5">
+        <span>Staff Accounts</span>
       </a>
       {% endif %}
       <a href="{% url 'core:roll_call_print_sheet' %}{% if current_session and current_session.house_id %}?house={{ current_session.house_id }}{% elif selected_house_id %}?house={{ selected_house_id }}{% endif %}"
-         target="_blank"
-         title="Print A4 roll-call muster sheet for paper roll call"
-         class="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-xs transition hover:bg-slate-50">
-        <svg class="h-3.5 w-3.5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/>
+        target="_blank" title="Print A4 roll-call muster sheet for paper roll call"
+        class="px-3 py-2 text-xs font-semibold border rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition inline-flex items-center gap-1.5">
+        <svg class="h-3.5 w-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+            d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
         </svg>
         <span>Print Muster Sheet</span>
       </a>
-      <button type="button"
-              @click="isNewSessionOpen = true"
-              class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white font-medium rounded-lg text-xs transition shadow-xs">
+      <button type="button" @click="isNewSessionOpen = true"
+        class="px-3 py-2 text-xs font-semibold text-white rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-[#0f172a] dark:border dark:border-slate-700/80 shadow-xs transition inline-flex items-center gap-1.5">
         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
         </svg>
         <span>New Roll Call</span>
       </button>
     </div>
-  </div>
+  </header>
 
   {% if pending_follow_up_count %}
   <section class="overflow-hidden rounded-xl border border-amber-200 bg-white shadow-xs">
@@ -59,7 +60,8 @@
       <div>
         <h2 class="text-xs font-bold text-amber-900">Absence Follow-Up Queue</h2>
         <p class="mt-0.5 text-[10px] text-amber-800">
-          {{ pending_follow_up_count }} absence(s) awaiting review; an absence is not a conduct incident unless confirmed.
+          {{ pending_follow_up_count }} absence(s) awaiting review; an absence is not a conduct incident unless
+          confirmed.
         </p>
       </div>
       <span class="rounded-full border border-amber-200 bg-white px-2 py-0.5 text-[10px] font-semibold text-amber-800">
@@ -69,7 +71,7 @@
     <div class="divide-y divide-slate-100">
       {% for follow_up in pending_follow_ups %}
       <a href="?session_id={{ follow_up.entry.session_id }}{% if selected_house %}&house={{ selected_house }}{% endif %}"
-         class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 hover:bg-amber-50/40">
+        class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 hover:bg-amber-50/40">
         <span class="min-w-0">
           <strong class="block truncate text-xs text-slate-800">{{ follow_up.entry.student.full_name }}</strong>
           <span class="text-[10px] text-slate-500">
@@ -85,78 +87,84 @@
   {% endif %}
 
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,7fr)]">
-    
+
     <!-- Left Session History & Selector Column -->
     <div class="min-w-0 space-y-3 order-2 lg:order-1">
-      <div class="bg-white rounded-xl border border-slate-200/90 overflow-hidden shadow-xs">
-        <div class="px-3.5 py-2.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-          <span class="text-xs font-bold text-slate-800">Roll Call Sessions</span>
+      <div
+        class="bg-white dark:bg-[#131b2e] rounded-xl border border-slate-200 dark:border-slate-700/80 overflow-hidden shadow-xs">
+        <div
+          class="px-3.5 py-2.5 bg-slate-50 dark:bg-[#0f172a]/60 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+          <span class="text-xs font-bold text-slate-800 dark:text-slate-200">Roll Call Sessions</span>
           <span class="text-[10px] text-slate-400 font-mono">{{ recent_sessions|length }} recent</span>
         </div>
 
         <!-- Filter bar -->
-        <form method="get" action="{% url 'core:roll_call_sessions' %}" class="p-2 border-b border-slate-100 bg-slate-50/40">
-          <select name="house" 
-                  {% if not can_view_all_houses %}disabled{% endif %}
-                  @change="$el.form.submit()"
-                  class="w-full text-xs py-1 px-2 border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-brand-500">
+        <form method="get" action="{% url 'core:roll_call_sessions' %}"
+          class="p-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50/40 dark:bg-[#0f172a]/30">
+          <select name="house" {% if not can_view_all_houses %}disabled{% endif %} @change="$el.form.submit()"
+            class="w-full text-xs py-1.5 px-2.5 border border-slate-300 dark:border-slate-700/80 rounded-lg bg-white dark:bg-[#0f172a]/60 text-slate-800 dark:text-white focus:outline-none focus:border-brand-500">
             {% if can_view_all_houses %}
-              <option value="">All Houses</option>
+            <option value="">All Houses</option>
             {% endif %}
             {% for house in houses %}
-              <option value="{{ house.id }}" {% if selected_house == house.id|stringformat:"s" %}selected{% endif %}>
-                {{ house.name }}
-              </option>
+            <option value="{{ house.id }}" {% if selected_house == house.id|stringformat:"s" %}selected{% endif %}>
+              {{ house.name }}
+            </option>
             {% endfor %}
           </select>
         </form>
 
         <!-- Sessions List -->
-        <div class="divide-y divide-slate-100 max-h-[540px] overflow-y-auto">
+        <div class="divide-y divide-slate-100 dark:divide-slate-800 max-h-[540px] overflow-y-auto">
           {% for session in recent_sessions %}
-            <a href="?session_id={{ session.id }}{% if selected_house %}&house={{ selected_house }}{% endif %}"
-               class="block p-3 hover:bg-slate-50 transition group {% if current_session and current_session.id == session.id %}bg-slate-100/70 border-l-4 border-brand-600{% endif %}">
-              <div class="flex items-center justify-between">
-                <span class="font-bold text-xs text-slate-800 group-hover:text-brand-600 truncate">
-                  {{ session.house.name }}
+          <a href="?session_id={{ session.id }}{% if selected_house %}&house={{ selected_house }}{% endif %}"
+            class="block p-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition group {% if current_session and current_session.id == session.id %}bg-slate-100/70 dark:bg-slate-800/60 border-l-4 border-brand-600{% endif %}">
+            <div class="flex items-center justify-between">
+              <span
+                class="font-bold text-xs text-slate-800 dark:text-slate-200 group-hover:text-brand-600 dark:group-hover:text-sky-300 truncate">
+                {{ session.house.name }}
+              </span>
+              <span class="flex shrink-0 items-center gap-1">
+                <span
+                  class="rounded px-1.5 py-0.5 text-[9px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300">
+                  {{ session.dormitory.name|default:"Legacy session" }}
                 </span>
-                <span class="flex shrink-0 items-center gap-1">
-                  <span class="rounded px-1.5 py-0.5 text-[9px] font-semibold bg-purple-50 text-purple-700">
-                    {{ session.dormitory.name|default:"Legacy session" }}
-                  </span>
-                  {% if session.status == 'In Progress' %}
-                    <span class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-50 text-amber-700 border border-amber-200">
-                      Active
-                    </span>
-                  {% elif session.status == 'Expired' %}
-                    <span class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-rose-50 text-rose-700 border border-rose-200">
-                      Expired
-                    </span>
-                  {% else %}
-                    <span class="px-1.5 py-0.5 text-[9px] font-medium rounded bg-slate-100 text-slate-500">
-                      Done
-                    </span>
-                  {% endif %}
+                {% if session.status == 'In Progress' %}
+                <span
+                  class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                  Active
                 </span>
-              </div>
-
-              <div class="text-[11px] text-slate-500 mt-1 flex items-center justify-between">
-                <span>{{ session.get_session_type_display }}</span>
-                <span>{{ session.date|date:"M d" }}</span>
-              </div>
-
-              <!-- Mini Progress Bar -->
-              <div class="mt-2 flex items-center gap-2">
-                <div class="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                  <div class="h-full bg-emerald-500 rounded-full" style="width: {{ session.attendance_rate }}%"></div>
-                </div>
-                <span class="text-[10px] font-mono text-slate-400">{{ session.present_count }}/{{ session.total_students }} present</span>
-              </div>
-            </a>
-          {% empty %}
-            <div class="p-6 text-center text-slate-400 text-xs">
-              No roll call sessions found for this filter.
+                {% elif session.status == 'Expired' %}
+                <span
+                  class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
+                  Expired
+                </span>
+                {% else %}
+                <span
+                  class="px-1.5 py-0.5 text-[9px] font-medium rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400">
+                  Done
+                </span>
+                {% endif %}
+              </span>
             </div>
+
+            <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center justify-between">
+              <span>{{ session.get_session_type_display }}</span>
+              <span>{{ session.date|date:"M d" }}</span>
+            </div>
+
+            <!-- Mini Progress Bar -->
+            <div class="mt-2 flex items-center gap-2">
+              <div class="flex-1 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div class="h-full bg-emerald-500 rounded-full" style="width: {{ session.attendance_rate }}%"></div>
+              </div>
+              <span class="text-[10px] font-mono text-slate-400 dark:text-slate-500">{{ session.present_count }}/{{ session.total_students }} present</span>
+            </div>
+          </a>
+          {% empty %}
+          <div class="p-6 text-center text-slate-400 text-xs">
+            No roll call sessions found for this filter.
+          </div>
           {% endfor %}
         </div>
       </div>
@@ -171,36 +179,26 @@
 
   <!-- MODAL: START NEW ROLL CALL -->
   {% if can_access_roll_call %}
-  <div x-show="isNewSessionOpen" 
-       x-cloak 
-       class="fixed inset-0 z-50 overflow-y-auto"
-       aria-labelledby="modal-title" role="dialog" aria-modal="true">
+  <div x-show="isNewSessionOpen" x-cloak class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title"
+    role="dialog" aria-modal="true">
     <div class="flex items-center justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
-      
+
       <!-- Backdrop -->
-      <div x-show="isNewSessionOpen" 
-           x-transition:enter="ease-out duration-200"
-           x-transition:enter-start="opacity-0"
-           x-transition:enter-end="opacity-100"
-           x-transition:leave="ease-in duration-150"
-           x-transition:leave-start="opacity-100"
-           x-transition:leave-end="opacity-0"
-           @click="isNewSessionOpen = false"
-           class="fixed inset-0 bg-slate-950/85 backdrop-blur-md transition-opacity"
-           aria-hidden="true"></div>
+      <div x-show="isNewSessionOpen" x-transition:enter="ease-out duration-200" x-transition:enter-start="opacity-0"
+        x-transition:enter-end="opacity-100" x-transition:leave="ease-in duration-150"
+        x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0" @click="isNewSessionOpen = false"
+        class="fixed inset-0 bg-slate-950/85 backdrop-blur-md transition-opacity" aria-hidden="true"></div>
 
       <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
 
       <!-- Modal Card -->
-      <div x-show="isNewSessionOpen"
-           x-transition:enter="ease-out duration-200"
-           x-transition:enter-start="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-           x-transition:enter-end="opacity-100 translate-y-0 sm:scale-100"
-           x-transition:leave="ease-in duration-150"
-           x-transition:leave-start="opacity-100 translate-y-0 sm:scale-100"
-           x-transition:leave-end="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-           class="inline-block align-bottom bg-[#131b2e] rounded-2xl text-left overflow-hidden shadow-2xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full border border-slate-700/80">
-        
+      <div x-show="isNewSessionOpen" x-transition:enter="ease-out duration-200"
+        x-transition:enter-start="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
+        x-transition:enter-end="opacity-100 translate-y-0 sm:scale-100" x-transition:leave="ease-in duration-150"
+        x-transition:leave-start="opacity-100 translate-y-0 sm:scale-100"
+        x-transition:leave-end="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
+        class="inline-block align-bottom bg-[#131b2e] rounded-2xl text-left overflow-hidden shadow-2xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full border border-slate-700/80">
+
         <form method="post" action="{% url 'core:roll_call_create' %}">
           {% csrf_token %}
           <div class="px-6 pt-6 pb-5">
@@ -209,11 +207,13 @@
                 <h3 class="text-base font-bold text-white tracking-tight" id="modal-title">
                   Start New Roll Call
                 </h3>
-                <p class="text-xs text-slate-400 mt-0.5">Initialize dormitory evening, morning, or emergency muster roll</p>
+                <p class="text-xs text-slate-400 mt-0.5">Initialize dormitory evening, morning, or emergency muster roll
+                </p>
               </div>
-              <button type="button" @click="isNewSessionOpen = false" class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close modal">
+              <button type="button" @click="isNewSessionOpen = false"
+                class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close modal">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
                 </svg>
               </button>
             </div>
@@ -221,44 +221,56 @@
             <div class="space-y-4 mt-4 text-xs">
               <!-- Dormitory Selection -->
               <div>
-                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Dormitory <span class="text-rose-400">*</span></label>
-                <select name="dormitory" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-700/80 bg-[#0f172a]/60 text-white text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 focus:outline-none transition">
+                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Dormitory <span
+                    class="text-rose-400">*</span></label>
+                <select name="dormitory" required
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-700/80 bg-[#0f172a]/60 text-white text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 focus:outline-none transition">
                   {% for dormitory in available_roll_call_dormitories %}
-                    <option value="{{ dormitory.id }}" class="bg-slate-900 text-white">{{ dormitory.house.name }} — {{ dormitory.name }}</option>
+                  <option value="{{ dormitory.id }}" class="bg-slate-900 text-white">{{ dormitory.house.name }} — {{ dormitory.name }}</option>
                   {% endfor %}
                 </select>
               </div>
 
               <!-- Session Type -->
               <div>
-                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Inspection Type <span class="text-rose-400">*</span></label>
-                <select name="session_type" required class="w-full px-3.5 py-2.5 rounded-xl border border-slate-700/80 bg-[#0f172a]/60 text-white text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 focus:outline-none transition">
-                  <option value="Evening" selected class="bg-slate-900 text-white">Evening Roll Call (Lights Out Check)</option>
+                <label class="block text-xs font-semibold text-slate-300 mb-1.5">Inspection Type <span
+                    class="text-rose-400">*</span></label>
+                <select name="session_type" required
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-700/80 bg-[#0f172a]/60 text-white text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 focus:outline-none transition">
+                  <option value="Evening" selected class="bg-slate-900 text-white">Evening Roll Call (Lights Out Check)
+                  </option>
                   <option value="Morning" class="bg-slate-900 text-white">Morning Roll Call & Assembly</option>
-                  <option value="Special" class="bg-slate-900 text-white">Special / Emergency Compound Roll Call</option>
+                  <option value="Special" class="bg-slate-900 text-white">Special / Emergency Compound Roll Call
+                  </option>
                 </select>
-                <p class="mt-1.5 text-[11px] text-slate-400">Morning: 4:30–6:30 AM. Evening: 5:00–10:00 PM. Special / Emergency roll calls may be started at any time.</p>
+                <p class="mt-1.5 text-[11px] text-slate-400">Morning: 4:30–6:30 AM. Evening: 5:00–10:00 PM. Special /
+                  Emergency roll calls may be started at any time.</p>
               </div>
 
               <!-- Notes -->
               <div>
                 <label class="block text-xs font-semibold text-slate-300 mb-1.5">Inspection Notes (Optional)</label>
-                <textarea name="notes" rows="2" placeholder="e.g. Rainy evening check, post-prep inspection..." class="w-full px-3.5 py-2.5 rounded-xl border border-slate-700/80 bg-[#0f172a]/60 text-white placeholder-slate-500 text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 focus:outline-none transition"></textarea>
+                <textarea name="notes" rows="2" placeholder="e.g. Rainy evening check, post-prep inspection..."
+                  class="w-full px-3.5 py-2.5 rounded-xl border border-slate-700/80 bg-[#0f172a]/60 text-white placeholder-slate-500 text-xs focus:ring-1 focus:ring-sky-500 focus:border-sky-500 focus:outline-none transition"></textarea>
               </div>
 
               <div class="p-3.5 bg-[#0f172a]/50 rounded-xl border border-slate-800 text-slate-300 text-xs">
-                Students start as <strong class="text-white">Unmarked</strong> and must be verified before finalizing. Students currently out on active gate exeats will automatically be marked as <strong class="text-sky-300">On Exeat</strong>.
+                Students start as <strong class="text-white">Unmarked</strong> and must be verified before finalizing.
+                Students currently out on active gate exeats will automatically be marked as <strong
+                  class="text-sky-300">On Exeat</strong>.
               </div>
             </div>
           </div>
 
           <div class="px-6 py-4 bg-[#131b2e] border-t border-slate-800 flex items-center justify-end gap-2.5">
-            <button type="button" @click="isNewSessionOpen = false" class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">
+            <button type="button" @click="isNewSessionOpen = false"
+              class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">
               Cancel
             </button>
-            <button type="submit" class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition">
+            <button type="submit"
+              class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition">
               <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
               </svg>
               <span>Load Roster &amp; Begin</span>
             </button>

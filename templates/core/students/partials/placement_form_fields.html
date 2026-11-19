@@ -17,6 +17,7 @@
                 hx-target="#placement-form-fields"
                 hx-swap="outerHTML"
                 hx-include="[name='dormitory']"
+                @change="$el.blur()"
                 class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
           {% for choice_val, choice_label in field.field.choices %}
             <option value="{{ choice_val }}" class="bg-slate-900 text-white" {% if choice_val|stringformat:"s" == field.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>
@@ -28,6 +29,7 @@
                 hx-target="#placement-form-fields"
                 hx-swap="outerHTML"
                 hx-include="[name='dormitory'], [name='room']"
+                @change="$el.blur()"
                 class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
           {% for choice_val, choice_label in field.field.choices %}
             <option value="{{ choice_val }}" class="bg-slate-900 text-white" {% if choice_val|stringformat:"s" == field.value|stringformat:"s" %}selected{% endif %}>{{ choice_label }}</option>

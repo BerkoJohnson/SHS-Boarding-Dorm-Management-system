@@ -97,6 +97,11 @@ urlpatterns = [
         name="house_room_bed_allocation",
     ),
     path(
+        "houses/<uuid:house_pk>/rooms/<uuid:room_pk>/beds/<int:slot_number>/assign/",
+        views.house_assign_vacant_bed_view,
+        name="house_assign_vacant_bed",
+    ),
+    path(
         "houses/<uuid:house_pk>/bunk-chart/",
         views.house_bunk_chart_view,
         name="house_bunk_chart",

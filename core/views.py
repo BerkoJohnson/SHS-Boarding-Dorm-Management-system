@@ -2280,9 +2280,11 @@ def house_bulk_room_assignment_view(request, house_pk):
             else "Girls Dormitories Only"
         )
 
+    already_assigned_students = [s for s in students if s.room_id is not None]
     context = {
         "house": house,
         "students": students,
+        "already_assigned_students": already_assigned_students,
         "male_students": male_students,
         "female_students": female_students,
         "student_ids_csv": ",".join(str(s.pk) for s in students),
@@ -2598,6 +2600,138 @@ def house_room_bed_allocation_view(request, house_pk, room_pk):
     return render(
         request,
         "core/students/partials/room_bed_allocation_modal.html",
+        context,
+    )
+
+
+@login_required
+@role_required(
+    StaffRole.ADMIN,
+    StaffRole.SENIOR_HOUSEMASTER,
+    StaffRole.HOUSEMASTER,
+    StaffRole.HOUSE_TUTOR,
+)
+@require_http_methods(["GET", "POST"])
+def house_assign_vacant_bed_view(request, house_pk, room_pk, slot_number):
+    """Modal/view to assign an eligible boarder directly to a vacant bed slot in a room."""
+    house, _, _ = _resolve_house_for_roster(request, house_pk=house_pk)
+    if house is None:
+        raise PermissionDenied("Select a house before assigning beds.")
+
+    room = get_object_or_404(
+        DormitoryRoom.objects.select_related("dormitory", "dormitory__house"),
+        pk=room_pk,
+        dormitory__house=house,
+    )
+    if slot_number < 1 or slot_number > room.capacity:
+        raise Http404(f"Bed slot {slot_number} is out of bounds for {room.name}.")
+
+    current_occupant = (
+        active_boarders()
+        .filter(room=room, bed_number=slot_number)
+        .first()
+    )
+
+    dorm_gender = room.dormitory.gender
+    expected_student_gender = (
+        Student.Gender.MALE
+        if dorm_gender == Dormitory.GenderBlock.MALE
+        else Student.Gender.FEMALE
+    )
+
+    is_htmx = bool(
+        request.headers.get("HX-Request") and not request.headers.get("HX-Boosted")
+    )
+    error_message = ""
+
+    if request.method == "POST":
+        student_id = request.POST.get("student_id", "").strip()
+        if not student_id:
+            error_message = "Select a student to assign to this bed slot."
+        else:
+            student = (
+                active_boarders()
+                .filter(pk=student_id, house=house, gender=expected_student_gender)
+                .first()
+            )
+            if not student:
+                error_message = "Selected student is not eligible for this dormitory room."
+            elif current_occupant and current_occupant.pk != student.pk:
+                error_message = f"Bed slot {slot_number} is already occupied by {current_occupant.full_name}."
+            else:
+                before_snapshot = _placement_snapshot(student)
+                try:
+                    with transaction.atomic():
+                        student.dormitory = room.dormitory
+                        student.room = room
+                        student.bed_number = slot_number
+                        student.full_clean()
+                        student.save()
+                        record_placement_audit(
+                            student,
+                            actor=request.user,
+                            before=before_snapshot,
+                            summary=(
+                                f"Assigned {student.full_name} to {room.dormitory.name} · "
+                                f"{room.name} · Bed slot {slot_number}"
+                            ),
+                        )
+                except ValidationError as exc:
+                    error_message = " ".join(exc.messages) if hasattr(exc, "messages") else str(exc)
+                else:
+                    invalidate_header_context_cache(request.user, request=request)
+                    toast_msg = (
+                        f"Assigned {student.full_name} to {room.dormitory.name} · "
+                        f"{room.name} (Bed slot {slot_number})."
+                    )
+                    if is_htmx:
+                        response = HttpResponse(status=204)
+                        response["HX-Trigger"] = json.dumps(
+                            {
+                                "placementSaved": {
+                                    "houseId": str(house.pk),
+                                    "roomId": str(room.pk),
+                                },
+                                "showToast": {"message": toast_msg, "level": "success"},
+                            }
+                        )
+                        return response
+                    messages.success(request, toast_msg)
+                    return redirect("core:house_bunk_chart", house_pk=house.pk)
+
+    room_unbedded = list(
+        active_boarders()
+        .select_related("class_group", "programme")
+        .filter(house=house, room=room, bed_number__isnull=True)
+        .order_by("full_name")
+    )
+    unplaced_boarders = list(
+        active_boarders()
+        .select_related("class_group", "programme")
+        .filter(house=house, gender=expected_student_gender, room__isnull=True)
+        .order_by("full_name")
+    )
+
+    bed_label = format_bed_label(slot_number, room.capacity, include_slot=True)
+    bunk_number = (slot_number - 1) // 2 + 1
+    position = "Upper" if slot_number % 2 == 1 else "Lower"
+
+    context = {
+        "house": house,
+        "room": room,
+        "dormitory": room.dormitory,
+        "slot_number": slot_number,
+        "bunk_number": bunk_number,
+        "position": position,
+        "bed_label": bed_label,
+        "current_occupant": current_occupant,
+        "room_unbedded": room_unbedded,
+        "unplaced_boarders": unplaced_boarders,
+        "error_message": error_message,
+    }
+    return render(
+        request,
+        "core/students/partials/assign_vacant_bed_modal.html",
         context,
     )
 
@@ -8700,6 +8834,9 @@ def late_return_incident_resolve_view(request, incident_pk):
     form = LateReturnIncidentResolutionForm(
         request.POST or None,
     )
+    is_htmx = bool(
+        request.headers.get("HX-Request") and not request.headers.get("HX-Boosted")
+    )
     if request.method == "POST" and form.is_valid():
         try:
             resolve_late_return_incident(
@@ -8709,14 +8846,35 @@ def late_return_incident_resolve_view(request, incident_pk):
                 status=form.cleaned_data["status"],
             )
         except (ValueError, ValidationError) as error:
-            messages.error(request, str(error))
+            if is_htmx:
+                form.add_error(None, str(error))
+            else:
+                messages.error(request, str(error))
         else:
+            if is_htmx:
+                response = HttpResponse(status=204)
+                response["HX-Trigger"] = json.dumps(
+                    {
+                        "incidentSaved": True,
+                        "showToast": {
+                            "message": "Late-return investigation updated.",
+                            "level": "success",
+                        },
+                    }
+                )
+                return response
             messages.success(request, "Late-return investigation updated.")
             return redirect("core:late_return_incidents")
+
+    template = (
+        "core/operations/partials/late_return_modal.html"
+        if is_htmx or request.GET.get("modal") == "1"
+        else "core/operations/late_return_resolve.html"
+    )
     return render(
         request,
-        "core/operations/late_return_resolve.html",
-        {"incident": incident, "form": form},
+        template,
+        {"incident": incident, "form": form, "is_modal": is_htmx or request.GET.get("modal") == "1"},
     )
 
 
@@ -8828,11 +8986,20 @@ def roll_call_correction_review_view(request, correction_pk):
         "requested_by",
         "reviewed_by",
     )
-    corrections = filter_queryset_by_roll_call_dormitory(
-        request.user,
-        corrections,
-        "entry__session__dormitory_id",
-    )
+    profile = get_user_profile(request.user)
+    if not request.user.is_superuser and not (profile and profile.role in ADMIN_ROLES):
+        house = get_house_scope(request.user)
+        if house is not None:
+            corrections = corrections.filter(
+                Q(entry__session__house_id=house.pk)
+                | Q(entry__student__house_id=house.pk)
+            )
+        else:
+            corrections = filter_queryset_by_roll_call_dormitory(
+                request.user,
+                corrections,
+                "entry__session__dormitory_id",
+            )
     correction = get_object_or_404(corrections, pk=correction_pk)
     profile = get_user_profile(request.user)
     can_decide = bool(
@@ -9143,12 +9310,13 @@ def _render_dispute_cases(request, *, form=None, open_modal=False):
         disputes,
         "student__house_id",
     )
-    open_count = disputes.filter(
-        status__in=(
-            DisputeCase.Status.OPEN,
-            DisputeCase.Status.UNDER_REVIEW,
-        )
+    total_count = disputes.count()
+    open_count = disputes.filter(status=DisputeCase.Status.OPEN).count()
+    under_review_count = disputes.filter(
+        status=DisputeCase.Status.UNDER_REVIEW
     ).count()
+    resolved_count = disputes.filter(status=DisputeCase.Status.RESOLVED).count()
+
     status_filter = request.GET.get("status", "").strip()
     if status_filter:
         disputes = disputes.filter(status=status_filter)
@@ -9158,7 +9326,10 @@ def _render_dispute_cases(request, *, form=None, open_modal=False):
         {
             "disputes": disputes[:200],
             "status_filter": status_filter,
+            "total_count": total_count,
             "open_count": open_count,
+            "under_review_count": under_review_count,
+            "resolved_count": resolved_count,
             "form": form if form is not None else _dispute_case_form(request),
             "open_dispute_modal": open_modal,
             "include_supporting_record": (

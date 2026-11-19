@@ -255,6 +255,53 @@ class HouseRosterAndPlacementWorkflowTests(TestCase):
         self.assertEqual(self.boarder_1.room, self.room_a)
         self.assertEqual(self.boarder_1.bed_number, 1)
 
+    def test_auto_select_first_free_bed_on_room_choice(self):
+        self.client.force_login(self.hm_h4)
+        url = reverse("core:house_student_assignment", args=[self.boarder_1.pk])
+        res = self.client.get(
+            url,
+            {
+                "dormitory": str(self.dorm_boys_h4.pk),
+                "room": str(self.room_a.pk),
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(res.status_code, 200)
+        form = res.context["form"]
+        # Room A has no occupants yet, so bed 1 is the first free bed and should be auto-selected
+        self.assertEqual(form.initial.get("bed_number"), 1)
+
+    def test_assign_vacant_bed_modal_get_and_post(self):
+        self.client.force_login(self.hm_h4)
+        assign_url = reverse(
+            "core:house_assign_vacant_bed",
+            args=[self.house_four.pk, self.room_a.pk, 2],
+        )
+
+        # GET opens assign vacant bed modal partial
+        res = self.client.get(assign_url, HTTP_HX_REQUEST="true")
+        self.assertEqual(res.status_code, 200)
+        self.assertTemplateUsed(
+            res, "core/students/partials/assign_vacant_bed_modal.html"
+        )
+        self.assertContains(res, "Vacant Bed Slot 2")
+        self.assertContains(res, self.boarder_1.full_name)
+
+        # POST assigns selected boarder to room and slot 2
+        post_res = self.client.post(
+            assign_url,
+            {"student_id": str(self.boarder_1.pk)},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(post_res.status_code, 204)
+        triggers = json.loads(post_res["HX-Trigger"])
+        self.assertIn("placementSaved", triggers)
+        self.assertIn("showToast", triggers)
+
+        self.boarder_1.refresh_from_db()
+        self.assertEqual(self.boarder_1.room, self.room_a)
+        self.assertEqual(self.boarder_1.bed_number, 2)
+
     def test_bulk_room_assignment_and_dual_or_individual_bed_allocation(self):
         self.client.force_login(self.hm_h4)
         bulk_url = reverse(

@@ -1355,16 +1355,43 @@ class HouseBoardingAssignmentForm(forms.ModelForm):
                 for number in range(1, selected_room.capacity + 1)
                 if number not in occupied_beds
             ][:places_available]
-            bed_choices.extend(
-                (
-                    number,
-                    format_bed_label(
-                        number, selected_room.capacity, include_slot=True
-                    ),
+            if free_beds:
+                bed_choices.extend(
+                    (
+                        number,
+                        format_bed_label(
+                            number, selected_room.capacity, include_slot=True
+                        ),
+                    )
+                    for number in free_beds
                 )
-                for number in free_beds
-            )
-            self.fields["bed_number"].required = True
+                self.fields["bed_number"].required = True
+                # Auto-select bed: keep current bed if already in this room and available,
+                # otherwise default to the first free bed.
+                current_bed = (
+                    self.data.get("bed_number")
+                    if self.is_bound
+                    else (
+                        self.initial.get("bed_number")
+                        or (
+                            self.instance.bed_number
+                            if self.instance.room_id == selected_room.pk
+                            else None
+                        )
+                    )
+                )
+                try:
+                    current_bed_int = int(current_bed) if current_bed else None
+                except (TypeError, ValueError):
+                    current_bed_int = None
+
+                if current_bed_int and current_bed_int in free_beds:
+                    self.initial["bed_number"] = current_bed_int
+                else:
+                    self.initial["bed_number"] = free_beds[0]
+            else:
+                bed_choices = [("", "No beds available in this room")]
+                self.fields["bed_number"].required = True
         self.fields["bed_number"].choices = bed_choices
 
     def clean(self):

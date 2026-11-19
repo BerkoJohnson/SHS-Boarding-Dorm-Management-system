@@ -26,6 +26,21 @@ Do not use this as a second task plan or copy unrelated task details into it.
   (`base.html`, `registration/login.html`); `base.html` supplies its own `.htmx-indicator` CSS.
   Guarded by `static/js/htmx_ios_compat.test.mjs` (`npm run test:js`).
 
+## Production UX Refinements & Roster/Incident Enhancements (2026-11-19)
+
+- **Phase 1: CSP & Console Error Resolution:**
+  - Added `'unsafe-eval'` to `script-src` and `'unsafe-inline'` to `style-src` in `schoolsystem/settings/production.py:CSP_REPORT_ONLY_POLICY` to resolve production console CSP violations without breaking Alpine / HTMX.
+  - Replaced legacy inline `onclick` / `onchange` handlers across templates (`base.html`, `header_notifications.html`, `house_roster.html`, `gate_dashboard.html`, `roll_call.html`, `house_bunk_chart.html`) with Alpine `@click` / `@change`.
+- **Phase 2: Room & Bed Assignment Workflow Enhancements:**
+  - `core/forms.py:HouseBoardingAssignmentForm`: Auto-selects the first available free bed slot (`free_beds[0]`) when a room is selected and the student has no bed assigned yet, while preserving an existing valid bed assignment.
+  - `templates/core/students/partials/placement_form_fields.html`: Added `@change="$el.blur()"` on dormitory and room `<select>` dropdowns to automatically close native select dropdowns upon selection.
+  - `templates/core/students/partials/bulk_room_modal.html` & `house_roster.html`: Added remove ("x") chip button (`removeSelectedStudent(id)`), warning banner with re-placement badge for students already assigned, and dynamic action button label (`Change Placement &rarr;` vs `Assign Placement &rarr;`).
+  - Direct Vacant Bed Assignment: Created `templates/core/students/partials/assign_vacant_bed_modal.html` and `house_assign_vacant_bed_view` (`houses/<uuid:house_pk>/rooms/<uuid:room_pk>/beds/<int:slot_number>/assign/`) allowing housemasters to directly assign unplaced house boarders to vacant bed slots from the bunk chart or room allocation modal.
+- **Phase 3: Incident Modal & Dispute Filter Harmonization:**
+  - `templates/core/operations/late_returns.html` & `late_return_resolve.html`: Integrated dark navy modal partial (`templates/core/operations/partials/late_return_modal.html`) with HTMX trigger `incidentSaved`.
+  - `templates/core/operations/disputes.html`: Replaced static badge with interactive filter pills (`All`, `Open`, `Under review`, `Resolved`) with status counts.
+  - `core/views.py:roll_call_correction_review_view`: Updated scoping logic so Housemasters with a house scope (`get_house_scope`) can view roll-call corrections for students in their house without requiring individual roll_call_dormitories.
+
 ## Production VPS Deployment & Operations (2026-11-18)
 
 - **Architecture:** Self-contained Ubuntu 24.04 LTS KVM VPS deployment (`75.127.4.42`).
@@ -63,6 +78,34 @@ Do not use this as a second task plan or copy unrelated task details into it.
     - Housing & Placement: `templates/core/students/house_roster.html`, `templates/core/students/partials/placement_modal.html`, `templates/core/students/partials/placement_form_fields.html`, `templates/core/students/partials/bulk_room_modal.html`, `templates/core/students/partials/auto_placement_modal.html`, and `templates/core/students/partials/room_bed_allocation_modal.html`.
     - Configuration: All 15 `<dialog>` elements in `templates/core/config/hub.html` (School years, periods, houses, dormitories, rooms, programmes, class groups, staff, conduct categories, response timings, capacity exceptions, school identity, exeat categories, gate duties, delete confirmation).
   - **Verification:** `manage.py check` confirmed 0 issues; `npm run build` compiled Tailwind CSS cleanly; all 25 JS unit tests in `npm run test:js` passed; Django test suite passed (`Ran 7 tests in 8.959s - OK`).
+
+- **Student Registry Standard Visual & Typographic Alignment (2026-11-19):**
+  - **Standard Design Tokens (from `registry.html` & `registry_table.html`):**
+    - Page Header Card: `flex flex-col gap-3 p-4 bg-white border shadow-xs rounded-xl border-slate-200 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700/80 dark:bg-[#131b2e]`
+    - Header Title: `text-base font-bold text-slate-900 dark:text-white`
+    - Header Subtitle: `mt-1 text-xs text-slate-500 dark:text-slate-400`
+    - Secondary Button: `px-3 py-2 text-xs font-semibold border rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition`
+    - Primary Button: `px-3 py-2 text-xs font-semibold text-white rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-[#0f172a] dark:border dark:border-slate-700/80 shadow-xs transition`
+    - Filter Container: `p-3 space-y-3 border-b border-slate-200 bg-slate-50/60 dark:border-slate-800 dark:bg-[#0f172a]/50 rounded-xl`
+    - Inputs & Selects: `px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 placeholder-slate-400 focus:border-brand-500 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white dark:placeholder-slate-500`
+    - Table thead: `border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-[#0f172a]/60 dark:text-slate-400` with `px-4 py-3 font-semibold`
+    - Table tbody: `divide-y divide-slate-100 text-xs dark:divide-slate-800` with row hover `transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40`
+  - **Aligned Templates:**
+    1. House Roster & Workspace (`templates/core/students/house_roster.html` & `templates/core/students/partials/house_roster_workspace.html`)
+    2. House Bunk Chart (`templates/core/students/house_bunk_chart.html`)
+    3. Gate Visitors Log & Nav (`templates/core/operations/gate_visitors.html` & `templates/core/operations/partials/gate_header_nav.html`)
+    4. Gate Verification & Dashboard (`templates/core/operations/gate_dashboard.html`)
+    5. Roll Call / Dorm Attendance (`templates/core/operations/roll_call.html` & `templates/core/operations/partials/roll_call_roster.html`)
+    6. Dispute Cases (`templates/core/operations/disputes.html`)
+    7. Late-Return Incidents (`templates/core/operations/late_returns.html` & `templates/core/operations/late_return_resolve.html`)
+    8. Houses & Dorms Overview (`templates/core/houses/list.html`)
+    9. Exeat Approvals & List (`templates/core/exeats/approvals_hub.html`, `templates/core/exeats/list.html`, `templates/core/exeats/partials/exeat_table.html`)
+    10. Housing Placement Modals (`templates/core/students/partials/room_bed_allocation_modal.html`, `bulk_room_modal.html`, `placement_modal.html`)
+  - **Django Template Invariant (Formatter Tag Splitting & Operator Spacing):**
+    - HTML code formatters (Prettier, Beautify, etc.) that wrap long lines can split `{% ... %}` block tags and `{{ ... }}` variables across newlines or collapse spaces around comparison operators (`==`, `!=`, `<=`, `>=`).
+    - Django's default `tag_re` regex compiles per line without `re.DOTALL`, causing `TemplateSyntaxError` whenever a tag has a newline inside it, or when operators lack spaces (e.g., `h.pk==house.pk` fails with `Could not parse remainder`).
+    - Every template tag must remain single-line with explicit whitespace around operators.
+  - **Verification:** `manage.py check` (0 issues); `npm run build` (compiled clean CSS output); `npm run test:js` (25/25 passed); `manage.py test core.test_house_roster_placement --settings=schoolsystem.settings.test --noinput` (16/16 passed in 16.9s); `manage.py test core.test_exeat_approvals_hub_roles --settings=schoolsystem.settings.test --noinput` (26/26 passed in 49.6s).
 
 - **Performance & Low-Bandwidth Optimizations — Batches 1–4 (2026-11-19):**
   - **Tenant-Aware Cache Keys & Redis Sessions (`schoolsystem/cache.py`, `schoolsystem/settings/base.py`):** `CACHES["default"]["KEY_FUNCTION"]` uses `schoolsystem.cache.make_tenant_cache_key` to prefix keys by active tenant schema while keeping `platform:*` keys cross-tenant (`platform:domain:*`, `platform:subscription:*`). `SESSION_ENGINE` defaults to `django.contrib.sessions.backends.cache` when `CACHE_BACKEND` uses Redis (eliminating per-request `django_session` PostgreSQL writes) and `db` otherwise. Transaction-safe `cache_set_on_commit` / `cache_delete_now_and_on_commit` prevent uncommitted rollbacks from poisoning shared caches.

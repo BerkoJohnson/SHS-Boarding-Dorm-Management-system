@@ -10,72 +10,59 @@
   <!-- ========================================================== -->
   <!-- HEADER: Jurisdiction banner + search + back-to-register   -->
   <!-- ========================================================== -->
-  <div class="bg-white border border-slate-200/90 rounded-xl shadow-2xs p-4 sm:p-5">
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-      <div class="flex items-start gap-3">
-        <div class="w-10 h-10 shrink-0 rounded-xl bg-amber-500 text-white flex items-center justify-center shadow-xs">
-          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/>
-          </svg>
-        </div>
-        <div>
-          <div class="flex items-center gap-2 flex-wrap">
-            <h2 class="font-extrabold text-slate-900 text-sm tracking-tight">
-              Your Desk — Pending Sign-Offs
-            </h2>
-            <span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200">
-              <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
-              {{ stats.total_pending }} in queue
-            </span>
-          </div>
-          <p class="text-2xs text-slate-500 mt-1">
-            {% if user_profile.role == 'MEDICAL' %}
-              Signing off as <strong>Medical/Infirmary Lead</strong>
-              · <span class="font-semibold text-emerald-700">Medical passes only</span>
-            {% elif current_hm %}
-              Signing off as <strong>{{ current_hm.full_name }}</strong>
-              {% if current_hm.is_senior_housemaster %}
-                · <span class="font-semibold text-indigo-700">Senior Housemaster (School-wide authority)</span>
-              {% elif current_hm.house %}
-                · <span class="font-semibold text-emerald-700">{{ current_hm.house.name }} Housemaster</span>
-              {% endif %}
-            {% else %}
-              Admin role — school-wide authority
-            {% endif %}
-            · Cards are sorted oldest → newest so longest-waiting students are tackled first.
-          </p>
-        </div>
+  <header class="flex flex-col gap-3 p-4 bg-white border shadow-xs rounded-xl border-slate-200 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700/80 dark:bg-[#131b2e]">
+    <div>
+      <div class="flex items-center gap-2 flex-wrap">
+        <h1 class="text-base font-bold text-slate-900 dark:text-white">
+          Your Desk — Pending Sign-Offs
+        </h1>
+        <span class="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-50 text-amber-700 border border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800">
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse"></span>
+          {{ stats.total_pending }} in queue
+        </span>
       </div>
-
-      <div class="flex flex-wrap items-center gap-2">
-        <form class="relative flex-1 min-w-[220px]"
-              method="get"
-              action="{% url 'core:exeat_approvals' %}"
-              hx-get="{% url 'core:exeat_approvals' %}"
-              hx-trigger="input changed delay:350ms, submit"
-              hx-target="#approvals-card-grid-wrapper"
-              hx-indicator="#approval-search-indicator"
-              hx-push-url="true">
-          <input type="text" name="q" value="{{ query }}"
-                 placeholder="Search student, pass #, admission, index, destination..."
-                 class="w-full pl-8 pr-3 py-1.5 bg-slate-50 text-xs rounded-lg border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 focus:bg-white shadow-2xs transition">
-          <svg class="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
-          </svg>
-          {% if selected_house %}
-          <input type="hidden" name="house" value="{{ selected_house }}">
+      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
+        {% if user_profile.role == 'MEDICAL' %}
+          Signing off as <strong>Medical/Infirmary Lead</strong> · Medical passes only
+        {% elif current_hm %}
+          Signing off as <strong>{{ current_hm.full_name }}</strong>
+          {% if current_hm.is_senior_housemaster %}
+            · Senior Housemaster (School-wide authority)
+          {% elif current_hm.house %}
+            · {{ current_hm.house.name }} Housemaster
           {% endif %}
-          <span id="approval-search-indicator"
-                class="htmx-indicator text-xs text-slate-500"
-                role="status">Searching...</span>
-        </form>
-        <a href="{% url 'core:exeat_list' %}"
-           class="px-3 py-1.5 border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 rounded-lg text-xs font-medium transition shadow-2xs">
-          ← Back to Register
-        </a>
-      </div>
+        {% else %}
+          Admin role — school-wide authority
+        {% endif %}
+        · Oldest requests listed first.
+      </p>
     </div>
-  </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <form class="relative flex-1 min-w-[200px]"
+            method="get"
+            action="{% url 'core:exeat_approvals' %}"
+            hx-get="{% url 'core:exeat_approvals' %}"
+            hx-trigger="input changed delay:350ms, submit"
+            hx-target="#approvals-card-grid-wrapper"
+            hx-indicator="#approval-search-indicator"
+            hx-push-url="true">
+        <input type="text" name="q" value="{{ query }}"
+               placeholder="Search pass, student, destination..."
+               class="w-full px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 pr-9 text-slate-800 placeholder-slate-400 focus:border-brand-500 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white dark:placeholder-slate-500">
+        <span id="approval-search-indicator"
+              class="htmx-indicator absolute right-3 top-2.5 text-xs text-slate-400"
+              role="status">…</span>
+        {% if selected_house %}
+        <input type="hidden" name="house" value="{{ selected_house }}">
+        {% endif %}
+      </form>
+      <a href="{% url 'core:exeat_list' %}"
+         class="px-3 py-2 text-xs font-semibold border rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition inline-flex items-center gap-1.5">
+        &larr; Exeat Register
+      </a>
+    </div>
+  </header>
 
   <!-- ========================================================== -->
   <!-- HUB STAT CARDS (SLA-aware header)                         -->
