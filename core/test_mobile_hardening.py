@@ -74,7 +74,10 @@ class MobileHardeningTests(TestCase):
 
         # Housemaster Account
         self.hm_user = User.objects.create_user(username="housemaster", password="password123")
-        UserProfile.objects.filter(user=self.hm_user).update(role=StaffRole.HOUSEMASTER)
+        profile = UserProfile.objects.get(user=self.hm_user)
+        profile.role = StaffRole.HOUSEMASTER
+        profile.save(update_fields=("role",))
+        profile.roll_call_dormitories.add(self.dorm)
         self.hm_record = HouseMaster.objects.create(
             user=self.hm_user,
             house=self.house,

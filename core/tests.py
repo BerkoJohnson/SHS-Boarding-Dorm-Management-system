@@ -2559,6 +2559,7 @@ class RollCallAndGateTests(TestCase):
             house=self.house,
             conducted_by=self.hm,
             created_by=self.user_hm,
+            dormitory=self.dorm,
         )
         other_user = User.objects.create_user(
             username='another_housemaster',
@@ -2595,6 +2596,7 @@ class RollCallAndGateTests(TestCase):
             house=self.house,
             conducted_by=other_housemaster,
             created_by=other_user,
+            dormitory=self.dorm,
         )
         admin = User.objects.create_user(username='roll-call-admin', password='password123')
         admin_profile = get_user_profile(admin)
@@ -2716,6 +2718,7 @@ class RollCallAndGateTests(TestCase):
             house=self.house,
             session_type=RollCallSession.SessionType.EVENING,
             conducted_by=self.hm,
+            dormitory=self.dorm,
         )
 
         self.client.force_login(self.user_hm)
@@ -2911,7 +2914,8 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             session_type=RollCallSession.SessionType.EVENING,
-            conducted_by=self.hm
+            conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         entry = session.entries.get(student=self.boarder1)
 
@@ -2937,6 +2941,7 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         entry = session.entries.get(student=self.boarder1)
         self.client.login(username='hm_volta', password='password123')
@@ -3018,6 +3023,7 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         entry = session.entries.get(student=self.boarder1)
         self.client.force_login(self.user_hm)
@@ -3083,6 +3089,7 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         entry = session.entries.get(student=self.boarder1)
         self.client.force_login(self.user_hm)
@@ -3115,6 +3122,7 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         entry = session.entries.get(student=self.boarder1)
         self.client.force_login(self.user_hm)
@@ -3138,6 +3146,7 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         self.client.force_login(self.user_hm)
 
@@ -3162,6 +3171,7 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         entry = session.entries.get(student=self.boarder1)
         self.client.login(username='hm_volta', password='password123')
@@ -3192,6 +3202,7 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         entries = list(session.entries.order_by('student_id'))
         self.client.login(username='hm_volta', password='password123')
@@ -3235,7 +3246,8 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             session_type=RollCallSession.SessionType.EVENING,
-            conducted_by=self.hm
+            conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         entry1 = session.entries.get(student=self.boarder1)
         entry2 = session.entries.get(student=self.boarder2)
@@ -3346,6 +3358,7 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         self.client.login(username='hm_volta', password='password123')
 
@@ -3407,6 +3420,7 @@ class RollCallAndGateTests(TestCase):
         session = create_roll_call_session(
             house=self.house,
             conducted_by=self.hm,
+            dormitory=self.dorm,
         )
         marked_entry = session.entries.get(student=self.boarder1)
         unmarked_entry = session.entries.get(student=self.boarder2)
@@ -3452,6 +3466,26 @@ class RollCallAndGateTests(TestCase):
 
         with self.assertRaisesMessage(ValueError, 'gate/roll-call discrepancy'):
             complete_roll_call_session(session)
+
+        self.client.force_login(self.user_hm)
+        review_response = self.client.post(
+            f'/operations/roll-call/entry/{marked_entry.id}/',
+            {
+                'status': RollCallEntry.Status.PRESENT,
+                'remarks': 'Staff confirmed the student attended before departing.',
+            },
+            HTTP_HX_REQUEST='true',
+        )
+        self.assertEqual(review_response.status_code, 409)
+        marked_entry.refresh_from_db()
+        self.assertIsNone(marked_entry.gate_conflict_reviewed_at)
+
+        self.client.force_login(self.user_gate)
+        return_response = self.client.post(
+            f'/operations/gate/{exeats[0].id}/return/',
+            follow=True,
+        )
+        self.assertEqual(return_response.status_code, 200)
 
         self.client.force_login(self.user_hm)
         review_response = self.client.post(

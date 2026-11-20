@@ -171,7 +171,7 @@ def gate_duty_assignments(request):
                 "The gate-duty assignment could not be saved.",
                 fields=fields,
             ) from error
-        return success(request, _gate_duty_payload(assignment), status=201)
+        return success(request, gate_duty_payload(assignment), status=201)
 
     queryset = GateDutyAssignment.objects.select_related(
         "user", "approved_by", "cancelled_by"
@@ -251,7 +251,7 @@ def cancel_gate_duty_assignment(request, assignment_id):
     assignment = GateDutyAssignment.objects.select_related(
         "user", "approved_by", "cancelled_by"
     ).get(pk=assignment.pk)
-    return success(request, _gate_duty_payload(assignment))
+    return success(request, gate_duty_payload(assignment))
 
 
 @api_endpoint(["GET", "POST"], roles=ADMIN_ROLES)

@@ -53,6 +53,7 @@ from core.services.roll_call import (
     update_entry_status,
 )
 from core.services.sms import send_sms
+from core.testing import create_active_calendar
 
 User = get_user_model()
 
@@ -330,7 +331,10 @@ class RollCallDuplicateBatch1Tests(TestCase):
         self.assertEqual(RollCallSession.objects.count(), 1)
         self.assertEqual(second.entries.count(), 2)
 
-    def test_view_reports_reused_session_instead_of_starting_another(self):
+    @patch("core.views.validate_roll_call_start_time")
+    def test_view_reports_reused_session_instead_of_starting_another(
+        self, _validate_start_time
+    ):
         url = reverse("core:roll_call_create")
         payload = {
             "house": str(self.f.house.pk),
@@ -405,6 +409,7 @@ class ClosedRollCallFollowUpBatch1Tests(TestCase):
             house=self.f.house,
             conducted_by=self.f.housemaster,
             created_by=self.f.hm_user,
+            dormitory=self.f.dormitory,
         )
         self.absent_entry = self.session.entries.get(student=self.f.boarder_one)
         self.present_entry = self.session.entries.get(student=self.f.boarder_two)
@@ -488,7 +493,7 @@ class ClosedRollCallFollowUpBatch1Tests(TestCase):
             HTTP_HX_REQUEST="true",
         )
 
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.status_code, 409)
         self.assertIn("completed roll call", response["HX-Trigger"])
         self.absent_entry.refresh_from_db()
         self.follow_up.refresh_from_db()
@@ -510,6 +515,7 @@ class ClosedRollCallFollowUpBatch1Tests(TestCase):
 
 class SMSSenderBatch1Tests(TestCase):
     def setUp(self):
+        create_active_calendar()
         self.house = House.objects.create(name="SMS Batch House")
         self.dormitory = Dormitory.objects.create(
             house=self.house,

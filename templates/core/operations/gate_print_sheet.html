@@ -207,7 +207,7 @@
                 {{ m.actual_return|date:"H:i:s"|default:"—" }}
               </td>
               <td class="py-1 px-2 text-slate-600">
-                {{ m.departure_officer.get_full_name|default:m.departure_officer.username|default:"Gate Officer" }}
+                {{ m.departure_recorded_by|default:"Gate Officer" }}
               </td>
             </tr>
             {% empty %}

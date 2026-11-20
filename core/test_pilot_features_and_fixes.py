@@ -373,6 +373,7 @@ class PilotFeaturesAndFixesTests(TestCase):
         self.client.force_login(self.gate_officer_user)
         resp = self.client.get(reverse("core:gate_print_sheet"))
         self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, "Gate Officer")
         self.assertEqual(resp.context["out_count"], 1)
         self.assertEqual(resp.context["awaiting_departure_count"], 1)
         self.assertEqual([e.pk for e in resp.context["currently_out"]], [departed_exeat.pk])
