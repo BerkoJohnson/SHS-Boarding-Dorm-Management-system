@@ -52,6 +52,7 @@
 
   <!-- Tailwind Output & Fonts -->
   <link rel="stylesheet" href="{% static 'css/output.css' %}">
+  <link rel="stylesheet" href="{% static 'css/page_loading_indicator.css' %}">
   
   <!-- Interactive UI Libraries -->
   {# includeIndicatorCSS=false: htmx 4 otherwise injects CSS via `new CSSStyleSheet()` / #}
@@ -62,6 +63,7 @@
   <script src="{% static 'js/alpine.min.js' %}" defer></script>
   <script src="{% static 'js/form_drafts.js' %}" defer></script>
   <script src="{% static 'js/client_telemetry.js' %}" defer></script>
+  <script src="{% static 'js/page_loading_indicator.js' %}" defer></script>
 
   <style nonce="{{ request.csp_nonce }}">
     [x-cloak] { display: none !important; }
@@ -159,6 +161,8 @@
       }"
       :class="{ 'mobile-nav-open': mobileNavOpen }"
       @keydown.escape.window="mobileNavOpen = false">
+
+  {% include "components/page_loading_indicator.html" %}
 
   <a href="#main-content" class="skip-link">Skip to main content</a>
 
