@@ -25,6 +25,7 @@ from .models import (
     OperationalSettings,
     RollCallCorrection,
     RollCallEntry,
+    SickBayVisit,
     ScheduledReportEmail,
     SchoolConfiguration,
     StaffRole,
@@ -1759,6 +1760,42 @@ class LateReturnIncidentResolutionForm(forms.Form):
         if not value:
             raise ValidationError("Record the investigation outcome.")
         return value
+
+
+class SickBayVisitForm(forms.ModelForm):
+    class Meta:
+        model = SickBayVisit
+        fields = ("student", "notes")
+        widgets = {
+            "student": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "notes": forms.Textarea(
+                attrs={
+                    "rows": 2,
+                    "class": _TEXTAREA_CLASS,
+                    "placeholder": "Optional brief note; avoid unnecessary medical details.",
+                }
+            ),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["student"].queryset = (
+            Student.objects.exclude(
+                status=Student.EnrollmentStatus.COMPLETED
+            )
+            .filter(residency=Student.ResidencyStatus.BOARDING)
+            .order_by("full_name")
+        )
+        self.fields["notes"].required = False
+
+    def clean_student(self):
+        student = self.cleaned_data["student"]
+        if SickBayVisit.objects.filter(
+            student=student,
+            checked_out_at__isnull=True,
+        ).exists():
+            raise ValidationError("This student already has an open sick-bay visit.")
+        return student
 
 
 class RollCallCorrectionRequestForm(forms.Form):

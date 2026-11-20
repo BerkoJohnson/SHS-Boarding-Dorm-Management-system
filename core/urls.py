@@ -174,6 +174,16 @@ urlpatterns = [
         views.roll_call_sessions_view,
         name="roll_call_sessions",
     ),
+    path(
+        "operations/sick-bay/",
+        views.sick_bay_visits_view,
+        name="sick_bay_visits",
+    ),
+    path(
+        "operations/sick-bay/<uuid:visit_pk>/check-out/",
+        views.sick_bay_visit_checkout_view,
+        name="sick_bay_visit_checkout",
+    ),
     path("operations/gate/", views.gate_security_view, name="gate_security"),
     path(
         "operations/gate/dashboard/",

@@ -4442,6 +4442,47 @@ class RollCallNotification(BaseModel):
         return f"{self.title} for {self.user}"
 
 
+class SickBayVisit(BaseModel):
+    """A student's check-in period in the school sick bay."""
+
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.PROTECT,
+        related_name="sick_bay_visits",
+    )
+    checked_in_at = models.DateTimeField(default=timezone.now, db_index=True)
+    checked_out_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    checked_in_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sick_bay_check_ins",
+    )
+    checked_out_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sick_bay_check_outs",
+    )
+    notes = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["-checked_in_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["student"],
+                condition=models.Q(checked_out_at__isnull=True),
+                name="one_open_sick_bay_visit_per_student",
+            )
+        ]
+
+    def __str__(self):
+        state = "in sick bay" if self.checked_out_at is None else "visit complete"
+        return f"{self.student.full_name} - {state}"
+
+
 class RollCallEntry(BaseModel):
     """
     Individual student attendance record within a RollCallSession.
@@ -4458,6 +4499,7 @@ class RollCallEntry(BaseModel):
     class StatusSource(models.TextChoices):
         STAFF = "staff", "Verified by staff"
         GATE = "gate", "Reconciled from gate log"
+        SICK_BAY = "sick_bay", "Sick-bay register"
 
     session = models.ForeignKey(
         RollCallSession, on_delete=models.CASCADE, related_name="entries"

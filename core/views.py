@@ -105,6 +105,7 @@ from .models import (
     RollCallAbsenceFollowUp,
     RollCallNotification,
     RollCallCorrection,
+    SickBayVisit,
     SchoolConfiguration,
     STUDENT_ID_LAYOUT_CHOICES,
     ConfigurationAuditLog,
@@ -132,6 +133,7 @@ from .forms import (
     GateDutyAssignmentForm,
     LateReturnIncidentResolutionForm,
     RollCallCorrectionRequestForm,
+    SickBayVisitForm,
     DormitoryCapacityExceptionForm,
     OperationalSettingsForm,
     SchoolIdentityForm,
@@ -204,6 +206,7 @@ from .services.roll_call import (
     mark_all_present,
     resolve_absence_follow_up,
     void_roll_call_session,
+    reconcile_sick_bay_visit_with_roll_calls,
 )
 from .services.guardian_decisions import (
     GUARDIAN_REJECTION_WARNING,
@@ -5640,6 +5643,77 @@ def roll_call_sessions_view(request):
             request, "core/operations/partials/roll_call_roster.html", context
         )
     return render(request, "core/operations/roll_call.html", context)
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+@role_required(StaffRole.ADMIN, StaffRole.MEDICAL)
+def sick_bay_visits_view(request):
+    """Record sick-bay arrivals and show open and recent visits."""
+    form = SickBayVisitForm(
+        request.POST if request.method == "POST" else None
+    )
+    if request.method == "POST" and form.is_valid():
+        student = form.cleaned_data["student"]
+        visit = None
+        with transaction.atomic():
+            Student.objects.select_for_update().get(pk=student.pk)
+            if SickBayVisit.objects.filter(
+                student=student,
+                checked_out_at__isnull=True,
+            ).exists():
+                form.add_error(
+                    "student",
+                    "This student already has an open sick-bay visit.",
+                )
+            else:
+                visit = form.save(commit=False)
+                visit.checked_in_by = request.user
+                visit.save()
+                reconcile_sick_bay_visit_with_roll_calls(visit)
+
+        if visit is not None:
+            messages.success(
+                request,
+                f"{student.full_name} was checked into the sick bay.",
+            )
+            return redirect("core:sick_bay_visits")
+
+    visits = SickBayVisit.objects.select_related(
+        "student", "checked_in_by", "checked_out_by"
+    )
+    context = {
+        "form": form,
+        "open_visits": visits.filter(checked_out_at__isnull=True).order_by(
+            "checked_in_at"
+        ),
+        "recent_visits": visits.filter(checked_out_at__isnull=False)[:50],
+    }
+    return render(request, "core/operations/sick_bay.html", context)
+
+
+@login_required
+@require_POST
+@role_required(StaffRole.ADMIN, StaffRole.MEDICAL)
+def sick_bay_visit_checkout_view(request, visit_pk):
+    """Record a student's departure from the sick bay."""
+    with transaction.atomic():
+        visit = get_object_or_404(
+            SickBayVisit.objects.select_for_update(),
+            pk=visit_pk,
+            checked_out_at__isnull=True,
+        )
+        visit.checked_out_at = timezone.now()
+        visit.checked_out_by = request.user
+        visit.save(
+            update_fields=["checked_out_at", "checked_out_by", "updated_at"]
+        )
+
+    messages.success(
+        request,
+        f"{visit.student.full_name} was checked out of the sick bay.",
+    )
+    return redirect("core:sick_bay_visits")
 
 
 @login_required

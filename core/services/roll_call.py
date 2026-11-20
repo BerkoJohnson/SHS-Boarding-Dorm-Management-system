@@ -22,6 +22,8 @@ from core.models import (
     RollCallAbsenceFollowUp,
     Exeat,
     ExeatMovement,
+    ExeatReconciliation,
+    SickBayVisit,
     DisciplinaryRecord,
 )
 
@@ -65,6 +67,31 @@ def _reject_voided(session):
     """A voided muster is withdrawn from view but its rows stay (DECISIONS.md D1)."""
     if session.status == RollCallSession.Status.VOIDED:
         raise ValueError("This roll call session was voided and can no longer change.")
+
+
+def _active_exeat_student_ids(student_ids):
+    movement_student_ids = ExeatMovement.objects.filter(
+        exeat__student_id__in=student_ids,
+        actual_departure__isnull=False,
+        actual_return__isnull=True,
+    ).values_list("exeat__student_id", flat=True)
+    reconciled_student_ids = ExeatReconciliation.objects.filter(
+        exeat__student_id__in=student_ids,
+        outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+        actual_return__isnull=True,
+    ).values_list("exeat__student_id", flat=True)
+    return set(movement_student_ids).union(reconciled_student_ids)
+
+
+def _active_sick_bay_student_ids(student_ids, at=None):
+    at = at or timezone.now()
+    return set(
+        SickBayVisit.objects.filter(
+            student_id__in=student_ids,
+            checked_in_at__lte=at,
+            checked_out_at__isnull=True,
+        ).values_list("student_id", flat=True)
+    )
 
 
 def create_roll_call_session(
@@ -223,13 +250,13 @@ def create_roll_call_session(
 
         students = list(students_qs.select_related("dormitory"))
 
-        # 2. Check which students are currently out on active exeat
-        active_student_ids_on_exeat = set(
-            ExeatMovement.objects.filter(
-                exeat__student__in=students,
-                actual_departure__isnull=False,
-                actual_return__isnull=True,
-            ).values_list("exeat__student_id", flat=True)
+        # 2. Check students with an unreturned gate departure or active sick-bay visit.
+        student_ids = [student.pk for student in students]
+        roll_call_started_at = timezone.now()
+        active_student_ids_on_exeat = _active_exeat_student_ids(student_ids)
+        active_student_ids_in_sick_bay = _active_sick_bay_student_ids(
+            student_ids,
+            at=roll_call_started_at,
         )
 
         # 3. Create attendance entries
@@ -238,20 +265,22 @@ def create_roll_call_session(
             if student.id in active_student_ids_on_exeat:
                 entry_status = RollCallEntry.Status.ON_EXEAT
                 entry_remarks = "Active Gate Exeat (Departed)"
+                status_source = RollCallEntry.StatusSource.GATE
+            elif student.id in active_student_ids_in_sick_bay:
+                entry_status = RollCallEntry.Status.INFIRMARY
+                entry_remarks = "Open Sick Bay Visit"
+                status_source = RollCallEntry.StatusSource.SICK_BAY
             else:
                 entry_status = RollCallEntry.Status.UNMARKED
                 entry_remarks = ""
+                status_source = RollCallEntry.StatusSource.STAFF
 
             entries.append(
                 RollCallEntry(
                     session=session,
                     student=student,
                     status=entry_status,
-                    status_source=(
-                        RollCallEntry.StatusSource.GATE
-                        if student.id in active_student_ids_on_exeat
-                        else RollCallEntry.StatusSource.STAFF
-                    ),
+                    status_source=status_source,
                     remarks=entry_remarks,
                 )
             )
@@ -267,6 +296,7 @@ def update_entry_status(
     new_status: str,
     remarks: Optional[str] = None,
     updated_by=None,
+    status_source: Optional[str] = None,
 ) -> RollCallEntry:
     """
     Updates the attendance status of a single student entry within an active session.
@@ -285,6 +315,9 @@ def update_entry_status(
     _require_roll_call_entitlement()
     if new_status not in RollCallEntry.Status.values:
         raise ValueError(f"Invalid roll call status: {new_status}")
+    status_source = status_source or RollCallEntry.StatusSource.STAFF
+    if status_source not in RollCallEntry.StatusSource.values:
+        raise ValueError(f"Invalid roll call status source: {status_source}")
     with transaction.atomic():
         session = RollCallSession.objects.select_for_update().get(pk=entry.session_id)
         _reject_voided(session)
@@ -295,11 +328,22 @@ def update_entry_status(
         if session.is_expired:
             raise ValueError("This roll call session has expired.")
 
+        if new_status == RollCallEntry.Status.PRESENT:
+            student_ids = [entry.student_id]
+            if _active_exeat_student_ids(student_ids):
+                raise ValueError(
+                    "This student has an unreturned gate exeat and cannot be marked present."
+                )
+            if _active_sick_bay_student_ids(student_ids):
+                raise ValueError(
+                    "This student has an open sick-bay visit and cannot be marked present."
+                )
+
         previous_status = entry.status
         entry.session = session
         entry.status = new_status
         entry.remarks = (remarks or "").strip()
-        entry.status_source = RollCallEntry.StatusSource.STAFF
+        entry.status_source = status_source
         update_fields = ["status", "status_source", "remarks", "updated_at"]
         if entry.gate_conflict_at and not entry.gate_conflict_reviewed_at:
             entry.gate_conflict_reviewed_at = timezone.now()
@@ -346,6 +390,46 @@ def update_entry_status(
                     updated_by,
                 )
     return entry
+
+
+def reconcile_sick_bay_visit_with_roll_calls(visit: SickBayVisit) -> int:
+    """Mark unverified entries Infirmary when an open visit begins during roll call."""
+    student = visit.student
+    if visit.checked_out_at is not None or not student.house_id:
+        return 0
+
+    visit_date = timezone.localtime(visit.checked_in_at).date()
+    sessions = RollCallSession.objects.filter(
+        house_id=student.house_id,
+        date=visit_date,
+        status=RollCallSession.Status.IN_PROGRESS,
+    ).filter(
+        Q(dormitory__isnull=True) | Q(dormitory_id=student.dormitory_id)
+    )
+    entries = (
+        RollCallEntry.objects.select_for_update()
+        .filter(
+            session__in=sessions,
+            student=student,
+            status__in=(
+                RollCallEntry.Status.UNMARKED,
+                RollCallEntry.Status.ABSENT,
+            ),
+        )
+        .select_related("session")
+    )
+    reconciled = 0
+    with transaction.atomic():
+        for entry in entries:
+            update_entry_status(
+                entry,
+                RollCallEntry.Status.INFIRMARY,
+                remarks="Open Sick Bay Visit",
+                updated_by=visit.checked_in_by,
+                status_source=RollCallEntry.StatusSource.SICK_BAY,
+            )
+            reconciled += 1
+    return reconciled
 
 
 def resolve_pending_absence_follow_ups(
@@ -482,6 +566,18 @@ def mark_all_present(session: RollCallSession, corrected_by) -> int:
             )
             .select_related("student", "session")
         )
+        protected_student_ids = _active_exeat_student_ids(
+            [entry.student_id for entry in eligible_entries]
+        ).union(
+            _active_sick_bay_student_ids(
+                [entry.student_id for entry in eligible_entries]
+            )
+        )
+        eligible_entries = [
+            entry
+            for entry in eligible_entries
+            if entry.student_id not in protected_student_ids
+        ]
         for entry in eligible_entries:
             update_entry_status(
                 entry,

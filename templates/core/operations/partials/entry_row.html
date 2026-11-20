@@ -147,6 +147,8 @@
     {% endif %}
     {% if entry.status_source == 'gate' %}
       <div class="mt-1 text-[9px] font-medium text-purple-600">From verified gate log</div>
+    {% elif entry.status_source == 'sick_bay' %}
+      <div class="mt-1 text-[9px] font-medium text-sky-600">From open sick-bay visit</div>
     {% endif %}
     {% for follow_up in entry.pending_absence_follow_ups %}
       <div class="mt-2 rounded-lg border border-amber-200 bg-amber-50/70 p-2">

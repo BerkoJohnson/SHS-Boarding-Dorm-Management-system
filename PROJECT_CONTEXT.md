@@ -6,7 +6,7 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-19
+**Last updated:** 2026-11-20
 
 ## Repository
 
@@ -32,6 +32,20 @@ Do not use this as a second task plan or copy unrelated task details into it.
   `<meta name="htmx-config" content='{"includeIndicatorCSS": false}'>` before the script
   (`base.html`, `registration/login.html`); `base.html` supplies its own `.htmx-indicator` CSS.
   Guarded by `static/js/htmx_ios_compat.test.mjs` (`npm run test:js`).
+
+## Sick-bay visits and roll call (2026-11-20)
+
+- `core.models.SickBayVisit` records check-in/check-out, staff actors, and optional notes;
+  a database constraint permits only one open visit per student.
+- The Sick Bay Register is managed by Medical and Admin roles. Keep visit notes on that
+  restricted page; roll-call entries expose only the Infirmary status and its source.
+- `core.services.roll_call.create_roll_call_session` premarks active, unreturned gate
+  departures as On Exeat and open sick-bay visits as Infirmary. Approved-but-unused
+  exeats remain eligible for ordinary attendance.
+- `update_entry_status` and `mark_all_present` do not permit an active gate departure
+  or open sick-bay visit to be marked Present. Closing a visit removes this restriction.
+- Focused regression tests: `core.test_sick_bay_roll_call`, using the isolated test
+  database settings described in `task_plan.md`.
 
 ## Production UX Refinements & Roster/Incident Enhancements (2026-11-19)
 
