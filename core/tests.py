@@ -1164,7 +1164,7 @@ class ConductViewTests(TestCase):
         )
         response = self.client.get('/conduct/')
         self.assertEqual(response.status_code, 200)
-        self.assertIn(b'Conduct &amp; Logs', response.content)
+        self.assertIn(b'Student Conduct', response.content)
         self.assertEqual(response.context['total_incidents'], 1)
         self.assertEqual(response.context['major_count'], 1)
         self.assertEqual(response.context['critical_count'], 0)

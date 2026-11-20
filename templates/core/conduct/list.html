@@ -1,11 +1,11 @@
 {% extends "base.html" %}
 
-{% block title %}Conduct &amp; Logs | SHS Management System{% endblock %}
+{% block title %}Student Conduct | SHS Management System{% endblock %}
 
 {% block content %}
 
 <!-- PENDING TEACHER REFERRALS BANNER (when unreviewed teacher incident reports exist) -->
-{% if pending_teacher_reports_count > 0 %}
+{% if pending_teacher_reports_count > 0 or open_late_return_count > 0 or open_dispute_count > 0 %}
 <div class="mb-3.5 p-3.5 bg-gradient-to-r from-amber-500/10 via-amber-500/5 to-transparent border border-amber-500/30 rounded-xl flex items-center justify-between gap-3 shadow-2xs">
     <div class="flex items-center gap-3">
         <div class="w-8 h-8 rounded-lg bg-amber-500/20 text-amber-600 flex items-center justify-center shrink-0 border border-amber-500/30">
@@ -15,20 +15,30 @@
         </div>
         <div>
             <div class="text-xs font-bold text-amber-900">
-                {{ pending_teacher_reports_count }} Teacher Incident Report{{ pending_teacher_reports_count|pluralize }} Awaiting Review
+                Needs Attention
             </div>
             <p class="text-2xs text-amber-700 mt-0.5">
-                Staff have submitted classroom observations that require housemaster evaluation or promotion to conduct records.
+                Review student reports and cases that are waiting for action.
             </p>
         </div>
     </div>
-    <a href="{% url 'core:teacher_incident_list' %}"
-       class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold transition shrink-0 shadow-2xs">
-        <span>Review Reports</span>
-        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
-        </svg>
-    </a>
+    <div class="flex flex-wrap items-center justify-end gap-2">
+        {% if pending_teacher_reports_count > 0 %}
+        <a href="{% url 'core:teacher_incident_list' %}" class="inline-flex items-center px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold transition">
+            {{ pending_teacher_reports_count }} Teacher Report{{ pending_teacher_reports_count|pluralize }}
+        </a>
+        {% endif %}
+        {% if open_late_return_count > 0 %}
+        <a href="{% url 'core:late_return_incidents' %}" class="inline-flex items-center px-3 py-1.5 border border-amber-300 text-amber-800 rounded-lg text-xs font-semibold transition hover:bg-amber-50">
+            {{ open_late_return_count }} Automatic Alert{{ open_late_return_count|pluralize }}
+        </a>
+        {% endif %}
+        {% if open_dispute_count > 0 %}
+        <a href="{% url 'core:dispute_cases' %}" class="inline-flex items-center px-3 py-1.5 border border-amber-300 text-amber-800 rounded-lg text-xs font-semibold transition hover:bg-amber-50">
+            {{ open_dispute_count }} Dispute{{ open_dispute_count|pluralize }}
+        </a>
+        {% endif %}
+    </div>
 </div>
 {% endif %}
 
@@ -75,7 +85,7 @@
     <div class="px-4 py-3.5 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
         <div>
             <div class="flex items-center gap-2">
-                <h2 class="font-bold text-slate-900 text-sm tracking-tight">Conduct &amp; Logs</h2>
+                <h2 class="font-bold text-slate-900 text-sm tracking-tight">Conduct Register</h2>
                 <span id="conduct-total-count" class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-100 text-slate-600 border border-slate-200">
                     {{ total_matching }} Total
                 </span>

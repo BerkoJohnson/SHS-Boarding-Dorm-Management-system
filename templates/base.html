@@ -315,11 +315,11 @@
       {% endif %}
 
       {% if can_view_disputes or can_view_late_returns %}
-      <div role="group" aria-label="Exeat follow-ups" class="ml-3 border-l border-slate-800/80 pl-1">
+      <div role="group" aria-label="Student concerns" class="ml-3 border-l border-slate-800/80 pl-1">
         {% if can_view_disputes %}
         <a href="{% url 'core:dispute_cases' %}"
-           aria-label="Dispute Cases"
-           title="Dispute Cases"
+           aria-label="Disputes"
+           title="Disputes"
            {% if current_url_name in 'dispute_cases dispute_create dispute_detail' %}aria-current="page"{% endif %}
            class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name in 'dispute_cases dispute_create dispute_detail' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
           {% if current_url_name in 'dispute_cases dispute_create dispute_detail' %}
@@ -328,13 +328,13 @@
           <svg class="h-4 w-4 shrink-0 {% if current_url_name in 'dispute_cases dispute_create dispute_detail' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>
           </svg>
-          <span x-show="!sidebarCollapsed" class="truncate">Dispute Cases</span>
+          <span x-show="!sidebarCollapsed" class="truncate">Disputes</span>
         </a>
         {% endif %}
         {% if can_view_late_returns %}
         <a href="{% url 'core:late_return_incidents' %}"
-           aria-label="Late Returns"
-           title="Late Returns"
+           aria-label="Automatic Alerts"
+           title="Automatic Alerts"
            {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}aria-current="page"{% endif %}
            class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
           {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}
@@ -343,19 +343,19 @@
           <svg class="h-4 w-4 shrink-0 {% if current_url_name in 'late_return_incidents late_return_incident_resolve' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
           </svg>
-          <span x-show="!sidebarCollapsed" class="truncate">Late Returns</span>
+          <span x-show="!sidebarCollapsed" class="truncate">Automatic Alerts</span>
         </a>
         {% endif %}
       </div>
       {% endif %}
 
       {% if can_submit_teacher_incident or can_review_teacher_incidents %}
-      <a href="{% url 'core:teacher_incident_list' %}" aria-label="{% if can_submit_teacher_incident %}My conduct reports{% else %}Teacher reports{% endif %}" title="{% if can_submit_teacher_incident %}My conduct reports{% else %}Teacher reports{% endif %}"
+      <a href="{% url 'core:teacher_incident_list' %}" aria-label="Teacher Reports" title="Teacher Reports"
          {% if current_url_name in 'teacher_incident_list teacher_incident_create teacher_incident_detail' %}aria-current="page"{% endif %}
          class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name in 'teacher_incident_list teacher_incident_create teacher_incident_detail' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
         {% if current_url_name in 'teacher_incident_list teacher_incident_create teacher_incident_detail' %}<span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>{% endif %}
         <svg class="h-4 w-4 shrink-0 text-slate-400 group-hover:text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-        <span x-show="!sidebarCollapsed" class="truncate">{% if can_submit_teacher_incident %}My conduct reports{% else %}Teacher reports{% endif %}</span>
+        <span x-show="!sidebarCollapsed" class="truncate">Teacher Reports</span>
       </a>
       {% endif %}
 
@@ -370,7 +370,7 @@
         <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'conduct_list incident_create incident_detail' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
         </svg>
-        <span x-show="!sidebarCollapsed" class="truncate">Conduct & Logs</span>
+        <span x-show="!sidebarCollapsed" class="truncate">Student Conduct</span>
       </a>
       {% endif %}
 

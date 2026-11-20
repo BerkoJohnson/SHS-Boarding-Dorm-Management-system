@@ -3893,6 +3893,42 @@ def conduct_list_view(request):
             teacher_reports_qs = teacher_reports_qs.filter(student__house_id=house_scope.pk)
         pending_teacher_reports_count = teacher_reports_qs.count()
 
+    open_late_return_count = 0
+    if is_super or (profile and profile.role in (
+        StaffRole.ADMIN,
+        StaffRole.SENIOR_HOUSEMASTER,
+        StaffRole.HOUSEMASTER,
+    )):
+        open_late_return_qs = LateReturnIncident.objects.filter(
+            status__in=(
+                LateReturnIncident.Status.OPEN,
+                LateReturnIncident.Status.INVESTIGATING,
+            )
+        )
+        open_late_return_qs = filter_queryset_by_house(
+            request.user,
+            open_late_return_qs,
+            "student__house_id",
+        )
+        open_late_return_count = open_late_return_qs.count()
+
+    open_dispute_count = 0
+    if is_super or (profile and profile.role in (
+        StaffRole.ADMIN,
+        StaffRole.SENIOR_HOUSEMASTER,
+        StaffRole.HOUSEMASTER,
+        StaffRole.HOUSE_TUTOR,
+    )):
+        open_dispute_qs = DisputeCase.objects.filter(
+            status__in=(DisputeCase.Status.OPEN, DisputeCase.Status.UNDER_REVIEW)
+        )
+        open_dispute_qs = filter_queryset_by_house(
+            request.user,
+            open_dispute_qs,
+            "student__house_id",
+        )
+        open_dispute_count = open_dispute_qs.count()
+
     records_page, pagination_query = paginate_queryset(records_qs, request)
 
     # Disciplinary codes for in-page modal
@@ -3929,6 +3965,8 @@ def conduct_list_view(request):
         "period_label": period_label,
         "selected_period": period,
         "pending_teacher_reports_count": pending_teacher_reports_count,
+        "open_late_return_count": open_late_return_count,
+        "open_dispute_count": open_dispute_count,
         "disciplinary_codes": disciplinary_codes,
     }
 
