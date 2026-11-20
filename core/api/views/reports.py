@@ -11,7 +11,21 @@ from core.forms import (
     StudentScopeFilterForm,
 )
 from core.models import AcademicTerm, AuditEvent
-from core.permissions import ADMIN_ROLES, REPORT_ROLES, get_house_scope
+from core.permissions import (
+    ADMIN_ROLES,
+    REPORT_ROLES,
+    can_access_report_type,
+    get_house_scope,
+)
+
+
+def _require_report_access(user, report_type):
+    if not can_access_report_type(user, report_type):
+        raise APIError(
+            "report_forbidden",
+            "This report is not available to your staff role.",
+            status=403,
+        )
 
 
 def _report_filters(request):
@@ -36,6 +50,7 @@ def _report_filters(request):
 def reports(request):
     from core.services.reports import get_detailed_report
 
+    _require_report_access(request.api_user, request.GET.get("report") or "housing")
     filters, house, report = _build_report(request, get_detailed_report)
     return _paginated_report_response(request, report)
 
@@ -74,6 +89,7 @@ def _paginated_report_response(request, report):
 def boarding_kpi(request):
     from core.services.reports import get_boarding_kpi_pack
 
+    _require_report_access(request.api_user, "boarding_kpi")
     filter_data = request.GET.copy()
     for parameter in ("page", "page_size", "print", "report"):
         filter_data.pop(parameter, None)
@@ -107,6 +123,7 @@ def export_boarding_kpi(request):
     from core.services.report_export import export_report_response
     from core.services.reports import get_boarding_kpi_pack
 
+    _require_report_access(request.api_user, "boarding_kpi")
     allowed_parameters = {"date_from", "date_to", "term", "format", "purpose"}
     unexpected = set(request.GET) - allowed_parameters
     if unexpected:
@@ -169,6 +186,7 @@ def export_boarding_kpi(request):
 def boarding_demographics(request):
     from core.services.reports import get_boarding_demographics
 
+    _require_report_access(request.api_user, "demographics")
     scope_form = StudentScopeFilterForm(request.GET)
     if not scope_form.is_valid():
         raise APIError(
@@ -191,6 +209,7 @@ def boarding_demographics(request):
 def sms_usage(request):
     from core.services.reports import get_sms_usage_summary
 
+    _require_report_access(request.api_user, "sms_usage")
     filters = _report_filters(request)
     house = get_house_scope(request.api_user)
     term = filters.get("term")
@@ -245,6 +264,7 @@ def export_report(request):
     from core.services.report_export import export_report_response
     from core.services.reports import get_detailed_report
 
+    _require_report_access(request.api_user, request.GET.get("report") or "housing")
     filters, house, report = _build_report(request, get_detailed_report)
     term = filters.get("term")
     try:

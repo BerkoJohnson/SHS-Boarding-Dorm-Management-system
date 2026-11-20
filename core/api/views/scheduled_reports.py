@@ -73,7 +73,7 @@ def scheduled_report_emails(request):
             fields={"email": ["A staff account email address is required."]},
         )
 
-    form = ScheduledReportEmailForm(payload)
+    form = ScheduledReportEmailForm(payload, user=request.api_user)
     if not form.is_valid():
         raise APIError(
             "validation_error",

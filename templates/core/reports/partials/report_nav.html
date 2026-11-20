@@ -9,12 +9,14 @@ active_report – one of "occupancy", "kpi", "demographics", "sms", "config".
    <a href="{% url 'core:reports' %}"
       class="inline-flex items-center rounded-lg px-3 py-1.5 text-xs font-semibold transition {% if active_report == 'occupancy' %}bg-slate-900 text-white dark:bg-sky-600{% else %}text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700{% endif %}"
       {% if active_report == 'occupancy' %}aria-current="page" {% endif %}>Occupancy &amp; placement</a>
+   {% if user_profile.role != "HOUSEMASTER" %}
    <a href="{% url 'core:boarding_kpi' %}"
       class="inline-flex items-center rounded-lg px-3 py-1.5 text-xs font-semibold transition {% if active_report == 'kpi' %}bg-slate-900 text-white dark:bg-sky-600{% else %}text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700{% endif %}"
       {% if active_report == 'kpi' %}aria-current="page" {% endif %}>Termly KPI pack</a>
    <a href="{% url 'core:boarding_demographics' %}"
       class="inline-flex items-center rounded-lg px-3 py-1.5 text-xs font-semibold transition {% if active_report == 'demographics' %}bg-slate-900 text-white dark:bg-sky-600{% else %}text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700{% endif %}"
       {% if active_report == 'demographics' %}aria-current="page" {% endif %}>Demographics</a>
+   {% endif %}
    <a href="{% url 'core:sms_usage' %}"
       class="inline-flex items-center rounded-lg px-3 py-1.5 text-xs font-semibold transition {% if active_report == 'sms' %}bg-slate-900 text-white dark:bg-sky-600{% else %}text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700{% endif %}"
       {% if active_report == 'sms' %}aria-current="page" {% endif %}>SMS usage</a>

@@ -3890,6 +3890,36 @@ class HouseScopedAccessTests(TestCase):
         self.assertContains(response, 'Total Boarders')
         self.assertContains(response, 'id="report-results"')
 
+    def test_housemaster_report_access_is_limited_to_allowed_reports(self):
+        self.client.force_login(self.hm_user)
+
+        dashboard = self.client.get('/reports/')
+        self.assertEqual(dashboard.status_code, 200)
+        self.assertEqual(
+            [category["id"] for category in dashboard.context["report_categories"]],
+            ["housing", "attendance", "exeats", "conduct"],
+        )
+        self.assertContains(dashboard, "SMS usage")
+        self.assertNotContains(dashboard, "Staff activity &amp; workload")
+        self.assertNotContains(dashboard, "Termly KPI pack")
+        self.assertNotContains(dashboard, "Demographics")
+
+        for path in (
+            "/reports/?report=staff_activity",
+            "/reports/print/?report=staff_activity",
+            "/reports/export/?report=staff_activity&format=csv",
+            "/reports/boarding-kpi/",
+            "/reports/boarding-kpi/export/",
+            "/reports/demographics/",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 403)
+
+        sms_usage = self.client.get("/reports/sms-usage/")
+        self.assertEqual(sms_usage.status_code, 200)
+        self.assertNotContains(sms_usage, "Termly KPI pack")
+        self.assertNotContains(sms_usage, "Demographics")
+
     def test_reports_are_denied_to_gate_officer_and_tutor(self):
         self.client.force_login(self.gate_user)
         self.assertEqual(self.client.get('/reports/').status_code, 302)

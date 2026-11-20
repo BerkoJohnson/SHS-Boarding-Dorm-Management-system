@@ -204,8 +204,16 @@ class ReportFilterForm(forms.Form):
         ),
     )
 
-    def __init__(self, *args, disabled_fields=(), **kwargs):
+    def __init__(self, *args, disabled_fields=(), user=None, **kwargs):
         super().__init__(*args, **kwargs)
+        if user is not None:
+            from core.permissions import can_access_report_type
+
+            self.fields["report"].choices = tuple(
+                choice
+                for choice in self.fields["report"].choices
+                if can_access_report_type(user, choice[0])
+            )
         for name in disabled_fields:
             field = self.fields.get(name)
             if field is None:
@@ -2704,6 +2712,17 @@ class ScheduledReportEmailForm(forms.Form):
         choices=ScheduledReportEmail.FileFormat.choices,
         widget=forms.Select(attrs={"class": _INPUT_CLASS}),
     )
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            from core.permissions import can_access_report_type
+
+            self.fields["report_type"].choices = tuple(
+                choice
+                for choice in self.fields["report_type"].choices
+                if can_access_report_type(user, choice[0])
+            )
 
     def clean(self):
         cleaned = super().clean()

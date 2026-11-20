@@ -25,7 +25,9 @@ class ScheduledReportEmailApiTests(TestCase):
         self.other_admin = create_staff("other-report-admin", role=StaffRole.ADMIN)
         self.other_admin.email = "other@example.test"
         self.other_admin.save(update_fields=("email",))
-        create_staff("report-housemaster", role=StaffRole.HOUSEMASTER)
+        housemaster = create_staff("report-housemaster", role=StaffRole.HOUSEMASTER)
+        housemaster.email = "housemaster@example.test"
+        housemaster.save(update_fields=("email",))
         create_staff("report-gate-officer", role=StaffRole.GATE_OFFICER)
 
     def _token(self, username):
@@ -221,13 +223,35 @@ class ScheduledReportEmailApiTests(TestCase):
         allowed = self._post(
             "report-housemaster",
             "/api/v1/reports/scheduled-emails/",
-            {},
+            {
+                "report_type": ScheduledReportEmail.ReportType.HOUSING,
+                "frequency": ScheduledReportEmail.Frequency.DAILY,
+                "send_at": "07:00",
+                "file_format": ScheduledReportEmail.FileFormat.CSV,
+            },
         )
-        self.assertEqual(allowed.status_code, 400)
+        self.assertEqual(allowed.status_code, 201, allowed.content)
+
+        disallowed = self._post(
+            "report-housemaster",
+            "/api/v1/reports/scheduled-emails/",
+            {
+                "report_type": ScheduledReportEmail.ReportType.STAFF_ACTIVITY,
+                "frequency": ScheduledReportEmail.Frequency.DAILY,
+                "send_at": "07:00",
+                "file_format": ScheduledReportEmail.FileFormat.CSV,
+            },
+        )
+        self.assertEqual(disallowed.status_code, 400)
         self.assertEqual(
-            allowed.json()["error"]["code"],
+            disallowed.json()["error"]["code"],
             "validation_error",
         )
+        self.assertIn(
+            "report_type",
+            disallowed.json()["error"]["fields"],
+        )
+
         forbidden = self.client.get(
             "/api/v1/reports/scheduled-emails/",
             **auth(self._token("report-gate-officer")),

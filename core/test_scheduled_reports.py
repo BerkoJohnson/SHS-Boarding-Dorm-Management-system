@@ -10,6 +10,8 @@ from core.models import (
     AuditEvent,
     DataExportLog,
     ScheduledReportEmail,
+    StaffRole,
+    get_user_profile,
 )
 from core.services.scheduled_reports import (
     dispatch_due_report_emails,
@@ -109,6 +111,31 @@ class ScheduledReportEmailTests(TestCase):
         subscription.refresh_from_db()
         self.assertIn("Delivery failed", subscription.last_error)
         self.assertFalse(DataExportLog.objects.exists())
+
+    def test_housemaster_schedule_for_disallowed_report_is_deactivated_without_delivery(self):
+        housemaster = User.objects.create_user(
+            username="scheduled_report_housemaster",
+            email="housemaster@example.test",
+        )
+        profile = get_user_profile(housemaster)
+        profile.role = StaffRole.HOUSEMASTER
+        profile.save(update_fields=("role",))
+        subscription = ScheduledReportEmail.objects.create(
+            user=housemaster,
+            report_type=ScheduledReportEmail.ReportType.STAFF_ACTIVITY,
+            frequency=ScheduledReportEmail.Frequency.DAILY,
+            send_at=time(7, 0),
+            next_run_at=timezone.now() - timedelta(minutes=1),
+        )
+
+        result = dispatch_due_report_emails()
+
+        self.assertEqual(result, {"sent": 0, "failed": 1})
+        self.assertEqual(mail.outbox, [])
+        subscription.refresh_from_db()
+        self.assertFalse(subscription.is_active)
+        self.assertIn("no longer available", subscription.last_error)
+        self.assertFalse(DataExportLog.objects.filter(actor=housemaster).exists())
 
     def test_subscription_settings_are_owned_and_deactivation_preserves_history(self):
         self.client.force_login(self.user)

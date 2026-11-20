@@ -67,56 +67,25 @@ class MobileOperationsApiTests(TestCase):
         self.assertEqual(response.status_code, 200, response.content)
         self.assertGreaterEqual(response.json()["data"]["record_count"], 1)
 
-    def test_housemaster_can_read_scoped_kpi_and_demographics_reports(self):
-        other_house = create_house("Other House")
-        create_student("MOB-002", house=other_house)
-
+    def test_housemaster_cannot_read_kpi_or_demographics_reports(self):
         kpi = self._get(
             "hm",
             "/api/v1/reports/boarding-kpi/?page_size=100",
         )
-        self.assertEqual(kpi.status_code, 200, kpi.content)
-        kpi_tiles = kpi.json()["data"]["kpi_tiles"]
-        self.assertEqual(
-            next(tile[1] for tile in kpi_tiles if tile[0] == "Boarders"),
-            1,
-        )
+        self.assertEqual(kpi.status_code, 403, kpi.content)
 
         demographics = self._get(
             "hm",
             "/api/v1/reports/demographics/?page_size=100",
         )
-        self.assertEqual(demographics.status_code, 200, demographics.content)
-        data = demographics.json()["data"]
-        self.assertEqual(data["summary"][0], ["Boarders", 1])
-        house_section = next(
-            section
-            for section in data["sections"]
-            if section["title"] == "House by gender composition"
-        )
-        self.assertEqual(
-            [row[0] for row in house_section["rows"]],
-            ["Unity House"],
-        )
+        self.assertEqual(demographics.status_code, 403, demographics.content)
 
-    @patch("core.services.reports.get_boarding_kpi_pack")
-    def test_kpi_report_defaults_to_current_term(self, get_report):
-        term = AcademicTerm.objects.get(is_current=True)
-        get_report.return_value = {
-            "title": "Boarding Termly KPI Pack",
-            "sections": [],
-            "record_count": 0,
-        }
+    def test_housemaster_report_api_rejects_staff_hygiene_and_allows_selected_categories(self):
+        denied = self._get("hm", "/api/v1/reports/?report=staff_activity")
+        self.assertEqual(denied.status_code, 403, denied.content)
 
-        response = self._get("hm", "/api/v1/reports/boarding-kpi/?page_size=10")
-
-        self.assertEqual(response.status_code, 200, response.content)
-        get_report.assert_called_once_with(
-            house_id=self.house.pk,
-            term=term,
-            date_from=None,
-            date_to=None,
-        )
+        allowed = self._get("hm", "/api/v1/reports/?report=conduct_normalized")
+        self.assertEqual(allowed.status_code, 200, allowed.content)
 
     @patch("core.services.reports.get_sms_usage_summary")
     def test_sms_usage_report_reuses_filters_and_house_scope(self, get_report):
@@ -192,47 +161,39 @@ class MobileOperationsApiTests(TestCase):
         event = AuditEvent.objects.get(action=AuditEvent.Action.EXPORT)
         self.assertIn("csv", event.summary)
 
-    def test_boarding_kpi_export_uses_house_scope_and_audited_file_service(self):
-        response = self._get(
+    def test_boarding_kpi_export_remains_available_to_admins_only(self):
+        denied = self._get(
             "hm",
             "/api/v1/reports/boarding-kpi/export/?format=csv",
         )
+        self.assertEqual(denied.status_code, 403, denied.content)
 
+        response = self._get(
+            "admin",
+            "/api/v1/reports/boarding-kpi/export/?format=csv",
+        )
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response["Content-Type"], "text/csv; charset=utf-8")
         export = DataExportLog.objects.get()
-        self.assertEqual(export.actor.get_username(), "hm")
+        self.assertEqual(export.actor.get_username(), "admin")
         event = AuditEvent.objects.get(action=AuditEvent.Action.EXPORT)
         self.assertIn("Boarding Termly KPI Pack", event.summary)
 
     @patch("core.services.report_export.export_report_response")
     @patch("core.services.reports.get_boarding_kpi_pack")
-    def test_kpi_export_forwards_validated_filters_and_house_scope(
+    def test_housemaster_kpi_export_is_denied_before_report_generation(
         self,
         get_report,
         export_response,
     ):
-        term = AcademicTerm.objects.get(is_current=True)
-        get_report.return_value = {"title": "KPI", "sections": []}
-        export_response.return_value = HttpResponse("export")
-
         response = self._get(
             "hm",
-            f"/api/v1/reports/boarding-kpi/export/?date_from=2026-11-01"
-            f"&term={term.pk}&format=xlsx",
+            "/api/v1/reports/boarding-kpi/export/?date_from=2026-11-01&format=xlsx",
         )
 
-        self.assertEqual(response.status_code, 200)
-        get_report.assert_called_once_with(
-            house_id=self.house.pk,
-            term=term,
-            date_from=date(2026, 11, 1),
-            date_to=None,
-        )
-        self.assertEqual(
-            export_response.call_args.kwargs["file_format"],
-            "xlsx",
-        )
+        self.assertEqual(response.status_code, 403, response.content)
+        get_report.assert_not_called()
+        export_response.assert_not_called()
 
     def test_admin_audit_feed_is_paginated_and_excludes_private_metadata(self):
         AuditEvent.record(

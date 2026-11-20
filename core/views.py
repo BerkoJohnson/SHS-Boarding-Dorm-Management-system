@@ -184,6 +184,7 @@ from .permissions import (
     REPORT_ROLES,
     STUDENT_MANAGEMENT_ROLES,
     STUDENT_RECORD_ROLES,
+    can_access_report_type,
     filter_queryset_by_house,
     filter_queryset_by_roll_call_dormitory,
     filter_exeats_for_user,
@@ -6894,8 +6895,11 @@ def _reports_context(request, paginate=True):
     if not filter_data.get("report"):
         filter_data["report"] = "housing"
     selected_report_type = filter_data.get("report") or "housing"
+    if not can_access_report_type(request.user, selected_report_type):
+        raise PermissionDenied("This report is not available to your staff role.")
     report_filters = ReportFilterForm(
         filter_data,
+        user=request.user,
         disabled_fields=(
             ()
             if report_uses_period_filters(selected_report_type)
@@ -6935,7 +6939,7 @@ def _reports_context(request, paginate=True):
             item for item in report["attention"]
             if not item.get("label", "").lower().startswith("awaiting")
         ]
-    REPORT_CATEGORIES = (
+    all_report_categories = (
         {
             "id": "housing",
             "name": "Housing & Beds",
@@ -6983,6 +6987,22 @@ def _reports_context(request, paginate=True):
                 ("data_completeness", "Data completeness / register hygiene"),
             ),
         },
+    )
+    REPORT_CATEGORIES = tuple(
+        {
+            "id": category["id"],
+            "name": category["name"],
+            "reports": tuple(
+                report
+                for report in category["reports"]
+                if can_access_report_type(request.user, report[0])
+            ),
+        }
+        for category in all_report_categories
+        if any(
+            can_access_report_type(request.user, report[0])
+            for report in category["reports"]
+        )
     )
 
     current_category_id = next(
@@ -7043,6 +7063,10 @@ def report_export_view(request):
     _drop_pagination_params(filter_data)
     if not filter_data.get("report"):
         filter_data["report"] = "housing"
+    if not can_access_report_type(
+        request.user, filter_data.get("report") or "housing"
+    ):
+        raise PermissionDenied("This report is not available to your staff role.")
     report_filters = ReportFilterForm(filter_data)
     if not report_filters.is_valid():
         return HttpResponseBadRequest(
@@ -7088,7 +7112,7 @@ def report_export_view(request):
 @tenant_feature_required("advanced_reports")
 def scheduled_report_emails_view(request):
     """Manage report subscriptions delivered only to the current staff account."""
-    form = ScheduledReportEmailForm(request.POST or None)
+    form = ScheduledReportEmailForm(request.POST or None, user=request.user)
     if request.method == "POST":
         action = request.POST.get("action", "subscribe")
         if action == "deactivate":
@@ -7191,6 +7215,9 @@ def scheduled_report_emails_view(request):
 @tenant_feature_required("advanced_reports")
 def boarding_kpi_view(request):
     """Show a scoped boarding KPI pack for the selected term or date range."""
+    if not can_access_report_type(request.user, "boarding_kpi"):
+        raise PermissionDenied("This report is not available to your staff role.")
+
     from core.services.reports import get_boarding_kpi_pack
 
     house_scope = get_house_scope(request.user)
@@ -7259,6 +7286,9 @@ def boarding_kpi_view(request):
 @tenant_feature_required("advanced_reports")
 def boarding_kpi_export_view(request):
     """Export the filtered boarding KPI pack as CSV, XLSX, or PDF."""
+    if not can_access_report_type(request.user, "boarding_kpi"):
+        raise PermissionDenied("This report is not available to your staff role.")
+
     from core.services.reports import get_boarding_kpi_pack
 
     house_scope = get_house_scope(request.user)
@@ -7308,6 +7338,9 @@ def boarding_kpi_export_view(request):
 @tenant_feature_required("advanced_reports")
 def boarding_demographics_view(request):
     """Show boarding population distributions for the user's authorized scope."""
+    if not can_access_report_type(request.user, "demographics"):
+        raise PermissionDenied("This report is not available to your staff role.")
+
     from core.services.reports import get_boarding_demographics
 
     house_scope = get_house_scope(request.user)

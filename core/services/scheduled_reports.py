@@ -11,7 +11,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.models import AuditEvent, ScheduledReportEmail, StaffRole, get_user_profile
-from core.permissions import REPORT_ROLES, get_house_scope
+from core.permissions import REPORT_ROLES, can_access_report_type, get_house_scope
 from core.services.report_export import export_report_response
 from core.services.reports import get_detailed_report
 from tenancy.entitlements import feature_enabled
@@ -57,6 +57,8 @@ def _deliver_report(subscription):
         raise ValueError("An active staff account with an email address is required.")
     if not user.is_superuser and (profile is None or profile.role not in REPORT_ROLES):
         raise PermissionDenied("The subscriber no longer has report access.")
+    if not can_access_report_type(user, subscription.report_type):
+        raise PermissionDenied("The subscriber no longer has access to this report.")
     if settings.EMAIL_BACKEND.endswith(".console.EmailBackend"):
         raise RuntimeError("Scheduled reports require a non-console email backend.")
     if not feature_enabled("advanced_reports"):
@@ -138,6 +140,18 @@ def dispatch_due_report_emails(*, batch_size=100):
                 .first()
             )
             if subscription is None:
+                continue
+            if not can_access_report_type(
+                subscription.user, subscription.report_type
+            ):
+                subscription.is_active = False
+                subscription.last_error = (
+                    "This report is no longer available for your staff role."
+                )
+                subscription.save(
+                    update_fields=("is_active", "last_error", "updated_at")
+                )
+                failed += 1
                 continue
             subscription.next_run_at = next_report_run(
                 subscription.frequency,

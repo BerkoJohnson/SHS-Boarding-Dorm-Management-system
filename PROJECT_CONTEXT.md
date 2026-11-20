@@ -253,6 +253,9 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - **Reporting Suite Architecture (`core/services/reports.py`, `templates/core/reports/`):**
   - 17 detailed operational reports grouped into 5 functional categories: Housing & Beds, Roll Call & Attendance,
     Exeats & Movement, Conduct & Welfare, Staff & System Hygiene.
+  - Regular Housemasters are limited to Housing & Beds, Roll Call & Attendance, Exeats & Movement,
+    Conduct & Welfare, and SMS Usage. Staff & System Hygiene, Termly KPI, and Demographics remain
+    unavailable to Housemasters across browser, API, export, and scheduled-report delivery paths.
   - Interactive Categorized Report Directory Hub in `dashboard.html` with category tabs and fast report switching.
   - Executive verdict banners (`report.verdict`) rendered across all reports to provide instant answers before tabular review.
   - Actionable attention drill-downs link directly to `/students/house/<pk>/placement/` for unassigned boarders.

@@ -120,6 +120,42 @@ REPORT_ROLES = (
     StaffRole.HOUSEMASTER,
 )
 
+HOUSEMASTER_ALLOWED_REPORT_TYPES = frozenset(
+    {
+        "housing",
+        "placement_exceptions",
+        "room_register",
+        "attendance",
+        "attendance_league",
+        "gate_conflicts",
+        "exeats",
+        "overdue_register",
+        "approval_turnaround",
+        "exeat_analytics",
+        "movement_concerns",
+        "discipline",
+        "conduct_normalized",
+        "intervention_effectiveness",
+        "welfare_infirmary",
+        "sms_usage",
+    }
+)
+
+
+def can_access_report_type(user, report_type):
+    """Return whether the user's role may access a report type."""
+    if not user or not user.is_authenticated:
+        return False
+    if user.is_superuser:
+        return True
+
+    profile = get_user_profile(user)
+    return (
+        not profile
+        or profile.role != StaffRole.HOUSEMASTER
+        or report_type in HOUSEMASTER_ALLOWED_REPORT_TYPES
+    )
+
 
 def get_house_scope(user):
     """Return the user's house, or None for school-wide administrators."""
