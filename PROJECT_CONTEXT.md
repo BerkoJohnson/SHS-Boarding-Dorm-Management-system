@@ -430,22 +430,19 @@ Do not use this as a second task plan or copy unrelated task details into it.
 
 ## Background jobs
 
-- `schoolsystem/settings/base.py` defaults `BACKGROUND_JOBS_ENABLED` to false.
-  `schoolsystem/settings/development.py` explicitly permits a loopback Redis broker
-  through `CELERY_ALLOW_LOOPBACK_BROKER`; production settings do not, so production
-  still requires a reachable non-loopback broker.
-- Local scheduled jobs require `BACKGROUND_JOBS_ENABLED=True`, Redis, one Celery
-  worker, and one Beat scheduler. Check for existing processes before launching
-  services; multiple Beat schedulers may dispatch duplicate work. Windows worker
-  commands use the `solo` pool; see README §8.4.
+- The production VPS runs scheduled work through Linux cron, not a Celery worker
+  or Beat scheduler. Cron invokes `manage.py run_periodic_job <job-id>` with
+  `CELERY_TASK_ALWAYS_EAGER=True`; `BACKGROUND_JOBS_ENABLED=False` keeps Beat
+  disabled. The deployment notes list the cron jobs and their cadence above.
+- When using Celery's scheduled mode instead of the VPS cron setup, enable
+  `BACKGROUND_JOBS_ENABLED=True`, provide Redis, and run exactly one worker and
+  one Beat scheduler; multiple Beat schedulers may dispatch duplicate work.
+  Windows worker commands use the `solo` pool; see README §8.4.
+- `schoolsystem/settings/development.py` explicitly permits a loopback Redis
+  broker through `CELERY_ALLOW_LOOPBACK_BROKER`; production settings do not.
 - **Verified 2026-11-11:** the development system check passed, all 9 tests in
   `core.test_deployment_checks` passed without database setup, Redis responded to
   PING, and the refreshed worker/Beat started against the local broker.
-- Render staging enables `CELERY_TASK_ALWAYS_EAGER` so request-triggered Celery tasks
-  execute inline without a worker; keep `BACKGROUND_JOBS_ENABLED=False` so Beat does
-  not schedule periodic work. `manage.py run_periodic_job <job>` manually runs one
-  named scheduled task and requires eager mode; task wrappers preserve tenant fan-out.
-  Eager tasks can delay web requests and may send real SMS if SMS is enabled.
 - **Verified 2026-11-12:** 9 no-database tests across
   `core.test_deployment_checks.BackgroundJobsCheckTests` and
   `core.test_run_periodic_job` passed. `manage.py check` passed with staging eager mode
@@ -1167,7 +1164,7 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   the database is unavailable; readiness behavior is covered in
   `core.test_deployment_checks.ReadinessViewTests`.
 - Production requires an SMTP backend, valid `DJANGO_ADMINS`, and an explicit
-  `SERVER_EMAIL`; the Render checklist and `tenancy.test_production_settings`
+  `SERVER_EMAIL`; the production environment checklist and `tenancy.test_production_settings`
   cover the required environment contract.
 - **Verified 2026-11-11:** the 109-test remediation selection had two stale
   tenant-error-message assertions; after updating them, both passed in isolation
@@ -1176,14 +1173,18 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   tests. `npm run test:js` passed (18 tests), Tailwind build,
   `manage.py check`, `makemigrations --check --dry-run`, Python compilation,
   and `git diff --check` passed. The system check's `core.W003` warning is
-  expected while background jobs remain disabled.
-- **Not verifiable from this checkout:** P-46 requires inspecting a live
-  provisioned tenant schema. Backup/restore drills, production secret rotation
-  and coordinated history cleanup, provider registration, and pilot operations
-  remain operator tasks.
-- The audit's credential-exposure response remains an operational action:
-  rotate any affected database credentials and coordinate remote history
-  cleanup before relying on a history rewrite alone.
+  expected while Celery/Beat scheduling is disabled; the VPS runs scheduled
+  jobs through Linux cron.
+- **Remaining operator/deployment follow-ups:** verify P-46 against a live
+  provisioned tenant schema; complete a staging backup/restore drill including
+  media and record measured recovery targets; verify rotation of any credentials
+  implicated by the historical exposure and coordinate remote-history cleanup;
+  complete provider registration and pilot operations.
+- **VPS scheduled-task operations:** Linux cron invokes
+  `manage.py run_periodic_job <job-id>` for scheduled tasks; Celery worker/Beat
+  services are not part of this deployment path. Verify cron entries and task
+  logs during operational checks. SMS still requires valid provider credentials
+  and an approved sender ID.
 
 ## Modal & Dialog Styling Standard (2026-11-19)
 
