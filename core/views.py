@@ -4507,6 +4507,7 @@ def exeat_detail_view(request, pk):
         .order_by("-created_at")
         .first()
     )
+    sms_enabled = SMSConfiguration.is_enabled()
     fallback_requested_sms = (
         exeat.sms_deliveries.filter(
             event_type=SMSDelivery.EventType.REQUESTED,
@@ -4528,6 +4529,7 @@ def exeat_detail_view(request, pk):
             "exeat_policy": policy,
             "latest_requested_sms": latest_requested_sms,
             "fallback_requested_sms": fallback_requested_sms,
+            "sms_enabled": sms_enabled,
             "exeat_confirmations": exeat.confirmations.select_related(
                 "confirmed_by"
             ).all(),
@@ -5540,6 +5542,15 @@ def roll_call_sessions_view(request):
 
     recent_sessions = list(sessions_qs[:15])
     selected_session_id = request.GET.get("session_id")
+    highlighted_follow_up_id = request.GET.get("follow_up_id", "").strip()
+    highlighted_follow_up_entry_id = ""
+    if highlighted_follow_up_id:
+        try:
+            highlighted_follow_up = pending_follow_ups_qs.filter(pk=highlighted_follow_up_id).first()
+            if highlighted_follow_up:
+                highlighted_follow_up_entry_id = str(highlighted_follow_up.entry_id)
+        except ValidationError:
+            highlighted_follow_up_entry_id = ""
     current_session = None
     session_entries = []
     session_entries_page = None
@@ -5628,6 +5639,7 @@ def roll_call_sessions_view(request):
         "pagination_query": pagination_query,
         "pagination_parameter": "entry_page",
         "selected_house": selected_house_id,
+        "highlighted_follow_up_entry_id": highlighted_follow_up_entry_id,
         "selected_status": selected_status,
         "can_view_all_houses": get_roll_call_dormitories(request.user) is None,
         "can_delete_session": can_delete_session,
@@ -9997,6 +10009,13 @@ def exeat_record_guardian_decision_view(request, pk):
 @tenant_feature_required("exeat_gate")
 def exeat_reissue_guardian_link_view(request, pk):
     """Issue a fresh guardian consent link on an unanswered pending pass and queue SMS."""
+    if not SMSConfiguration.is_enabled():
+        messages.warning(
+            request,
+            "SMS dispatch is disabled. The guardian consent link was not sent.",
+        )
+        return redirect("core:exeat_detail", pk=pk)
+
     exeat = get_object_or_404(
         filter_exeats_for_user(
             request.user,

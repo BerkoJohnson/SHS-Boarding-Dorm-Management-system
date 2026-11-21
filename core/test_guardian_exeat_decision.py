@@ -1278,6 +1278,42 @@ class GuardianConsentPhase2WorkflowTests(_AnsweredRequest, TestCase):
         ).count()
         self.assertGreater(reissued_count, initial_count)
 
+    @override_settings(SMS_ENABLED=True, ALLOWED_HOSTS=["unity.example.gh", "testserver", "localhost"])
+    def test_reissue_guardian_decision_link_is_blocked_when_sms_is_paused(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.TOWN,
+            reason="Shopping",
+            destination="Town",
+            expected_departure=now + timedelta(hours=3),
+            expected_return=now + timedelta(hours=6),
+            status=Exeat.Status.PENDING,
+        )
+        issue_decision_link(exeat, origin="http://testserver")
+        initial_hash = exeat.guardian_decision_token_hash
+
+        self.client.force_login(self.hm)
+        response = self.client.post(
+            reverse("core:exeat_reissue_guardian_link", args=[exeat.pk]),
+            HTTP_HOST="unity.example.gh",
+            secure=True,
+            follow=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.guardian_decision_token_hash, initial_hash)
+        self.assertFalse(
+            SMSDelivery.objects.filter(
+                exeat=exeat,
+                event_type=SMSDelivery.EventType.REQUESTED,
+            ).exists()
+        )
+        self.assertContains(response, "SMS dispatch is disabled")
+
     def test_reschedule_pending_exeat_refreshes_token_expiry_and_logs_audit(self):
         now = timezone.now()
         exeat = Exeat.objects.create(

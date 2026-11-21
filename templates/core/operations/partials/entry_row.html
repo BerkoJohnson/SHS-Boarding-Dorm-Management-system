@@ -1,5 +1,5 @@
 <div id="entry-row-{{ entry.id }}" 
-    class="grid grid-cols-12 items-center gap-3 p-3 hover:bg-slate-50/70 transition border-b border-slate-100 last:border-0 lg:gap-2 lg:py-2 lg:px-3 {% if entry.status == 'Absent' %}bg-rose-50/30{% elif entry.status == 'On Exeat' %}bg-purple-50/20{% elif entry.status == 'Unmarked' %}bg-amber-50/30{% endif %}">
+    class="grid grid-cols-12 items-center gap-3 p-3 hover:bg-slate-50/70 transition border-b border-slate-100 last:border-0 lg:gap-2 lg:py-2 lg:px-3 scroll-mt-24 {% if highlighted_follow_up_entry_id == entry.id|stringformat:'s' %}ring-2 ring-inset ring-amber-400 bg-amber-50{% elif entry.status == 'Absent' %}bg-rose-50/30{% elif entry.status == 'On Exeat' %}bg-purple-50/20{% elif entry.status == 'Unmarked' %}bg-amber-50/30{% endif %}">
   
   <!-- Student Identity Column -->
   <div class="col-span-12 {% if entry.status != 'Absent' %}sm:col-span-7{% endif %} min-w-0 flex items-center">

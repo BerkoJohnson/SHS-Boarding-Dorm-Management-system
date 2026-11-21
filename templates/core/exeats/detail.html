@@ -532,7 +532,14 @@
         <div class="border-t border-slate-100 pt-3">
             <div class="text-slate-400 uppercase tracking-wider font-semibold text-[10px] mb-1">Guardian Consent</div>
             <p class="text-[10px] text-slate-500 mb-1">Consent is recorded separately; it does not approve or issue the pass.</p>
-            {% include "core/exeats/partials/guardian_answer.html" %}
+            {% if exeat.guardian_decision_token_hash and not sms_enabled %}
+                <span class="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[10px] font-semibold text-amber-800">
+                    <span class="h-1.5 w-1.5 rounded-full bg-amber-500"></span>
+                    SMS paused — online consent link inactive
+                </span>
+            {% else %}
+                {% include "core/exeats/partials/guardian_answer.html" %}
+            {% endif %}
             {% if exeat.guardian_decision and exeat.guardian_decided_at %}
                 {% if exeat.guardian_decision_channel == 'phone_call' %}
                 <div class="text-slate-600 mt-1 text-xs">
@@ -601,6 +608,7 @@
                             <span>{% if exeat.guardian_decision %}Update Guardian Decision (Phone){% else %}Record Verbal / Phone Consent{% endif %}</span>
                         </button>
                         {% if not exeat.guardian_decision %}
+                        {% if sms_enabled %}
                         <form method="post" action="{% url 'core:exeat_reissue_guardian_link' exeat.pk %}">
                             {% csrf_token %}
                             <button type="submit" class="inline-flex items-center gap-1.5 px-3 py-1.5 border border-sky-200 dark:border-sky-700/60 bg-sky-50 hover:bg-sky-100 dark:bg-sky-950/50 dark:hover:bg-sky-900/60 text-sky-800 dark:text-sky-200 rounded-lg text-xs font-semibold shadow-2xs transition">
@@ -610,6 +618,11 @@
                                 <span>{% if exeat.guardian_decision_token_hash %}Resend Consent Link{% else %}Issue Consent Link{% endif %}</span>
                             </button>
                         </form>
+                        {% else %}
+                        <span class="inline-flex items-center gap-1.5 px-3 py-1.5 border border-slate-300 bg-slate-100 text-slate-500 rounded-lg text-xs font-semibold">
+                            SMS paused — consent link unavailable
+                        </span>
+                        {% endif %}
                         {% endif %}
                     </div>
 

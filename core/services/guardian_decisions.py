@@ -27,6 +27,7 @@ from django.utils import timezone
 from core.models import (
     AuditEvent,
     Exeat,
+    SMSConfiguration,
     SMSDelivery,
     StaffNotification,
     UserProfile,
@@ -391,6 +392,10 @@ def record_guardian_phone_decision(
 @transaction.atomic
 def reissue_guardian_decision_link(exeat, request, *, actor=None):
     """Issue a new guardian consent link on a pending pass and queue its SMS."""
+    if not SMSConfiguration.is_enabled():
+        raise GuardianDecisionError(
+            "SMS dispatch is disabled for this school; no guardian consent link was sent."
+        )
     exeat = (
         Exeat.objects.select_for_update(of=("self",))
         .select_related(

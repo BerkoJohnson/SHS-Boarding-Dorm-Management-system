@@ -23,6 +23,7 @@ from core.models import (
     SMSDelivery,
     RollCallSession,
     RollCallEntry,
+    RollCallAbsenceFollowUp,
 )
 from django.contrib.auth.models import User
 import uuid
@@ -229,6 +230,39 @@ class MobileHardeningTests(TestCase):
         entry.refresh_from_db()
         self.assertEqual(response.status_code, 302)
         self.assertEqual(entry.status, RollCallEntry.Status.PRESENT)
+
+    def test_roll_call_follow_up_targets_the_related_entry(self):
+        session = RollCallSession.objects.create(
+            house=self.house,
+            dormitory=self.dorm,
+            date=timezone.now().date(),
+            conducted_by=self.hm_record,
+            status=RollCallSession.Status.IN_PROGRESS,
+        )
+        entry = RollCallEntry.objects.create(
+            session=session,
+            student=self.student,
+            status=RollCallEntry.Status.ABSENT,
+        )
+        follow_up = RollCallAbsenceFollowUp.objects.create(
+            entry=entry,
+            reported_by=self.hm_user,
+        )
+
+        self.client.login(username="housemaster", password="password123")
+        response = self.client.get(
+            reverse("core:roll_call_sessions"),
+            {"session_id": str(session.id), "follow_up_id": str(follow_up.id)},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.context["highlighted_follow_up_entry_id"],
+            str(entry.id),
+        )
+        content = response.content.decode("utf-8")
+        self.assertIn(f'id="entry-row-{entry.id}"', content)
+        self.assertIn("ring-2 ring-inset ring-amber-400", content)
 
     def test_dashboard_sms_health_indicator(self):
         """Dashboard flags failed SMS deliveries within the last 24h."""

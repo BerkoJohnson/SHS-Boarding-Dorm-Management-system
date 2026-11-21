@@ -76,7 +76,7 @@
     </div>
     <div class="divide-y divide-slate-100">
       {% for follow_up in pending_follow_ups %}
-      <a href="?session_id={{ follow_up.entry.session_id }}{% if selected_house %}&house={{ selected_house }}{% endif %}"
+      <a href="?session_id={{ follow_up.entry.session_id }}&follow_up_id={{ follow_up.id }}{% if selected_house %}&house={{ selected_house }}{% endif %}#entry-row-{{ follow_up.entry_id }}"
         class="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 hover:bg-amber-50/40">
         <span class="min-w-0">
           <strong class="block truncate text-xs text-slate-800">{{ follow_up.entry.student.full_name }}</strong>
