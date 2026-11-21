@@ -3,12 +3,7 @@
 {% block title %}Automatic Alerts | SHS Management System{% endblock %}
 
 {% block content %}
-<div class="space-y-4"
-     x-data="{
-       incidentModalOpen: false
-     }"
-     @incident-saved.window="incidentModalOpen = false; window.location.reload()"
-     @keydown.escape.window="incidentModalOpen = false">
+<div class="space-y-4">
   <header class="flex flex-col gap-3 p-4 bg-white border shadow-xs rounded-xl border-slate-200 sm:flex-row sm:items-center sm:justify-between dark:border-slate-700/80 dark:bg-[#131b2e]">
     <div>
       <h1 class="text-base font-bold text-slate-900 dark:text-white">Automatic Alerts</h1>
@@ -42,7 +37,6 @@
          hx-get="{% url 'core:late_return_incident_resolve' incident.pk %}"
          hx-target="#incident-modal-content"
          hx-swap="innerHTML"
-         hx-on::after-swap="incidentModalOpen = true"
          class="block px-4 py-3.5 transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40 focus-visible:bg-slate-50 dark:focus-visible:bg-slate-800/60 focus-visible:outline-hidden sm:px-5">
         <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div>
@@ -71,20 +65,16 @@
   </section>
 
   <!-- Incident Investigation Modal Overlay -->
-  <div x-show="incidentModalOpen"
-       x-cloak
-       class="fixed inset-0 z-50 overflow-y-auto"
-       role="dialog"
-       aria-modal="true">
-    <div class="fixed inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity"
-         @click="incidentModalOpen = false"></div>
-    <div class="flex min-h-screen items-center justify-center p-4">
-      <div class="relative w-full max-w-lg"
-           id="incident-modal-content"
-           @click.stop>
-        <!-- Modal loaded dynamically via HTMX -->
-      </div>
+  <dialog id="incident-dialog"
+          data-modal-light-dismiss
+          data-modal-open-on-swap="#incident-modal-content"
+          data-modal-close-on-event="incidentSaved"
+          data-modal-reload-on-event="incidentSaved"
+          aria-labelledby="late-return-modal-title"
+          class="w-[calc(100%-2rem)] max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <div id="incident-modal-content">
+      <!-- Modal loaded dynamically via HTMX -->
     </div>
-  </div>
+  </dialog>
 </div>
 {% endblock %}

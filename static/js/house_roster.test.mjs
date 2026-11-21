@@ -4,8 +4,10 @@ import { describe, it } from "node:test";
 import vm from "node:vm";
 
 describe("house roster Alpine component", () => {
-  it("parses without syntax errors and initializes manager correctly", () => {
+  it("opens placement through the shared controller before loading its form", () => {
     const html = readFileSync(new URL("../../templates/core/students/house_roster.html", import.meta.url), "utf8");
+    const modalCalls = [];
+    const ajaxCalls = [];
 
     // Extract the script containing window.houseRosterManager
     const scriptMatch = html.match(/<script nonce="\{\{ request\.csp_nonce \}\}">([\s\S]*?)<\/script>/g);
@@ -18,7 +20,16 @@ describe("house roster Alpine component", () => {
     const code = targetScript.replace(/<script[^>]*>/, "").replace(/<\/script>/, "");
 
     const context = {
-      window: {},
+      window: {
+        ModalController: {
+          open: (id) => modalCalls.push(id),
+          close: (id) => modalCalls.push(id),
+        },
+      },
+      URLSearchParams,
+      htmx: {
+        ajax: (method, url, options) => ajaxCalls.push({ method, url, options }),
+      },
       document: {
         body: { addEventListener: () => {} },
         addEventListener: () => {}
@@ -37,7 +48,6 @@ describe("house roster Alpine component", () => {
       autoPlacementUrl: "/test/auto/"
     });
 
-    assert.equal(instance.placementModalOpen, false);
     assert.equal(instance.selectedStudentIds.length, 0);
     assert.equal(typeof instance.isAllOnPageSelected, "function");
     assert.equal(typeof instance.toggleAllOnPage, "function");
@@ -46,6 +56,14 @@ describe("house roster Alpine component", () => {
     assert.equal(typeof instance.removeSelectedStudent, "function");
     assert.equal(typeof instance.selectGenderOnPage, "function");
     assert.equal(typeof instance.refreshRosterWorkspace, "function");
+
+    instance.openAutoPlacementModal("dorm-4");
+
+    assert.deepEqual(modalCalls, ["placement-dialog"]);
+    assert.equal(ajaxCalls.length, 1);
+    assert.equal(ajaxCalls[0].method, "GET");
+    assert.equal(ajaxCalls[0].url, "/test/auto/?dormitory=dorm-4");
+    assert.equal(ajaxCalls[0].options.target, "#placement-modal-content");
   });
 
   it("keeps house_roster_workspace.html tags balanced so Alpine x-data scope is never closed early", () => {

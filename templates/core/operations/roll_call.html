@@ -4,7 +4,7 @@
 {% block title %}Roll Call Sessions - {{ school_configuration.name }}{% endblock %}
 
 {% block content %}
-<div class="space-y-4" x-data="{ isNewSessionOpen: false }">
+<div class="space-y-4">
 
   <!-- ROLL CALL HEADER -->
   <header
@@ -50,7 +50,7 @@
         </svg>
         <span>Print Muster Sheet</span>
       </a>
-      <button type="button" @click="isNewSessionOpen = true"
+      <button type="button" data-modal-open="new-roll-call-dialog"
         class="px-3 py-2 text-xs font-semibold text-white rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-[#0f172a] dark:border dark:border-slate-700/80 shadow-xs transition inline-flex items-center gap-1.5">
         <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
@@ -185,25 +185,10 @@
 
   <!-- MODAL: START NEW ROLL CALL -->
   {% if can_access_roll_call %}
-  <div x-show="isNewSessionOpen" x-cloak class="fixed inset-0 z-50 overflow-y-auto" aria-labelledby="modal-title"
-    role="dialog" aria-modal="true">
-    <div class="flex items-center justify-center min-h-screen pt-4 px-4 pb-20 text-center sm:block sm:p-0">
-
-      <!-- Backdrop -->
-      <div x-show="isNewSessionOpen" x-transition:enter="ease-out duration-200" x-transition:enter-start="opacity-0"
-        x-transition:enter-end="opacity-100" x-transition:leave="ease-in duration-150"
-        x-transition:leave-start="opacity-100" x-transition:leave-end="opacity-0" @click="isNewSessionOpen = false"
-        class="fixed inset-0 bg-slate-950/85 backdrop-blur-md transition-opacity" aria-hidden="true"></div>
-
-      <span class="hidden sm:inline-block sm:align-middle sm:h-screen" aria-hidden="true">&#8203;</span>
-
-      <!-- Modal Card -->
-      <div x-show="isNewSessionOpen" x-transition:enter="ease-out duration-200"
-        x-transition:enter-start="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-        x-transition:enter-end="opacity-100 translate-y-0 sm:scale-100" x-transition:leave="ease-in duration-150"
-        x-transition:leave-start="opacity-100 translate-y-0 sm:scale-100"
-        x-transition:leave-end="opacity-0 translate-y-4 sm:translate-y-0 sm:scale-95"
-        class="inline-block align-bottom bg-[#131b2e] rounded-2xl text-left overflow-hidden shadow-2xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full border border-slate-700/80">
+  <dialog id="new-roll-call-dialog" aria-labelledby="modal-title" data-modal-light-dismiss
+    class="w-[calc(100%-2rem)] max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <div class="flex items-center justify-center p-4">
+      <div class="w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-[#131b2e] text-left shadow-2xl">
 
         <form method="post" action="{% url 'core:roll_call_create' %}">
           {% csrf_token %}
@@ -216,7 +201,7 @@
                 <p class="text-xs text-slate-400 mt-0.5">Initialize dormitory evening, morning, or emergency muster roll
                 </p>
               </div>
-              <button type="button" @click="isNewSessionOpen = false"
+              <button type="button" data-modal-close
                 class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close modal">
                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
@@ -269,7 +254,7 @@
           </div>
 
           <div class="px-6 py-4 bg-[#131b2e] border-t border-slate-800 flex items-center justify-end gap-2.5">
-            <button type="button" @click="isNewSessionOpen = false"
+            <button type="button" data-modal-close
               class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">
               Cancel
             </button>
@@ -280,12 +265,10 @@
               </svg>
               <span>Load Roster &amp; Begin</span>
             </button>
-          </div>
         </form>
-
       </div>
     </div>
-  </div>
+  </dialog>
   {% endif %}
 
 </div>

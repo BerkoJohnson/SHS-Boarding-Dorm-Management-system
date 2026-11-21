@@ -8,8 +8,7 @@
     bulkUrl: '{% url 'core:house_bulk_room_assignment' house.pk %}',
     autoPlacementUrl: '{% url 'core:house_auto_placement' house.pk %}'
   })"
-  @placement-saved.window="refreshRosterWorkspace()"
-  @keydown.escape.window="placementModalOpen = false">
+  @placement-saved.window="refreshRosterWorkspace()">
 
   <!-- Breadcrumb Navigation under Houses & Dorms -->
   <div class="flex flex-wrap items-center justify-between gap-2 px-1">
@@ -77,16 +76,17 @@
   </div>
 
   <!-- Placement & Bed Allocation Modal Overlay -->
-  <div x-show="placementModalOpen" x-cloak role="dialog" aria-modal="true" aria-labelledby="placement-modal-title"
-    class="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/85 p-4 backdrop-blur-md">
-    <div @click.outside="placementModalOpen = false" id="placement-modal-content"
+  <dialog id="placement-dialog" aria-labelledby="placement-modal-title"
+    data-modal-close-on-event="placement-saved"
+    class="w-[calc(100%-2rem)] max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <div id="placement-modal-content"
       class="my-auto w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl">
       <div
         class="rounded-2xl border border-slate-700/80 bg-[#131b2e] p-8 text-center text-sm text-slate-400 shadow-2xl">
         Loading placement form...
-      </div>
+        </div>
     </div>
-  </div>
+  </dialog>
 </div>
 
 <script nonce="{{ request.csp_nonce }}">
@@ -95,7 +95,6 @@
     const autoPlacementUrl = (config && config.autoPlacementUrl) || '';
 
     return {
-      placementModalOpen: false,
       selectedStudentIds: [],
 
       getPageCheckboxes(event) {
@@ -133,7 +132,7 @@
 
       openBulkRoomModal() {
         if (!this.selectedStudentIds.length) return;
-        this.placementModalOpen = true;
+        window.ModalController.open('placement-dialog');
         const params = new URLSearchParams();
         params.set('student_ids', this.selectedStudentIds.join(','));
         htmx.ajax('GET', bulkUrl + '?' + params.toString(), {
@@ -147,7 +146,7 @@
         const cb = document.querySelector('input[data-boarder-checkbox][value="' + idToRemove + '"]');
         if (cb) cb.checked = false;
         if (!this.selectedStudentIds.length) {
-          this.placementModalOpen = false;
+          window.ModalController.close('placement-dialog');
           return;
         }
         const params = new URLSearchParams();
@@ -159,7 +158,7 @@
       },
 
       openAutoPlacementModal(dormId) {
-        this.placementModalOpen = true;
+        window.ModalController.open('placement-dialog');
         const params = new URLSearchParams();
         if (dormId) params.set('dormitory', dormId);
         const queryStr = params.toString();
@@ -181,7 +180,6 @@
       },
 
       refreshRosterWorkspace() {
-        this.placementModalOpen = false;
         this.clearSelection();
         htmx.ajax('GET', window.location.pathname + window.location.search, {
           target: '#house-roster-workspace',
@@ -200,7 +198,7 @@
   }
 
   document.body.addEventListener("placementSaved", function () {
-    window.dispatchEvent(new CustomEvent("placement-saved"));
+    document.dispatchEvent(new CustomEvent("placement-saved", { bubbles: true }));
   });
 </script>
 {% endblock %}

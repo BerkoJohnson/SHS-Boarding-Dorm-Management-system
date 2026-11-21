@@ -50,7 +50,7 @@
   {% endfor %}
   <div class="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end pt-4 mt-2 {% if modal_context %}border-t border-slate-800{% endif %}">
     {% if modal_context %}
-    <button type="button" data-close-dispute-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition inline-flex items-center justify-center">Cancel</button>
+    <button type="button" data-modal-close class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition inline-flex items-center justify-center">Cancel</button>
     <button type="submit" class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center justify-center gap-1.5 shadow-sm transition">
       <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
@@ -66,27 +66,6 @@
 
 <script nonce="{{ request.csp_nonce }}">
   document.addEventListener("DOMContentLoaded", () => {
-    const dialog = document.querySelector("[data-dispute-dialog]");
-
-    document.querySelectorAll("[data-open-dispute-modal]").forEach((button) => {
-      button.addEventListener("click", () => {
-        if (dialog && !dialog.open) dialog.showModal();
-      });
-    });
-
-    document.querySelectorAll("[data-close-dispute-modal]").forEach((button) => {
-      button.addEventListener("click", () => {
-        if (dialog?.open) dialog.close();
-      });
-    });
-
-    if (dialog) {
-      dialog.addEventListener("click", (event) => {
-        if (event.target === dialog) dialog.close();
-      });
-      if (dialog.dataset.autoOpen === "true") dialog.showModal();
-    }
-
     document.querySelectorAll("[data-dispute-form]").forEach((form) => {
       const search = form.querySelector("[data-dispute-student-search]");
       const studentSelect = form.querySelector("[data-dispute-student-select]");

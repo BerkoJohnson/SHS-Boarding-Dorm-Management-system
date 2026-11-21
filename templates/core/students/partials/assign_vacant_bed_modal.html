@@ -9,7 +9,7 @@
       </p>
     </div>
     <button type="button"
-            @click="placementModalOpen = false"
+            data-modal-close
             class="p-1 text-slate-400 hover:text-white rounded-lg transition"
             aria-label="Close modal"
             title="Close modal">
@@ -77,7 +77,7 @@
 
     <div class="flex flex-wrap items-center justify-end gap-2.5 border-t border-slate-800 pt-4 mt-2">
       <button type="button"
-              @click="placementModalOpen = false"
+              data-modal-close
               class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">
         Cancel
       </button>

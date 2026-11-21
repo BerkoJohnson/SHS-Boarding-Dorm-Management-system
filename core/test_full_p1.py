@@ -386,6 +386,25 @@ class LateReturnTests(TestCase):
         )
         return exeat
 
+    def test_successful_htmx_investigation_emits_modal_close_event(self):
+        exeat = self._overdue_exeat()
+        incident = open_late_return_incident(exeat, detected_at=timezone.now())
+        self.client.force_login(self.f.hm_user)
+
+        response = self.client.post(
+            reverse("core:late_return_incident_resolve", args=[incident.pk]),
+            {
+                "status": LateReturnIncident.Status.RESOLVED,
+                "resolution": "Confirmed return and updated the record.",
+            },
+            HTTP_HX_REQUEST="true",
+        )
+
+        self.assertEqual(response.status_code, 204)
+        self.assertIn("incidentSaved", response["HX-Trigger"])
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, LateReturnIncident.Status.RESOLVED)
+
     def test_scheduled_task_creates_one_incident_and_escalates_to_senior(self):
         exeat = self._overdue_exeat(hours_late=3)
         enqueue_overdue_exeat_reminders()
@@ -939,8 +958,8 @@ class DisputeWorkflowTests(TestCase):
         response = self.client.get(reverse("core:dispute_cases"))
 
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, "data-dispute-dialog")
-        self.assertContains(response, "data-open-dispute-modal")
+        self.assertContains(response, '<dialog id="dispute-create-modal"')
+        self.assertContains(response, 'data-modal-open="dispute-create-modal"')
         self.assertContains(response, "data-dispute-student-search")
         self.assertContains(response, "Search by student name or admission number")
         self.assertContains(response, "data-dispute-category-select")

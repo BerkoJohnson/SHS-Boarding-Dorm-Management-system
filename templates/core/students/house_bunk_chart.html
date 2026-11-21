@@ -5,17 +5,15 @@
 {% block content %}
 <div class="mx-auto max-w-6xl space-y-5"
      x-data="{
-       placementModalOpen: false,
        openAssignBedModal(url) {
-         this.placementModalOpen = true;
+         window.ModalController.open('placement-dialog');
          htmx.ajax('GET', url, {
            target: '#placement-modal-content',
            swap: 'innerHTML'
          });
        }
      }"
-     @placement-saved.window="window.location.reload()"
-     @keydown.escape.window="placementModalOpen = false">
+     @placement-saved.window="window.location.reload()">
   <div class="flex flex-wrap items-center justify-between gap-2 px-1 print:hidden">
     {% include "components/breadcrumbs.html" %}
     <div class="flex items-center gap-2">
@@ -125,20 +123,12 @@
   {% endfor %}
 
   <!-- Bed Allocation Modal Overlay -->
-  <div x-show="placementModalOpen"
-       x-cloak
-       class="fixed inset-0 z-50 overflow-y-auto print:hidden"
-       role="dialog"
-       aria-modal="true">
-    <div class="fixed inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity"
-         @click="placementModalOpen = false"></div>
-    <div class="flex min-h-screen items-center justify-center p-4">
-      <div class="relative w-full max-w-lg"
-           id="placement-modal-content"
-           @click.stop>
-        <!-- Dynamic modal content loaded via HTMX -->
-      </div>
+  <dialog id="placement-dialog"
+          data-modal-close-on-event="placement-saved"
+          class="w-[calc(100%-2rem)] max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md print:hidden">
+    <div id="placement-modal-content" class="relative w-full">
+      <!-- Dynamic modal content loaded via HTMX -->
     </div>
-  </div>
+  </dialog>
 </div>
 {% endblock %}

@@ -63,7 +63,7 @@
           </span>
           {% endif %}
         </div>
-        <button type="button" @click="placementModalOpen = true"
+        <button type="button" @click="window.ModalController.open('placement-dialog')"
           hx-get="{% url 'core:house_room_bed_allocation' house.pk rm.pk %}" hx-target="#placement-modal-content"
           hx-swap="innerHTML"
           class="shrink-0 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition">
@@ -408,7 +408,7 @@
                   Awaiting Bed Assignment
                 </span>
                 {% if can_assign_boarders %}
-                <button type="button" @click="placementModalOpen = true"
+                <button type="button" @click="window.ModalController.open('placement-dialog')"
                   hx-get="{% url 'core:house_room_bed_allocation' house.pk student.room.pk %}"
                   hx-target="#placement-modal-content" hx-swap="innerHTML"
                   class="text-[10px] font-semibold text-brand-700 hover:underline dark:text-sky-300">
@@ -439,7 +439,7 @@
           </td>
           <td class="px-4 py-3 text-right">
             {% if student.residency == "Boarding" and can_assign_boarders %}
-            <a href="{% url 'core:house_student_assignment' student.pk %}" @click.prevent="placementModalOpen = true"
+            <a href="{% url 'core:house_student_assignment' student.pk %}" @click.prevent="window.ModalController.open('placement-dialog')"
               hx-get="{% url 'core:house_student_assignment' student.pk %}?modal=1" hx-target="#placement-modal-content"
               hx-swap="innerHTML"
               class="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition">
