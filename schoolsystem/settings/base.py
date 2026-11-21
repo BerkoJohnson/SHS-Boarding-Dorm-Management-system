@@ -455,6 +455,21 @@ SMS_ENABLED = os.getenv("SMS_ENABLED", "false").strip().lower() in {
     "yes",
     "on",
 }
+WHATSAPP_ACCESS_TOKEN = os.getenv("WHATSAPP_ACCESS_TOKEN", "").strip()
+WHATSAPP_PHONE_NUMBER_ID = os.getenv("WHATSAPP_PHONE_NUMBER_ID", "").strip()
+WHATSAPP_APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "").strip()
+WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "").strip()
+WHATSAPP_GRAPH_API_VERSION = os.getenv("WHATSAPP_GRAPH_API_VERSION", "").strip()
+WHATSAPP_TENANT_SCHEMA = os.getenv("WHATSAPP_TENANT_SCHEMA", "").strip()
+WHATSAPP_EXEAT_TEMPLATE = os.getenv(
+    "WHATSAPP_EXEAT_TEMPLATE", "school_exeat_update"
+).strip()
+WHATSAPP_NOTICE_TEMPLATE = os.getenv(
+    "WHATSAPP_NOTICE_TEMPLATE", "school_notice"
+).strip()
+WHATSAPP_TEMPLATE_LANGUAGE = os.getenv(
+    "WHATSAPP_TEMPLATE_LANGUAGE", "en_US"
+).strip()
 SMS_TIME_ZONE = os.getenv("SMS_TIME_ZONE", TIME_ZONE)
 EXEAT_TIME_ZONE = os.getenv("EXEAT_TIME_ZONE", SMS_TIME_ZONE).strip() or SMS_TIME_ZONE
 EXEAT_ALLOWED_START_HOUR = env_int("EXEAT_ALLOWED_START_HOUR", 5)
@@ -515,6 +530,10 @@ CELERY_BROKER_CONNECTION_TIMEOUT = 2
 CELERY_BEAT_SCHEDULE = {
     "dispatch-queued-sms-deliveries": {
         "task": "core.tasks.dispatch_queued_sms_deliveries",
+        "schedule": 60.0,
+    },
+    "dispatch-queued-whatsapp-deliveries": {
+        "task": "core.tasks.dispatch_queued_whatsapp_deliveries",
         "schedule": 60.0,
     },
     "check-sms-quota-low": {

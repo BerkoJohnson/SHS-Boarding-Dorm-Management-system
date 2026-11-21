@@ -300,6 +300,13 @@ def enqueue_exeat_event_sms(
     occurrence_key: str = "",
     decision_link: str = "",
 ) -> list[SMSDelivery]:
+    from core.services.whatsapp import enqueue_exeat_event_whatsapp
+
+    enqueue_exeat_event_whatsapp(
+        exeat,
+        event_type,
+        occurrence_key=occurrence_key,
+    )
     if not SMSConfiguration.is_enabled():
         return []
 

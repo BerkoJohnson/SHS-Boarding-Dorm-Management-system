@@ -8,6 +8,7 @@ from django.db import IntegrityError, transaction
 from django.db.models.deletion import ProtectedError
 from django.forms.models import model_to_dict
 from django.http.multipartparser import MultiPartParser, MultiPartParserError
+from django.utils import timezone
 
 from core.api.base import (
     APIError,
@@ -36,6 +37,7 @@ from core.services.configuration import (
     set_active_term,
     set_active_year,
 )
+from core.services.sms import normalize_phone_number
 
 
 _OPERATIONAL_FIELDS = (
@@ -433,6 +435,7 @@ _STAFF_ACCOUNT_FIELDS = frozenset(
         "last_name",
         "email",
         "phone_number",
+        "whatsapp_opt_in",
         "role",
         "roll_call_dormitory_ids",
         "password",
@@ -454,6 +457,7 @@ def _staff_account_payload(user):
         "full_name": user.get_full_name() or user.get_username(),
         "email": user.email,
         "phone_number": profile.phone_number if profile else "",
+        "whatsapp_opt_in": profile.whatsapp_opt_in if profile else False,
         "roll_call_dormitory_ids": (
             [
                 str(dormitory_id)
@@ -576,12 +580,19 @@ def staff_accounts(request):
             user.set_password(data["password"])
             user.save()
             profile, _created = UserProfile.objects.get_or_create(user=user)
+            profile.whatsapp_opt_in = data["whatsapp_opt_in"]
+            if profile.whatsapp_opt_in:
+                profile.whatsapp_consent_updated_at = timezone.now()
+                profile.whatsapp_consent_updated_by = request.api_user
             profile.role = data["role"]
             profile.phone_number = data["phone_number"]
             profile.save(
                 update_fields=[
                     "role",
                     "phone_number",
+                    "whatsapp_opt_in",
+                    "whatsapp_consent_updated_at",
+                    "whatsapp_consent_updated_by",
                     "updated_at",
                 ]
             )
@@ -656,6 +667,7 @@ def staff_account_detail(request, staff_id):
         "last_name": user.last_name,
         "email": user.email,
         "phone_number": profile.phone_number if profile else "",
+        "whatsapp_opt_in": profile.whatsapp_opt_in if profile else False,
         "roll_call_dormitory_ids": (
             [
                 str(dormitory_id)
@@ -684,13 +696,27 @@ def staff_account_detail(request, staff_id):
             if data["password"]:
                 user.set_password(data["password"])
             user.save()
-            profile, _created = UserProfile.objects.get_or_create(user=user)
+            profile, profile_created = UserProfile.objects.get_or_create(user=user)
+            phone_changed = not profile_created and (
+                normalize_phone_number(profile.phone_number)
+                != normalize_phone_number(data["phone_number"])
+            )
+            previous_whatsapp_opt_in = profile.whatsapp_opt_in
+            profile.whatsapp_opt_in = (
+                False if phone_changed else data["whatsapp_opt_in"]
+            )
+            if phone_changed or profile.whatsapp_opt_in != previous_whatsapp_opt_in:
+                profile.whatsapp_consent_updated_at = timezone.now()
+                profile.whatsapp_consent_updated_by = request.api_user
             profile.role = data["role"]
             profile.phone_number = data["phone_number"]
             profile.save(
                 update_fields=[
                     "role",
                     "phone_number",
+                    "whatsapp_opt_in",
+                    "whatsapp_consent_updated_at",
+                    "whatsapp_consent_updated_by",
                     "updated_at",
                 ]
             )

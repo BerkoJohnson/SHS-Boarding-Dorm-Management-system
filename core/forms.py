@@ -798,6 +798,14 @@ class StudentRegistrationForm(forms.ModelForm):
         label="Alternative phone",
         widget=forms.TextInput(attrs={"class": "student-form-control"}),
     )
+    guardian_whatsapp_opt_in = forms.BooleanField(
+        required=False,
+        label="WhatsApp consent",
+        help_text="The parent or guardian agreed to receive school WhatsApp notifications at this primary number.",
+        widget=forms.CheckboxInput(
+            attrs={"class": "h-4 w-4 rounded border-slate-300 text-emerald-600"}
+        ),
+    )
     secondary_guardian_name = forms.CharField(
         max_length=150,
         required=False,
@@ -809,6 +817,14 @@ class StudentRegistrationForm(forms.ModelForm):
         required=False,
         label="Second parent / guardian phone",
         widget=forms.TextInput(attrs={"class": "student-form-control"}),
+    )
+    secondary_guardian_whatsapp_opt_in = forms.BooleanField(
+        required=False,
+        label="WhatsApp consent",
+        help_text="The second parent or guardian agreed to receive school WhatsApp notifications at this number.",
+        widget=forms.CheckboxInput(
+            attrs={"class": "h-4 w-4 rounded border-slate-300 text-emerald-600"}
+        ),
     )
 
     class Meta:
@@ -850,8 +866,9 @@ class StudentRegistrationForm(forms.ModelForm):
             ),
         }
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, actor=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.actor = actor
         self.fields["programme"].queryset = Programme.objects.order_by("name")
         selected_programme = (
             self.data.get("programme")
@@ -1013,6 +1030,7 @@ class StudentRegistrationForm(forms.ModelForm):
                     "guardian_name": guardian.full_name,
                     "guardian_phone": guardian.phone_number,
                     "guardian_alt_phone": guardian.alt_phone_number or "",
+                    "guardian_whatsapp_opt_in": guardian.whatsapp_opt_in,
                 }
             )
         if self.instance and self.instance.pk and self.instance.secondary_guardian_id:
@@ -1021,6 +1039,9 @@ class StudentRegistrationForm(forms.ModelForm):
                 {
                     "secondary_guardian_name": secondary_guardian.full_name,
                     "secondary_guardian_phone": secondary_guardian.phone_number,
+                    "secondary_guardian_whatsapp_opt_in": (
+                        secondary_guardian.whatsapp_opt_in
+                    ),
                 }
             )
 
@@ -1236,16 +1257,56 @@ class StudentRegistrationForm(forms.ModelForm):
         secondary_guardian_phone = self.cleaned_data.get(
             "secondary_guardian_phone", ""
         ).strip()
+        guardian_whatsapp_opt_in = self.cleaned_data.get(
+            "guardian_whatsapp_opt_in", False
+        )
+        secondary_guardian_whatsapp_opt_in = self.cleaned_data.get(
+            "secondary_guardian_whatsapp_opt_in", False
+        )
+        if self.instance.pk and self.instance.guardian_id:
+            if normalize_phone_number(self.instance.guardian.phone_number) != normalize_phone_number(
+                guardian_phone
+            ):
+                guardian_whatsapp_opt_in = False
+        if self.instance.pk and self.instance.secondary_guardian_id:
+            if normalize_phone_number(
+                self.instance.secondary_guardian.phone_number
+            ) != normalize_phone_number(secondary_guardian_phone):
+                secondary_guardian_whatsapp_opt_in = False
         validated_existing_guardian = self.cleaned_data.get("_validated_existing_guardian")
         validated_existing_secondary_guardian = self.cleaned_data.get(
             "_validated_existing_secondary_guardian"
         )
 
-        def find_or_create_guardian(name, phone, *, alt_phone=None, existing=None):
+        def update_guardian_consent(guardian, opted_in):
+            if guardian.whatsapp_opt_in == opted_in:
+                return
+            guardian.whatsapp_opt_in = opted_in
+            guardian.whatsapp_consent_updated_at = timezone.now()
+            guardian.whatsapp_consent_updated_by = self.actor
+            guardian.save(
+                update_fields=[
+                    "whatsapp_opt_in",
+                    "whatsapp_consent_updated_at",
+                    "whatsapp_consent_updated_by",
+                    "updated_at",
+                ]
+            )
+
+        def find_or_create_guardian(
+            name,
+            phone,
+            *,
+            alt_phone=None,
+            existing=None,
+            whatsapp_opt_in=False,
+        ):
             if existing is not None:
                 if alt_phone is not None and existing.alt_phone_number != alt_phone:
                     existing.alt_phone_number = alt_phone
                     existing.save(update_fields=["alt_phone_number", "updated_at"])
+                if normalize_phone_number(existing.phone_number) == normalize_phone_number(phone):
+                    update_guardian_consent(existing, whatsapp_opt_in)
                 return existing
 
             normalized = normalize_phone_number(phone)
@@ -1262,14 +1323,19 @@ class StudentRegistrationForm(forms.ModelForm):
                 full_name__iexact=name,
             ).first()
             if guardian is None:
-                return Guardian.objects.create(
+                guardian = Guardian.objects.create(
                     full_name=name,
                     phone_number=phone,
                     alt_phone_number=alt_phone,
                 )
+                if whatsapp_opt_in:
+                    update_guardian_consent(guardian, True)
+                return guardian
             if alt_phone is not None and guardian.alt_phone_number != alt_phone:
                 guardian.alt_phone_number = alt_phone
                 guardian.save(update_fields=["alt_phone_number", "updated_at"])
+            if normalize_phone_number(guardian.phone_number) == normalize_phone_number(phone):
+                update_guardian_consent(guardian, whatsapp_opt_in)
             return guardian
 
         with transaction.atomic():
@@ -1279,6 +1345,7 @@ class StudentRegistrationForm(forms.ModelForm):
                     guardian_phone,
                     alt_phone=guardian_alt_phone or None,
                     existing=validated_existing_guardian,
+                    whatsapp_opt_in=guardian_whatsapp_opt_in,
                 )
             else:
                 student.guardian = None
@@ -1287,6 +1354,7 @@ class StudentRegistrationForm(forms.ModelForm):
                     secondary_guardian_name,
                     secondary_guardian_phone,
                     existing=validated_existing_secondary_guardian,
+                    whatsapp_opt_in=secondary_guardian_whatsapp_opt_in,
                 )
             else:
                 student.secondary_guardian = None
@@ -2153,6 +2221,11 @@ class StaffAccountForm(forms.Form):
     last_name = forms.CharField(max_length=150, label="Last name", widget=forms.TextInput(attrs={"class": _INPUT_CLASS}))
     email = forms.EmailField(required=False, label="Email address", widget=forms.EmailInput(attrs={"class": _INPUT_CLASS}))
     phone_number = forms.CharField(max_length=17, required=False, label="Phone number", widget=forms.TextInput(attrs={"class": _INPUT_CLASS}))
+    whatsapp_opt_in = forms.BooleanField(
+        required=False,
+        label="WhatsApp consent",
+        help_text="Staff member agreed to receive school WhatsApp notifications at this number.",
+    )
     role = forms.ChoiceField(choices=StaffRole.choices, label="School role", widget=forms.Select(attrs={"class": _INPUT_CLASS}))
     house = forms.ModelChoiceField(
         queryset=House.objects.none(),

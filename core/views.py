@@ -1,5 +1,6 @@
 import csv
 import hashlib
+import hmac
 import json
 import logging
 import mimetypes
@@ -67,6 +68,7 @@ def healthz_view(request):
         return JsonResponse({"status": "unavailable"}, status=503)
     return JsonResponse({"status": "ok"})
 from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_exempt
 from django.utils.http import url_has_allowed_host_and_scheme
 from tenancy.entitlements import feature_enabled, tenant_feature_required
 from .models import (
@@ -80,6 +82,7 @@ from .models import (
     SMSConfiguration,
     SMSDelivery,
     SMSOptOut,
+    WhatsAppConfiguration,
     GroupSMSCampaign,
     GateVisitorLog,
     Guardian,
@@ -2944,6 +2947,7 @@ def student_registration_view(request, student_pk=None):
         request.POST or None,
         request.FILES or None,
         instance=student,
+        actor=request.user,
     )
     if request.method == "POST" and form.is_valid():
         try:
@@ -7968,6 +7972,9 @@ def configuration_hub_view(request):
     ).order_by("-created_at")[:10]
     student_id_cards_enabled = feature_enabled("student_id_cards")
     sms_dispatch_enabled = feature_enabled("sms_dispatch")
+    from core.services.whatsapp import whatsapp_configuration_errors
+
+    whatsapp_errors = whatsapp_configuration_errors()
 
     staff_accounts = (
         get_user_model()
@@ -8116,6 +8123,9 @@ def configuration_hub_view(request):
         "active_academic_year": active_academic_year,
         "sms_enabled": sms_dispatch_enabled and SMSConfiguration.is_enabled(),
         "sms_dispatch_enabled": sms_dispatch_enabled,
+        "whatsapp_enabled": WhatsAppConfiguration.is_enabled(),
+        "whatsapp_ready": not whatsapp_errors,
+        "whatsapp_configuration_errors": whatsapp_errors,
         "student_id_cards_enabled": student_id_cards_enabled,
         "export_jobs": export_jobs,
         "configuration_audit": configuration_audit,
@@ -8164,13 +8174,27 @@ def _save_staff_account(request, data, user=None):
         user.set_unusable_password()
     user.save()
 
-    profile, _created = UserProfile.objects.get_or_create(user=user)
+    profile, _profile_created = UserProfile.objects.get_or_create(user=user)
+    phone_changed = not is_new and (
+        normalize_phone_number(profile.phone_number)
+        != normalize_phone_number(data["phone_number"])
+    )
+    previous_whatsapp_opt_in = profile.whatsapp_opt_in
+    profile.whatsapp_opt_in = (
+        False if phone_changed else data.get("whatsapp_opt_in", False)
+    )
+    if phone_changed or profile.whatsapp_opt_in != previous_whatsapp_opt_in:
+        profile.whatsapp_consent_updated_at = timezone.now()
+        profile.whatsapp_consent_updated_by = request.user
     profile.role = data["role"]
     profile.phone_number = data["phone_number"]
     profile.save(
         update_fields=[
             "role",
             "phone_number",
+            "whatsapp_opt_in",
+            "whatsapp_consent_updated_at",
+            "whatsapp_consent_updated_by",
             "updated_at",
         ]
     )
@@ -8280,6 +8304,7 @@ def roll_call_staff_accounts_view(request):
                 "last_name": editing_user.last_name,
                 "email": editing_user.email,
                 "phone_number": editing_user.profile.phone_number,
+                "whatsapp_opt_in": editing_user.profile.whatsapp_opt_in,
                 "role": editing_user.profile.role,
                 "house": assigned_house_id,
                 "roll_call_dormitories": (
@@ -8811,6 +8836,99 @@ def set_sms_enabled_view(request):
     state_label = "enabled" if configuration.enabled else "disabled"
     messages.success(request, f"SMS notifications are now {state_label}.")
     return redirect("core:configuration")
+
+
+@login_required
+@role_required(StaffRole.ADMIN)
+@require_POST
+def set_whatsapp_enabled_view(request):
+    enabled_value = request.POST.get("enabled")
+    if enabled_value not in {"true", "false"}:
+        messages.error(
+            request,
+            "Choose whether WhatsApp notifications should be enabled or disabled.",
+        )
+        return redirect("core:configuration")
+    if enabled_value == "true":
+        from core.services.whatsapp import whatsapp_configuration_errors
+
+        errors = whatsapp_configuration_errors()
+        if errors:
+            messages.error(
+                request,
+                "WhatsApp cannot be enabled: " + " ".join(errors),
+            )
+            return redirect("core:configuration")
+        if (
+            not settings.BACKGROUND_JOBS_ENABLED
+            and not getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False)
+        ):
+            messages.error(
+                request,
+                "Cannot enable WhatsApp while background jobs are disabled. "
+                "Add a worker and Beat service first.",
+            )
+            return redirect("core:configuration")
+
+    with transaction.atomic():
+        configuration, _created = (
+            WhatsAppConfiguration.objects.select_for_update().get_or_create(pk=1)
+        )
+        previous_enabled = configuration.enabled
+        configuration.enabled = enabled_value == "true"
+        configuration.save(update_fields=["enabled", "updated_at"])
+        if previous_enabled != configuration.enabled:
+            state_label = "enabled" if configuration.enabled else "disabled"
+            ConfigurationAuditLog.objects.create(
+                actor=request.user,
+                event=ConfigurationAuditLog.Event.CONFIGURATION_ENTITY_CHANGED,
+                description=f"WhatsApp notifications {state_label}.",
+                details={
+                    "entity": "whatsapp_notifications",
+                    "previous_enabled": previous_enabled,
+                    "enabled": configuration.enabled,
+                },
+            )
+    state_label = "enabled" if configuration.enabled else "disabled"
+    messages.success(request, f"WhatsApp notifications are now {state_label}.")
+    return redirect("core:configuration")
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def whatsapp_webhook_view(request):
+    if request.method == "GET":
+        mode = request.GET.get("hub.mode", "")
+        token = request.GET.get("hub.verify_token", "")
+        challenge = request.GET.get("hub.challenge", "")
+        expected = (getattr(settings, "WHATSAPP_VERIFY_TOKEN", "") or "").strip()
+        if (
+            mode == "subscribe"
+            and expected
+            and hmac.compare_digest(token, expected)
+            and challenge
+        ):
+            return HttpResponse(challenge, content_type="text/plain")
+        return HttpResponseForbidden("Webhook verification failed.")
+
+    from core.services.whatsapp import (
+        process_webhook_statuses,
+        verify_webhook_signature,
+    )
+
+    if not verify_webhook_signature(
+        request.body,
+        request.headers.get("X-Hub-Signature-256", ""),
+    ):
+        return HttpResponseForbidden("Invalid webhook signature.")
+    try:
+        payload = json.loads(request.body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return HttpResponseBadRequest("Invalid JSON payload.")
+    if not isinstance(payload, dict):
+        return HttpResponseBadRequest("Invalid webhook payload.")
+    process_webhook_statuses(payload)
+    return HttpResponse("EVENT_RECEIVED", content_type="text/plain")
 
 
 @login_required

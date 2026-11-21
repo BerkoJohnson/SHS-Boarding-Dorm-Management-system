@@ -586,6 +586,10 @@
               {% endfor %}
             </div>
           </div>
+          <label for="{{ form.guardian_whatsapp_opt_in.id_for_label }}" class="mt-4 flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+            {{ form.guardian_whatsapp_opt_in }}
+            <span>I confirm that this parent or guardian explicitly agreed to receive exeat updates and school notices on WhatsApp at this primary number. Changing the number resets consent.</span>
+          </label>
         </div>
 
         <!-- Secondary Guardian -->
@@ -633,6 +637,10 @@
               {% endfor %}
             </div>
           </div>
+          <label for="{{ form.secondary_guardian_whatsapp_opt_in.id_for_label }}" class="mt-4 flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+            {{ form.secondary_guardian_whatsapp_opt_in }}
+            <span>I confirm that this parent or guardian explicitly agreed to receive exeat updates and school notices on WhatsApp at this number. Changing the number resets consent.</span>
+          </label>
         </div>
 
         <!-- REGISTRATION SUMMARY INSPECTION CARD -->

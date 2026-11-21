@@ -1138,6 +1138,28 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   prompt. It starts with a role/action matrix and distinguishes API-backed
   permissions for each staff role.
 
+## WhatsApp Cloud API pilot
+
+- `core/services/whatsapp.py` queues consent-gated exeat updates and copies of
+  approved group notices, sends approved Meta templates, limits tenant mode to
+  `WHATSAPP_TENANT_SCHEMA`, and validates webhook signatures/status callbacks.
+  Incoming parent messages are acknowledged but not processed.
+- `core/models.py` / migration `0079_whatsapp_messaging.py` own the independent,
+  default-off tenant switch, durable delivery outbox, and guardian/staff consent
+  audit fields. Guardian alternate numbers are not used; changing a recorded
+  primary phone clears its WhatsApp opt-in.
+- Consent is managed in `StudentRegistrationForm` and staff account forms/API.
+  `templates/core/config/hub.html` exposes a separate WhatsApp switch; group
+  notice copies still follow the existing group-message approval workflow,
+  which currently requires SMS to be enabled.
+- `docs/whatsapp-cloud-api.md` documents Meta setup, environment variables,
+  approved-template parameters, webhook setup, and pilot limitations. Never
+  place Cloud API secrets in `.env.example` with values or in source control.
+- Focused regression tests live in `core/test_whatsapp.py`; staff API parity is
+  covered in `core/api/tests/test_configuration.py`. Run Django tests with a
+  uniquely named scratch test database per §6–7; do not destroy or reuse the
+  shared `test_schoolsystem_core` database.
+
 ## Critical pilot-audit fixes
 
 - `Exeat.clean()` applies student eligibility and initial schedule validation

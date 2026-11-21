@@ -853,6 +853,15 @@ class UserProfile(BaseModel):
         help_text="Dormitories this account may access for roll call.",
     )
     phone_number = models.CharField(max_length=17, blank=True)
+    whatsapp_opt_in = models.BooleanField(default=False)
+    whatsapp_consent_updated_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_consent_updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="whatsapp_staff_consent_updates",
+    )
 
     class Meta:
         ordering = ["user__username"]
@@ -1098,6 +1107,15 @@ class Guardian(BaseModel):
     )
     alt_phone_number = models.CharField(
         validators=[phone_regex], max_length=17, blank=True, null=True, db_index=True
+    )
+    whatsapp_opt_in = models.BooleanField(default=False)
+    whatsapp_consent_updated_at = models.DateTimeField(null=True, blank=True)
+    whatsapp_consent_updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="whatsapp_guardian_consent_updates",
     )
 
     class Meta:
@@ -3360,6 +3378,108 @@ class SMSDelivery(BaseModel):
         ordering = ["-created_at"]
         verbose_name = "SMS Delivery"
         verbose_name_plural = "SMS Deliveries"
+
+    def __str__(self):
+        return (
+            f"{self.get_event_type_display()} to {self.phone_number} "
+            f"({self.get_status_display()})"
+        )
+
+
+class WhatsAppConfiguration(models.Model):
+    """Per-school switch for WhatsApp Cloud API notifications."""
+
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+    enabled = models.BooleanField(default=False)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "WhatsApp Configuration"
+        verbose_name_plural = "WhatsApp Configuration"
+
+    def save(self, *args, **kwargs):
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    @classmethod
+    def is_enabled(cls) -> bool:
+        configuration = cls.objects.filter(pk=1).only("enabled").first()
+        if configuration is None or not configuration.enabled:
+            return False
+        if settings.TENANCY_ENABLED:
+            schema = get_current_schema()
+            schema_name = getattr(schema, "schema_name", None) if schema else None
+            return bool(
+                schema_name
+                and schema_name != "public"
+                and schema_name == getattr(settings, "WHATSAPP_TENANT_SCHEMA", "")
+            )
+        return True
+
+    def __str__(self):
+        return "WhatsApp Notifications"
+
+
+class WhatsAppDelivery(BaseModel):
+    """Durable per-recipient record for an outbound WhatsApp template message."""
+
+    class EventType(models.TextChoices):
+        REQUESTED = "requested", "Exeat request submitted"
+        APPROVED = "approved", "Exeat approved"
+        REJECTED = "rejected", "Exeat rejected"
+        DEPARTURE = "departure", "Student departed campus"
+        RETURN = "return", "Student returned to campus"
+        OVERDUE = "overdue", "Exeat overdue"
+        CANCELLED = "cancelled", "Exeat cancelled"
+        GROUP = "group", "Approved group message"
+
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        PROCESSING = "processing", "Processing"
+        SENT = "sent", "Sent"
+        DELIVERED = "delivered", "Delivered"
+        READ = "read", "Read"
+        FAILED = "failed", "Failed"
+
+    exeat = models.ForeignKey(
+        Exeat,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="whatsapp_deliveries",
+    )
+    campaign = models.ForeignKey(
+        GroupSMSCampaign,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="whatsapp_deliveries",
+    )
+    event_type = models.CharField(max_length=30, choices=EventType.choices)
+    recipient_name = models.CharField(max_length=150, blank=True)
+    phone_number = models.CharField(max_length=17, db_index=True)
+    template_name = models.CharField(max_length=512)
+    language_code = models.CharField(max_length=20)
+    template_parameters = models.JSONField(default=list)
+    status = models.CharField(
+        max_length=15,
+        choices=Status.choices,
+        default=Status.QUEUED,
+    )
+    provider_reference = models.CharField(max_length=200, blank=True, db_index=True)
+    attempts = models.PositiveIntegerField(default=0)
+    last_attempted_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.TextField(blank=True)
+    dedupe_key = models.CharField(max_length=200, unique=True, db_index=True)
+    scheduled_for = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "WhatsApp Delivery"
+        verbose_name_plural = "WhatsApp Deliveries"
 
     def __str__(self):
         return (

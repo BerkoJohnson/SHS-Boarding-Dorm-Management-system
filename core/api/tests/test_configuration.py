@@ -138,6 +138,7 @@ class ConfigurationApiTests(TestCase):
                 "last_name": "Staff",
                 "email": "new-staff@example.test",
                 "phone_number": "+233200000099",
+                "whatsapp_opt_in": True,
                 "role": StaffRole.HOUSEMASTER,
                 "roll_call_dormitory_ids": [str(self.dormitory.pk)],
                 "password": "InitialPassword!2026",
@@ -152,6 +153,8 @@ class ConfigurationApiTests(TestCase):
         profile = UserProfile.objects.get(user=user)
         self.assertEqual(profile.role, StaffRole.HOUSEMASTER)
         self.assertEqual(profile.phone_number, "+233200000099")
+        self.assertTrue(profile.whatsapp_opt_in)
+        self.assertEqual(profile.whatsapp_consent_updated_by, self.admin)
         self.assertEqual(
             set(profile.roll_call_dormitories.values_list("pk", flat=True)),
             {self.dormitory.pk},
@@ -196,10 +199,31 @@ class ConfigurationApiTests(TestCase):
         self.assertTrue(user.check_password("InitialPassword!2026"))
         self.assertEqual(profile.role, StaffRole.MEDICAL)
         self.assertEqual(profile.phone_number, "+233200000099")
+        self.assertTrue(profile.whatsapp_opt_in)
         self.assertEqual(
             list(profile.roll_call_dormitories.values_list("pk", flat=True)),
             [],
         )
+        changed_phone = self._request(
+            "patch",
+            f"/api/v1/configuration/staff/{user.pk}/",
+            {
+                "phone_number": "+233200000100",
+                "whatsapp_opt_in": True,
+            },
+        )
+        self.assertEqual(changed_phone.status_code, 200, changed_phone.content)
+        profile.refresh_from_db()
+        self.assertFalse(profile.whatsapp_opt_in)
+        self.assertEqual(profile.phone_number, "+233200000100")
+        reconsented = self._request(
+            "patch",
+            f"/api/v1/configuration/staff/{user.pk}/",
+            {"whatsapp_opt_in": True},
+        )
+        self.assertEqual(reconsented.status_code, 200, reconsented.content)
+        profile.refresh_from_db()
+        self.assertTrue(profile.whatsapp_opt_in)
         self.assertEqual(
             updated.json()["data"]["roll_call_dormitory_ids"],
             [],

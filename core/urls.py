@@ -6,6 +6,7 @@ app_name = "core"
 
 urlpatterns = [
     path("login/", views.StaffLoginView.as_view(), name="login"),
+    path("webhooks/whatsapp/", views.whatsapp_webhook_view, name="whatsapp_webhook"),
     path("", views.dashboard_view, name="dashboard"),
     path("teacher/students/", teacher_views.student_lookup, name="teacher_student_lookup"),
     path("teacher/incidents/", teacher_views.incident_list, name="teacher_incident_list"),
@@ -407,6 +408,11 @@ urlpatterns = [
         "configuration/sms/set-enabled/",
         views.set_sms_enabled_view,
         name="set_sms_enabled",
+    ),
+    path(
+        "configuration/whatsapp/set-enabled/",
+        views.set_whatsapp_enabled_view,
+        name="set_whatsapp_enabled",
     ),
     path(
         "configuration/student-id/export/",

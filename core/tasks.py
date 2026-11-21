@@ -298,6 +298,145 @@ def _dispatch_queued_sms_deliveries_for_current_tenant() -> int:
     return len(queued_ids)
 
 
+@shared_task(bind=True, max_retries=4)
+@_with_tenant_schema
+def send_whatsapp_delivery_task(
+    self,
+    delivery_id: str,
+    tenant_schema: str | None = None,
+) -> bool:
+    from core.models import WhatsAppConfiguration, WhatsAppDelivery
+    from core.services.whatsapp import WhatsAppAPIError, send_whatsapp_template
+
+    delivery_pk = _as_uuid(delivery_id)
+    if delivery_pk is None:
+        logger.error("WhatsApp delivery %r has an invalid identifier", delivery_id)
+        return False
+    delivery = WhatsAppDelivery.objects.filter(pk=delivery_pk).first()
+    if delivery is None:
+        logger.error("WhatsApp delivery %s does not exist", delivery_id)
+        return False
+    if delivery.status in (
+        WhatsAppDelivery.Status.SENT,
+        WhatsAppDelivery.Status.DELIVERED,
+        WhatsAppDelivery.Status.READ,
+    ):
+        return True
+    if not WhatsAppConfiguration.is_enabled():
+        logger.warning(
+            "WhatsApp delivery %s remains queued because WhatsApp is disabled",
+            delivery_id,
+        )
+        return False
+    if delivery.status != WhatsAppDelivery.Status.QUEUED:
+        return False
+
+    attempted_at = timezone.now()
+    claimed = WhatsAppDelivery.objects.filter(
+        pk=delivery.pk,
+        status=WhatsAppDelivery.Status.QUEUED,
+    ).update(
+        status=WhatsAppDelivery.Status.PROCESSING,
+        attempts=F("attempts") + 1,
+        last_attempted_at=attempted_at,
+        updated_at=attempted_at,
+    )
+    if not claimed:
+        return False
+    delivery.status = WhatsAppDelivery.Status.PROCESSING
+    delivery.attempts += 1
+    delivery.last_attempted_at = attempted_at
+
+    try:
+        provider_reference = send_whatsapp_template(delivery)
+    except WhatsAppAPIError as error:
+        delivery.last_error = str(error)[:4000]
+        if self.request.retries < self.max_retries:
+            delay = min(2 ** (self.request.retries + 1), 300)
+            delivery.status = WhatsAppDelivery.Status.QUEUED
+            delivery.scheduled_for = timezone.now() + timedelta(seconds=delay)
+            delivery.save(
+                update_fields=[
+                    "status",
+                    "last_error",
+                    "scheduled_for",
+                    "updated_at",
+                ]
+            )
+            raise self.retry(exc=error, countdown=delay)
+        delivery.status = WhatsAppDelivery.Status.FAILED
+        delivery.save(
+            update_fields=["status", "last_error", "updated_at"]
+        )
+        logger.error(
+            "WhatsApp delivery %s failed after %s attempts: %s",
+            delivery_id,
+            delivery.attempts,
+            error,
+        )
+        return False
+
+    delivery.status = WhatsAppDelivery.Status.SENT
+    delivery.provider_reference = provider_reference
+    delivery.sent_at = timezone.now()
+    delivery.last_error = ""
+    delivery.save(
+        update_fields=[
+            "status",
+            "provider_reference",
+            "sent_at",
+            "last_error",
+            "updated_at",
+        ]
+    )
+    return True
+
+
+@shared_task
+def dispatch_queued_whatsapp_deliveries(
+    tenant_schema: str | None = None,
+) -> int:
+    return _run_for_each_tenant(
+        dispatch_queued_whatsapp_deliveries,
+        tenant_schema,
+        _dispatch_queued_whatsapp_deliveries_for_current_tenant,
+    )
+
+
+def _dispatch_queued_whatsapp_deliveries_for_current_tenant() -> int:
+    from core.models import WhatsAppConfiguration, WhatsAppDelivery
+
+    if not WhatsAppConfiguration.is_enabled():
+        return 0
+    now = timezone.now()
+    WhatsAppDelivery.objects.filter(
+        status=WhatsAppDelivery.Status.PROCESSING,
+        last_attempted_at__lt=now - timedelta(minutes=5),
+    ).update(
+        status=WhatsAppDelivery.Status.QUEUED,
+        scheduled_for=now,
+        last_error="Recovered stale processing delivery",
+        updated_at=now,
+    )
+    queued_ids = list(
+        WhatsAppDelivery.objects.filter(
+            status=WhatsAppDelivery.Status.QUEUED,
+            scheduled_for__lte=now,
+        )
+        .order_by("created_at")
+        .values_list("pk", flat=True)[:100]
+    )
+    from core.services.whatsapp import _pilot_tenant_schema
+
+    schema_name = _pilot_tenant_schema()
+    for delivery_id in queued_ids:
+        send_whatsapp_delivery_task.apply_async(
+            args=[str(delivery_id)],
+            kwargs={"tenant_schema": schema_name},
+        )
+    return len(queued_ids)
+
+
 @shared_task
 def enqueue_overdue_exeat_reminders(tenant_schema: str | None = None) -> int:
     return _run_for_each_tenant(
@@ -308,7 +447,13 @@ def enqueue_overdue_exeat_reminders(tenant_schema: str | None = None) -> int:
 
 
 def _enqueue_overdue_exeat_reminders_for_current_tenant() -> int:
-    from core.models import Exeat, ExeatReconciliation, SMSConfiguration, SMSDelivery
+    from core.models import (
+        Exeat,
+        ExeatReconciliation,
+        SMSConfiguration,
+        SMSDelivery,
+        WhatsAppConfiguration,
+    )
     from core.services.late_returns import (
         notify_missed_return,
         notify_unconfirmed_departure,
@@ -316,10 +461,11 @@ def _enqueue_overdue_exeat_reminders_for_current_tenant() -> int:
     )
     from core.services.sms import enqueue_exeat_event_sms
 
-    # Incidents and in-app escalation notifications are operational controls and
-    # must run even while SMS is disabled (D6/F-07).  Only the SMS enqueue step
-    # is gated by SMS configuration.
-    sms_enabled = SMSConfiguration.is_enabled()
+    # Incidents and in-app escalation notifications run independently of either
+    # messaging channel; reminders are queued by the channels enabled per school.
+    messaging_enabled = (
+        SMSConfiguration.is_enabled() or WhatsAppConfiguration.is_enabled()
+    )
     now = timezone.now()
     active_exeats = (
         Exeat.objects.filter(status=Exeat.Status.APPROVED)
@@ -362,7 +508,7 @@ def _enqueue_overdue_exeat_reminders_for_current_tenant() -> int:
         # changes.
         open_late_return_incident(exeat, detected_at=now, source="scheduled task")
 
-        if not sms_enabled:
+        if not messaging_enabled:
             continue
 
         reminder_number = int(
@@ -382,12 +528,25 @@ def _enqueue_overdue_exeat_reminders_for_current_tenant() -> int:
         ).exists():
             continue
 
-        deliveries = enqueue_exeat_event_sms(
-            exeat,
-            SMSDelivery.EventType.OVERDUE,
-            occurrence_key=occurrence_key,
+        whatsapp_deliveries = []
+        if WhatsAppConfiguration.is_enabled():
+            from core.services.whatsapp import enqueue_exeat_event_whatsapp
+
+            whatsapp_deliveries = enqueue_exeat_event_whatsapp(
+                exeat,
+                WhatsAppDelivery.EventType.OVERDUE,
+                occurrence_key=occurrence_key,
+            )
+        sms_deliveries = (
+            enqueue_exeat_event_sms(
+                exeat,
+                SMSDelivery.EventType.OVERDUE,
+                occurrence_key=occurrence_key,
+            )
+            if SMSConfiguration.is_enabled()
+            else []
         )
-        count += len(deliveries)
+        count += len(whatsapp_deliveries) + len(sms_deliveries)
     return count
 
 
