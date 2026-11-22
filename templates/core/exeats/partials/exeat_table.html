@@ -414,22 +414,3 @@
     </div>
     {% endif %}
 </div>
-    <div class="flex items-center gap-2">
-        {% if dashboard_preview %}
-        <span>Showing the latest <strong>{{ exeats|length }}</strong> of <strong>{{ total_count }}</strong> matching records</span>
-        {% else %}
-        <span>Showing <strong>{{ exeats|length }}</strong> of <strong>{{ total_count }}</strong> records</span>
-        {% endif %}
-    </div>
-    {% if dashboard_preview %}
-    <a href="{% url 'core:exeat_list' %}" class="font-semibold text-brand-700 hover:text-brand-800 hover:underline dark:text-sky-300 dark:hover:text-sky-200">
-        View Complete Exeat Register →
-    </a>
-    {% elif active_filters_count %}
-    <div class="flex items-center gap-1.5">
-        <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-brand-50 text-brand-700 font-medium">
-            <span>{{ active_filters_count }} active filter{{ active_filters_count|pluralize }}</span>
-        </span>
-    </div>
-    {% endif %}
-</div>
