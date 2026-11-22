@@ -37,7 +37,7 @@
          hx-get="{% url 'core:late_return_incident_resolve' incident.pk %}"
          hx-target="#incident-modal-content"
          hx-swap="innerHTML"
-         class="block px-4 py-3.5 transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40 focus-visible:bg-slate-50 dark:focus-visible:bg-slate-800/60 focus-visible:outline-hidden sm:px-5">
+         class="block w-full text-left px-4 py-3.5 transition hover:bg-slate-50/70 dark:hover:bg-slate-800/40 focus-visible:bg-slate-50 dark:focus-visible:bg-slate-800/60 focus-visible:outline-hidden sm:px-5">
         <div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <p class="text-xs font-semibold text-slate-900 dark:text-white">{{ incident.student.full_name }} <span class="font-normal text-slate-400">· {{ incident.exeat.exeat_number }}</span></p>
