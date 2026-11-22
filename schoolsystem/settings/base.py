@@ -391,6 +391,57 @@ STORAGES = {
 # rather than throwing ValueError and taking down production during deployments.
 WHITENOISE_MANIFEST_STRICT = False
 
+
+def _install_resilient_manifest_fallback():
+    """Ensure missing manifest entries fall back to unhashed paths when strict=False.
+
+    Django's ``ManifestFilesMixin.stored_name`` otherwise calls ``hashed_name``
+    at template render time whenever a file is absent from ``staticfiles.json``,
+    emitting a fingerprinted URL (e.g. ``modal_controller.<hash>.js``) that does
+    not exist on disk in ``STATIC_ROOT`` and causes an HTTP 404 in Nginx/WhiteNoise.
+    """
+    from urllib.parse import unquote, urlsplit, urlunsplit
+    from whitenoise.storage import CompressedManifestStaticFilesStorage
+
+    if getattr(
+        CompressedManifestStaticFilesStorage,
+        "_resilient_stored_name_installed",
+        False,
+    ):
+        return
+
+    def stored_name(self, name):
+        parsed_name = urlsplit(unquote(name))
+        clean_name = parsed_name.path.strip()
+        hash_key = self.hash_key(clean_name)
+        cache_name = self.hashed_files.get(hash_key)
+        if cache_name is None or (
+            not self.manifest_strict and not self.exists(cache_name)
+        ):
+            if self.manifest_strict:
+                raise ValueError(
+                    "Missing staticfiles manifest entry for '%s'" % clean_name
+                )
+            try:
+                candidate = self.clean_name(self.hashed_name(name))
+            except ValueError:
+                candidate = None
+            if candidate and self.exists(candidate):
+                cache_name = candidate
+            else:
+                cache_name = self.clean_name(clean_name)
+        unparsed_name = list(parsed_name)
+        unparsed_name[2] = cache_name
+        if "?#" in name and not unparsed_name[3]:
+            unparsed_name[2] += "?"
+        return urlunsplit(unparsed_name)
+
+    CompressedManifestStaticFilesStorage.stored_name = stored_name
+    CompressedManifestStaticFilesStorage._resilient_stored_name_installed = True
+
+
+_install_resilient_manifest_fallback()
+
 if MEDIA_STORAGE_BACKEND == "neon_s3":
     neon_storage_environment = {
         "NEON_STORAGE_BUCKET": os.getenv("NEON_STORAGE_BUCKET", "").strip(),
