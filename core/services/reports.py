@@ -10,10 +10,12 @@ from core.models import (
     Exeat,
     ExeatMovement,
     ExeatReconciliation,
+    LateReturnIncident,
     DisciplinaryRecord,
     RollCallSession,
     RollCallEntry,
     RollCallAbsenceFollowUp,
+    SickBayVisit,
     AcademicTerm,
     House,
     HouseMaster,
@@ -824,17 +826,27 @@ def get_detailed_report(
 
         return {
             "title": "Boarding Occupancy & Placement",
+            "ges_purpose": (
+                "Macro-level GES boarding capacity ledger comparing approved dormitory "
+                "block beds against placed boarders by gender cohort (Girls vs. Boys) "
+                "to determine CSSPS intake ceilings and block-level congestion."
+            ),
+            "ges_audience": "Headmaster, Domestic Bursar & Senior Housemaster",
             "headers": (
                 "House",
                 "Dormitory",
-                "Block / Room",
+                "Gender Block",
                 "Beds",
                 "Placed",
                 "Free",
                 "Fill",
                 "State",
             ),
-            "rows": rows,
+            "rows": [
+                row
+                for row in rows
+                if row[2] in ("—", "Boys Dormitory", "Girls Dormitory")
+            ],
             "cohort_groups": cohort_groups,
             "totals": {
                 "capacity": total_capacity,
@@ -854,19 +866,16 @@ def get_detailed_report(
                 ("Configured beds", total_capacity),
                 ("Placed boarders", total_assigned),
                 ("Awaiting dorm placement", total_unassigned),
+                ("Awaiting room placement", total_room_unassigned),
+                ("Awaiting bed assignment", total_bed_unassigned),
                 ("Occupied capacity", f"{occupancy}%"),
                 ("Free beds", total_free),
                 ("Over-capacity dormitories", over_capacity_dormitories),
-                ("Configured rooms", len(rooms)),
-                ("Total room capacity", total_room_capacity),
-                ("Boarders assigned to rooms", total_room_occupied),
-                ("Awaiting room placement", total_room_unassigned),
-                ("Awaiting bed assignment", total_bed_unassigned),
             ),
             "highlights": (
-                "Capacity is based on configured dormitory capacity and cannot include beds not recorded in the system.",
-                "Unassigned boarders need a dormitory placement review.",
-                "Room occupancy is enforced against each room's configured capacity.",
+                "Capacity is based on configured dormitory block capacity and cannot include beds not recorded in the system.",
+                "Gender cohorts (Girls vs. Boys blocks) are totaled separately because boarding beds are not interchangeable across gender.",
+                "For room-level bunk slot vacancies use the Room Bed-Allocation Register; for student placement anomalies use the Placement Exception Queue.",
             ),
             "point_in_time": True,
         }
@@ -950,8 +959,23 @@ def get_detailed_report(
                 "student__dormitory__name",
             )
             .annotate(
-                absence_count=Count("id"),
+                absence_count=Count("id", distinct=True),
                 sessions_count=Count("session_id", distinct=True),
+                confirmed_count=Count(
+                    "id",
+                    distinct=True,
+                    filter=Q(
+                        absence_follow_ups__status=RollCallAbsenceFollowUp.Status.CONFIRMED
+                    ),
+                ),
+                pending_count=Count(
+                    "id",
+                    distinct=True,
+                    filter=Q(absence_follow_ups__isnull=True)
+                    | Q(
+                        absence_follow_ups__status=RollCallAbsenceFollowUp.Status.PENDING
+                    ),
+                ),
             )
             .filter(absence_count__gte=2)
             .order_by("-absence_count", "student__full_name")
@@ -961,10 +985,20 @@ def get_detailed_report(
                 "student__dormitory__name",
                 "absence_count",
                 "sessions_count",
+                "confirmed_count",
+                "pending_count",
             )
         )
+        incomplete_sessions = sum(1 for row in rows if row[4] == "In Progress")
+        total_absent_marks = sum(row[7] for row in rows)
         return {
             "title": "Roll-call Attendance & Follow-up",
+            "ges_purpose": (
+                "Chronological dormitory muster execution register (Morning Inspection, "
+                "Evening Lights-Out, and Special Musters) paired with the repeat-absence "
+                "verification and truancy follow-up queue."
+            ),
+            "ges_audience": "Housemasters & Roll-Call Duty Tutors",
             "headers": (
                 "Date",
                 "House",
@@ -981,14 +1015,23 @@ def get_detailed_report(
                 "Conducted By",
             ),
             "rows": rows,
+            "verdict": {
+                "headline": (
+                    f"{len(rows)} roll-call session(s) logged — {total_absent_marks} absence mark(s) across {len(repeat_absence_rows)} repeat-absence student(s)"
+                    if rows
+                    else "No roll-call sessions recorded in selected period"
+                ),
+                "notes": [
+                    f"{incomplete_sessions} incomplete session(s) awaiting finalization",
+                    f"{sum(row[10] for row in rows)} unmarked student entry(s)",
+                    f"{len(repeat_absence_rows)} student(s) with 2+ absences requiring follow-up",
+                ],
+            },
             "summary": (
                 ("Sessions", len(rows)),
-                (
-                    "Incomplete sessions",
-                    sum(1 for row in rows if row[4] == "In Progress"),
-                ),
+                ("Incomplete sessions", incomplete_sessions),
                 ("Sessions with absences", sum(1 for row in rows if row[7])),
-                ("Students marked absent", sum(row[7] for row in rows)),
+                ("Students marked absent", total_absent_marks),
                 ("Students not yet marked", sum(row[10] for row in rows)),
                 ("Students with 2+ absences", len(repeat_absence_rows)),
             ),
@@ -1001,6 +1044,8 @@ def get_detailed_report(
                         "Dormitory",
                         "Absences",
                         "Sessions",
+                        "Confirmed Truancy",
+                        "Pending Follow-up",
                     ),
                     "rows": repeat_absence_rows,
                 },
@@ -1037,6 +1082,7 @@ def get_detailed_report(
             reconciliation_outcome=F("reconciliation__outcome"),
         )
         rows = []
+        house_compliance = {}
         now = timezone.now()
         for exeat in exeat_rows:
             actual_departure = (
@@ -1075,11 +1121,12 @@ def get_detailed_report(
                 state = "Departure Not Recorded"
             else:
                 state = "Awaiting Departure"
+            house_name = exeat["student__house__name"] or "Unassigned"
             rows.append(
                 (
                     exeat["exeat_number"],
                     exeat["student__full_name"],
-                    exeat["student__house__name"] or "Unassigned",
+                    house_name,
                     _EXEAT_TYPE_LABELS.get(exeat["exeat_type"], exeat["exeat_type"]),
                     exeat["expected_departure"],
                     actual_departure or "Not logged",
@@ -1088,8 +1135,50 @@ def get_detailed_report(
                     state,
                 )
             )
+            bucket = house_compliance.setdefault(
+                house_name,
+                {
+                    "total": 0,
+                    "departed": 0,
+                    "returned": 0,
+                    "unused": 0,
+                    "unresolved": 0,
+                },
+            )
+            bucket["total"] += 1
+            if actual_departure:
+                bucket["departed"] += 1
+            if actual_return:
+                bucket["returned"] += 1
+            if state == "Pass Unused":
+                bucket["unused"] += 1
+            if state in {"Pass Unresolved", "Departure Not Recorded"}:
+                bucket["unresolved"] += 1
+
+        house_compliance_rows = [
+            (
+                h_name,
+                stats["total"],
+                stats["departed"],
+                stats["returned"],
+                stats["unused"],
+                stats["unresolved"],
+            )
+            for h_name, stats in sorted(house_compliance.items())
+        ]
+        unresolved_count = sum(
+            1
+            for row in rows
+            if row[8] in {"Pass Unresolved", "Departure Not Recorded"}
+        )
         return {
             "title": "Exeat & Gate Compliance",
+            "ges_purpose": (
+                "Perimeter gate scan compliance and pass lifecycle ledger auditing "
+                "whether approved exeat passes were physically scanned at the security "
+                "gate on departure and return or required manual housemaster reconciliation."
+            ),
+            "ges_audience": "Security Gate Command & Housemasters",
             "headers": (
                 "Pass",
                 "Student",
@@ -1102,6 +1191,18 @@ def get_detailed_report(
                 "State",
             ),
             "rows": rows,
+            "verdict": {
+                "headline": (
+                    f"{len(rows)} pass(es) audited — {unresolved_count} with unrecorded gate movement"
+                    if rows
+                    else "No exeat passes scheduled in selected period"
+                ),
+                "notes": [
+                    f"{sum(1 for row in rows if row[5] != 'Not logged')} departure(s) logged at gate",
+                    f"{sum(1 for row in rows if row[7] != 'Not logged')} return(s) logged at gate",
+                    f"{unresolved_count} pass(es) awaiting gate reconciliation",
+                ],
+            },
             "summary": (
                 ("Passes in period", len(rows)),
                 (
@@ -1116,14 +1217,25 @@ def get_detailed_report(
                     "Overdue",
                     sum(1 for row in rows if str(row[8]).startswith("OVERDUE")),
                 ),
-                (
-                    "Unresolved departure/return",
-                    sum(
-                        1
-                        for row in rows
-                        if row[8] in {"Pass Unresolved", "Departure Not Recorded"}
+                ("Unresolved departure/return", unresolved_count),
+            ),
+            "sections": (
+                {
+                    "title": "Gate scan & reconciliation compliance by house",
+                    "headers": (
+                        "House",
+                        "Passes",
+                        "Departures Logged",
+                        "Returns Logged",
+                        "Marked Unused",
+                        "Unresolved Scan",
                     ),
-                ),
+                    "rows": house_compliance_rows,
+                },
+            ),
+            "highlights": (
+                "Audits physical security gate checkout/check-in scan compliance against scheduled pass windows.",
+                "Passes where a student did not travel should be reconciled as 'Pass Unused' so they do not remain unresolved.",
             ),
             "point_in_time": False,
         }
@@ -1216,6 +1328,7 @@ def get_detailed_report(
         .order_by("created_at__year", "created_at__month")
     ]
     incident_count = incidents.count()
+    active_incident_total = active_incidents.count()
     distinct_student_count = incidents.values("student_id").distinct().count()
     repeated_student_count = repeat_students.count()
     rows = [
@@ -1240,6 +1353,12 @@ def get_detailed_report(
     ]
     return {
         "title": "Disciplinary Trends & Committee Review",
+        "ges_purpose": (
+            "Official GES School Disciplinary Committee case docket and chronological "
+            "infraction register tracking offense categories, severity tiers (Minor, "
+            "Major, Critical), sanctions applied, and repeat-offender caseloads."
+        ),
+        "ges_audience": "GES Disciplinary Committee, Guidance & Counselling & Senior Housemaster",
         "headers": (
             "Logged",
             "Student",
@@ -1252,10 +1371,22 @@ def get_detailed_report(
             "Record Status",
         ),
         "rows": rows,
+        "verdict": {
+            "headline": (
+                f"{active_incident_total} active disciplinary case(s) across {distinct_student_count} student(s)"
+                if incident_count > 0
+                else "Zero disciplinary infractions recorded in selected period"
+            ),
+            "notes": [
+                f"{severity_counts.get('Critical Infraction', 0)} Critical, {severity_counts.get('Major Offense', 0)} Major, {severity_counts.get('Minor Offense', 0)} Minor",
+                f"{repeated_student_count} repeat offender(s) (2+ active incidents)",
+                f"{incident_count - active_incident_total} corrected/expunged record(s)",
+            ],
+        },
         "summary": (
             ("Recorded incidents", incident_count),
-            ("Active incidents", active_incidents.count()),
-            ("Corrected records", incident_count - active_incidents.count()),
+            ("Active incidents", active_incident_total),
+            ("Corrected records", incident_count - active_incident_total),
             ("Students with incidents", distinct_student_count),
             ("Students with 2+ recorded incidents", repeated_student_count),
             ("Minor", severity_counts.get("Minor Offense", 0)),
@@ -1495,6 +1626,12 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
 
     return {
         "title": "Boarding Termly KPI Pack",
+        "ges_purpose": (
+            "Executive termly boarding governance briefing for the Headmaster, "
+            "Board of Governors, GES Directorate, and PTA summarizing school-wide "
+            "capacity, attendance, leave volume, discipline, and capacity exceptions."
+        ),
+        "ges_audience": "Headmaster, Board of Governors, GES Directorate & PTA Executive",
         "layout": "boarding_kpi",
         "point_in_time": False,
         "kpi_tiles": (
@@ -1559,6 +1696,12 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
     }
 
 
+def _student_cohort_meta(student):
+    level = getattr(student.level, "label", str(student.level or "—"))
+    gender = student.get_gender_display() if hasattr(student, "get_gender_display") else student.gender
+    return f"{student.admission_no} · {level} · {gender}"
+
+
 def _placement_exception_report(house_id=None):
     boarders = Student.objects.exclude(
         status=Student.EnrollmentStatus.COMPLETED
@@ -1567,55 +1710,82 @@ def _placement_exception_report(house_id=None):
         boarders = boarders.filter(house_id=house_id)
 
     rows = []
-    unplaced = boarders.filter(dormitory__isnull=True).select_related("house")
+    house_anomalies = {}
+
+    def _bump_house(house_name, key):
+        bucket = house_anomalies.setdefault(
+            house_name,
+            {"no_dorm": 0, "no_room": 0, "no_bed": 0, "other": 0},
+        )
+        bucket[key] += 1
+
+    unplaced = boarders.filter(dormitory__isnull=True).select_related(
+        "house", "class_group"
+    )
     for student in unplaced:
+        h_name = student.house.name if student.house else "Unassigned"
+        _bump_house(h_name, "no_dorm")
         rows.append(
             (
                 "Unplaced boarder",
-                student.house.name if student.house else "Unassigned",
+                h_name,
                 "No dormitory",
                 student.full_name,
+                _student_cohort_meta(student),
+                "Assign dormitory, room & bed",
             )
         )
 
     roomless = boarders.filter(
         dormitory__isnull=False, room__isnull=True
-    ).select_related("house", "dormitory")
+    ).select_related("house", "dormitory", "class_group")
     for student in roomless:
+        h_name = student.house.name if student.house else "Unassigned"
+        _bump_house(h_name, "no_room")
         rows.append(
             (
                 "Room not assigned",
-                student.house.name if student.house else "Unassigned",
+                h_name,
                 student.dormitory.name,
                 student.full_name,
+                _student_cohort_meta(student),
+                "Assign room & bed slot in block",
             )
         )
 
     bedless = boarders.filter(
         dormitory__isnull=False, room__isnull=False, bed_number__isnull=True
-    ).select_related("house", "dormitory", "room")
+    ).select_related("house", "dormitory", "room", "class_group")
     for student in bedless:
+        h_name = student.house.name if student.house else "Unassigned"
+        _bump_house(h_name, "no_bed")
         rows.append(
             (
                 "Bed not assigned",
-                student.house.name if student.house else "Unassigned",
+                h_name,
                 f"{student.dormitory.name} / {student.room.name}",
                 student.full_name,
+                _student_cohort_meta(student),
+                "Assign specific bunk slot number",
             )
         )
 
     mismatches = (
         boarders.filter(dormitory__isnull=False)
         .filter(Q(house__isnull=True) | ~Q(house_id=F("dormitory__house_id")))
-        .select_related("house", "dormitory", "dormitory__house")
+        .select_related("house", "dormitory", "dormitory__house", "class_group")
     )
     for student in mismatches:
+        h_name = student.house.name if student.house else "Unassigned"
+        _bump_house(h_name, "other")
         rows.append(
             (
                 "House/dormitory mismatch",
-                student.house.name if student.house else "Unassigned",
+                h_name,
                 f"{student.dormitory.name} ({student.dormitory.house.name})",
                 student.full_name,
+                _student_cohort_meta(student),
+                "Realign student house or dormitory block",
             )
         )
 
@@ -1625,17 +1795,21 @@ def _placement_exception_report(house_id=None):
             residency=Student.ResidencyStatus.DAY,
         )
         .exclude(dormitory__isnull=True)
-        .select_related("house", "dormitory")
+        .select_related("house", "dormitory", "class_group")
     )
     if house_id is not None:
         day_misassigned = day_misassigned.filter(house_id=house_id)
     for student in day_misassigned:
+        h_name = student.house.name if student.house else "Unassigned"
+        _bump_house(h_name, "other")
         rows.append(
             (
                 "Day student in dormitory",
-                student.house.name if student.house else "Unassigned",
+                h_name,
                 student.dormitory.name,
                 student.full_name,
+                _student_cohort_meta(student),
+                "Clear boarding placement or switch to Boarder",
             )
         )
 
@@ -1656,12 +1830,15 @@ def _placement_exception_report(house_id=None):
         dormitories = dormitories.filter(house_id=house_id)
     over_dorms = dormitories.filter(occupied__gt=F("capacity"))
     for dormitory in over_dorms:
+        _bump_house(dormitory.house.name, "other")
         rows.append(
             (
                 "Over-capacity dormitory",
                 dormitory.house.name,
                 dormitory.name,
                 f"{dormitory.occupied}/{dormitory.capacity}",
+                f"+{dormitory.occupied - dormitory.capacity} over ceiling",
+                "Rebalance boarders or log capacity exception",
             )
         )
 
@@ -1684,18 +1861,49 @@ def _placement_exception_report(house_id=None):
         rooms = rooms.filter(dormitory__house_id=house_id)
     over_rooms = rooms.filter(occupied__gt=F("capacity"))
     for room in over_rooms:
+        _bump_house(room.dormitory.house.name, "other")
         rows.append(
             (
                 "Over-capacity room",
                 room.dormitory.house.name,
                 f"{room.dormitory.name} / {room.name}",
                 f"{room.occupied}/{room.capacity}",
+                f"+{room.occupied - room.capacity} over room beds",
+                "Move excess occupants to vacant rooms",
             )
         )
 
+    house_anomaly_rows = [
+        (
+            h_name,
+            counts["no_dorm"],
+            counts["no_room"],
+            counts["no_bed"],
+            counts["other"],
+            counts["no_dorm"]
+            + counts["no_room"]
+            + counts["no_bed"]
+            + counts["other"],
+        )
+        for h_name, counts in sorted(house_anomalies.items())
+    ]
+
     return {
         "title": "Placement Exception Queue",
-        "headers": ("Exception", "House", "Location", "Detail"),
+        "ges_purpose": (
+            "Actionable student-level boarding placement anomaly queue identifying "
+            "boarders missing a dormitory, room, or bunk slot, cross-house dormitory "
+            "mismatches, and day students erroneously occupying boarding beds."
+        ),
+        "ges_audience": "Senior Housemaster & Housemasters",
+        "headers": (
+            "Exception",
+            "House",
+            "Location",
+            "Detail",
+            "Cohort / Metric",
+            "Required Action",
+        ),
         "rows": rows,
         "summary": (
             ("Unplaced boarders", unplaced.count()),
@@ -1724,8 +1932,22 @@ def _placement_exception_report(house_id=None):
                 else ["All dormitories and rooms within capacity."]
             ),
         },
+        "sections": (
+            {
+                "title": "Placement anomalies by house & category",
+                "headers": (
+                    "House",
+                    "No Dormitory",
+                    "No Room",
+                    "No Bed Slot",
+                    "Mismatches / Over-Cap",
+                    "Total Anomalies",
+                ),
+                "rows": house_anomaly_rows,
+            },
+        ),
         "highlights": (
-            "Each row is one action item; resolve by editing placement on the student record.",
+            "Each row is one action item; resolve by editing placement on the student record or House Roster workspace.",
             "Over-capacity counts students beyond a dormitory or room's configured capacity.",
         ),
         "point_in_time": True,
@@ -1735,15 +1957,25 @@ def _placement_exception_report(house_id=None):
 def _attendance_league_report(
     house_id=None, date_from=None, date_to=None, term_id=None
 ):
-    sessions = RollCallSession.objects.filter(status=RollCallSession.Status.COMPLETED)
+    all_sessions = RollCallSession.objects.exclude(
+        status=RollCallSession.Status.VOIDED
+    )
     if house_id is not None:
-        sessions = sessions.filter(house_id=house_id)
+        all_sessions = all_sessions.filter(house_id=house_id)
     if date_from:
-        sessions = sessions.filter(date__gte=date_from)
+        all_sessions = all_sessions.filter(date__gte=date_from)
     if date_to:
-        sessions = sessions.filter(date__lte=date_to)
+        all_sessions = all_sessions.filter(date__lte=date_to)
     if term_id:
-        sessions = sessions.filter(academic_term_id=term_id)
+        all_sessions = all_sessions.filter(academic_term_id=term_id)
+
+    sessions = all_sessions.filter(status=RollCallSession.Status.COMPLETED)
+    incomplete_by_house = dict(
+        all_sessions.filter(status=RollCallSession.Status.IN_PROGRESS)
+        .values("house__name")
+        .annotate(count=Count("id", distinct=True))
+        .values_list("house__name", "count")
+    )
 
     aggregates = sessions.values("house__name").annotate(
         session_count=Count("id", distinct=True),
@@ -1789,12 +2021,40 @@ def _attendance_league_report(
         )
         for rank, (row, rate) in enumerate(ranked, start=1)
     ]
+    governance_rows = []
+    for row, _rate in ranked:
+        h_name = row["house__name"] or "Unassigned"
+        completed_c = row["session_count"]
+        incomplete_c = incomplete_by_house.get(row["house__name"], 0)
+        total_s = completed_c + incomplete_c
+        comp_rate = round(completed_c * 100 / total_s, 1) if total_s else 0
+        expected = row["expected"] or 0
+        absent_rate = round(row["absent"] * 100 / expected, 1) if expected else 0
+        excused_c = row["on_exeat"] + row["infirmary"] + row["activity"]
+        excused_rate = round(excused_c * 100 / expected, 1) if expected else 0
+        governance_rows.append(
+            (
+                h_name,
+                completed_c,
+                incomplete_c,
+                f"{comp_rate}%",
+                f"{excused_rate}%",
+                f"{absent_rate}%",
+            )
+        )
+
     total_expected = sum(row[3] for row in rows)
     total_present = sum(row[4] for row in rows)
     overall = round(total_present * 100 / total_expected, 1) if total_expected else 0
 
     return {
         "title": "House Attendance League",
+        "ges_purpose": (
+            "Inter-house roll-call governance benchmark ranking boarding houses "
+            "by muster attendance rate, session completion reliability, authorized "
+            "leave share, and unexcused absence rate."
+        ),
+        "ges_audience": "Headmaster & Senior Housemaster",
         "headers": (
             "Rank",
             "House",
@@ -1832,6 +2092,20 @@ def _attendance_league_report(
                 else ["Complete roll-call sessions to rank houses."]
             ),
         },
+        "sections": (
+            {
+                "title": "Roll-call session completion & absence ratio by house",
+                "headers": (
+                    "House",
+                    "Completed Sessions",
+                    "Incomplete Sessions",
+                    "Session Completion",
+                    "Authorized Leave Share",
+                    "Unexcused Absence Rate",
+                ),
+                "rows": governance_rows,
+            },
+        ),
         "highlights": (
             "Attendance = Present marks / Expected marks across completed roll calls only.",
             "Houses with no completed roll-call records in the period are not ranked.",
@@ -1866,10 +2140,12 @@ def _overdue_register_report(house_id=None, date_from=None, date_to=None, term_i
         ) & Q(expected_return__lte=now)
         exeats = exeats.filter(in_period | still_out)
 
+    incident_status_labels = dict(LateReturnIncident.Status.choices)
     records = exeats.values(
         "exeat_number",
         "student__full_name",
         "student__house__name",
+        "student__guardian__phone_number",
         "exeat_type",
         "expected_return",
         actual_departure=F("movement__actual_departure"),
@@ -1877,10 +2153,10 @@ def _overdue_register_report(house_id=None, date_from=None, date_to=None, term_i
         reconciled_departure=F("reconciliation__actual_departure"),
         reconciled_return=F("reconciliation__actual_return"),
         reconciliation_outcome=F("reconciliation__outcome"),
+        incident_status=F("late_return_incident__status"),
     )
     rows = []
-    overdue_rows = []
-    late_return_rows = []
+    house_breaches = {}
     overdue_now = 0
     late_returned = 0
     max_late = 0.0
@@ -1912,27 +2188,63 @@ def _overdue_register_report(house_id=None, date_from=None, date_to=None, term_i
             continue
 
         max_late = max(max_late, hours_late)
+        house_name = exeat["student__house__name"] or "Unassigned"
+        raw_inc_status = exeat["incident_status"]
+        inc_label = (
+            incident_status_labels.get(raw_inc_status, raw_inc_status)
+            if raw_inc_status
+            else "No incident logged"
+        )
+        guardian_phone = exeat["student__guardian__phone_number"] or "No phone on file"
         row = (
             exeat["exeat_number"],
             exeat["student__full_name"],
-            exeat["student__house__name"] or "Unassigned",
+            house_name,
             _EXEAT_TYPE_LABELS.get(exeat["exeat_type"], exeat["exeat_type"]),
             expected_return,
             actual_return or "Still out",
             f"{hours_late}h",
             state,
+            inc_label,
+            guardian_phone,
         )
         rows.append(row)
+        bucket = house_breaches.setdefault(
+            house_name,
+            {"overdue": 0, "late": 0, "max_delay": 0.0, "open_incidents": 0},
+        )
         if state.startswith("OVERDUE"):
-            overdue_rows.append(row)
+            bucket["overdue"] += 1
         else:
-            late_return_rows.append(row)
+            bucket["late"] += 1
+        bucket["max_delay"] = max(bucket["max_delay"], hours_late)
+        if raw_inc_status in (
+            LateReturnIncident.Status.OPEN,
+            LateReturnIncident.Status.INVESTIGATING,
+        ):
+            bucket["open_incidents"] += 1
+
     rows.sort(key=lambda row: row[4])
-    overdue_rows.sort(key=lambda row: row[4], reverse=True)
-    late_return_rows.sort(key=lambda row: row[4], reverse=True)
+    house_breach_rows = [
+        (
+            h_name,
+            stats["overdue"],
+            stats["late"],
+            stats["overdue"] + stats["late"],
+            f"{stats['max_delay']}h",
+            stats["open_incidents"],
+        )
+        for h_name, stats in sorted(house_breaches.items())
+    ]
 
     return {
         "title": "Overdue & Late-Return Register",
+        "ges_purpose": (
+            "High-priority AWOL safeguarding and late-return escalation register "
+            "tracking boarders currently overdue off-campus and completed late returns "
+            "alongside formal Late-Return Incident investigation status and guardian contact."
+        ),
+        "ges_audience": "Senior Housemaster, Housemasters & Disciplinary Committee",
         "headers": (
             "Pass",
             "Student",
@@ -1942,6 +2254,8 @@ def _overdue_register_report(house_id=None, date_from=None, date_to=None, term_i
             "Recorded Return",
             "Delay",
             "State",
+            "Incident Case",
+            "Guardian Contact",
         ),
         "rows": rows,
         "summary": (
@@ -1972,36 +2286,20 @@ def _overdue_register_report(house_id=None, date_from=None, date_to=None, term_i
         },
         "sections": (
             {
-                "title": "Currently overdue — student still out",
+                "title": "Overdue & late-return breach summary by house",
                 "headers": (
-                    "Pass",
-                    "Student",
                     "House",
-                    "Type",
-                    "Expected Return",
-                    "Recorded Return",
-                    "Delay",
-                    "State",
+                    "Currently Overdue (AWOL)",
+                    "Returned Late",
+                    "Total Breaches",
+                    "Max Delay",
+                    "Open / Investigating Cases",
                 ),
-                "rows": overdue_rows,
-            },
-            {
-                "title": "Returned late during the period",
-                "headers": (
-                    "Pass",
-                    "Student",
-                    "House",
-                    "Type",
-                    "Expected Return",
-                    "Recorded Return",
-                    "Delay",
-                    "State",
-                ),
-                "rows": late_return_rows,
+                "rows": house_breach_rows,
             },
         ),
         "highlights": (
-            "The register separates passes still out beyond the expected return from passes that have already returned late.",
+            "The register tracks both passes still out beyond expected return (AWOL) and passes that returned late, with zero duplicate row tables.",
             "A pass without a confirmed departure is not counted as overdue; use the reconciliation workflow to resolve missing gate events.",
             "Departed/returned timestamps come from the gate log, falling back to reconciled records.",
         ),
@@ -2049,7 +2347,8 @@ def _gate_conflict_report(house_id=None, date_from=None, date_to=None, term_id=N
         "Review",
     )
     rows = []
-    pending_rows = []
+    house_conflicts = {}
+    pending_count = 0
     present_count = 0
     absent_count = 0
     for entry in data:
@@ -2062,13 +2361,14 @@ def _gate_conflict_report(house_id=None, date_from=None, date_to=None, term_id=N
         status_label = _ROLL_CALL_ENTRY_STATUS_LABELS.get(
             entry["status"], entry["status"]
         )
+        house_name = entry["session__house__name"] or "Unassigned"
         row = (
             entry["session__date"],
             _ROLL_CALL_TYPE_LABELS.get(
                 entry["session__session_type"],
                 entry["session__session_type"],
             ),
-            entry["session__house__name"] or "Unassigned",
+            house_name,
             entry["student__full_name"],
             entry["student__house__name"] or "Unassigned",
             entry["student__dormitory__name"] or "Unassigned",
@@ -2078,28 +2378,56 @@ def _gate_conflict_report(house_id=None, date_from=None, date_to=None, term_id=N
             review_state,
         )
         rows.append(row)
+        bucket = house_conflicts.setdefault(
+            house_name,
+            {"total": 0, "present_out": 0, "absent_in": 0, "pending": 0, "reviewed": 0},
+        )
+        bucket["total"] += 1
         if not reviewed_at:
-            pending_rows.append(row)
+            pending_count += 1
+            bucket["pending"] += 1
+        else:
+            bucket["reviewed"] += 1
         if entry["status"] == RollCallEntry.Status.PRESENT:
             present_count += 1
+            bucket["present_out"] += 1
         if entry["status"] == RollCallEntry.Status.ABSENT:
             absent_count += 1
+            bucket["absent_in"] += 1
+
+    house_conflict_rows = [
+        (
+            h_name,
+            stats["total"],
+            stats["present_out"],
+            stats["absent_in"],
+            stats["pending"],
+            stats["reviewed"],
+        )
+        for h_name, stats in sorted(house_conflicts.items())
+    ]
 
     return {
         "title": "Gate / Roll-call Conflict Report",
+        "ges_purpose": (
+            "Safeguarding and perimeter discrepancy audit cross-checking security "
+            "gate departure/return scans against dormitory roll-call marks to detect "
+            "boarders marked Present while off-campus or Absent after returning."
+        ),
+        "ges_audience": "Senior Housemaster, Security Coordinator & Housemasters",
         "headers": headers,
         "rows": rows,
         "summary": (
             ("Conflicts", len(rows)),
-            ("Pending review", len(pending_rows)),
-            ("Reviewed", len(rows) - len(pending_rows)),
+            ("Pending review", pending_count),
+            ("Reviewed", len(rows) - pending_count),
             ("Still marked Present", present_count),
             ("Marked Absent", absent_count),
         ),
         "verdict": {
             "headline": (
-                f"{len(pending_rows)} conflict(s) pending housemaster review"
-                if pending_rows
+                f"{pending_count} conflict(s) pending housemaster review"
+                if pending_count
                 else (
                     f"{len(rows)} conflict(s) recorded (all reviewed)"
                     if rows
@@ -2108,7 +2436,7 @@ def _gate_conflict_report(house_id=None, date_from=None, date_to=None, term_id=N
             ),
             "notes": (
                 [
-                    f"{len(pending_rows)} pending review",
+                    f"{pending_count} pending review",
                     f"{present_count} marked present while off campus",
                     f"{absent_count} marked absent despite gate scan",
                 ]
@@ -2118,9 +2446,16 @@ def _gate_conflict_report(house_id=None, date_from=None, date_to=None, term_id=N
         },
         "sections": (
             {
-                "title": "Conflicts still pending review",
-                "headers": headers,
-                "rows": pending_rows,
+                "title": "Discrepancy breakdown by house & conflict direction",
+                "headers": (
+                    "House",
+                    "Total Conflicts",
+                    "Marked Present While Out",
+                    "Marked Absent After Return",
+                    "Pending Review",
+                    "Reviewed",
+                ),
+                "rows": house_conflict_rows,
             },
         ),
         "highlights": (
@@ -2134,7 +2469,7 @@ def _gate_conflict_report(house_id=None, date_from=None, date_to=None, term_id=N
 def _approval_turnaround_report(
     house_id=None, date_from=None, date_to=None, term_id=None
 ):
-    """Summarize decision volume and immutable approval turnaround."""
+    """Summarize decision volume, guardian consent channels, and immutable approval turnaround."""
     exeats = Exeat.objects.exclude(status=Exeat.Status.PENDING)
     if house_id is not None:
         exeats = exeats.filter(student__house_id=house_id)
@@ -2158,11 +2493,14 @@ def _approval_turnaround_report(
         "approved_by_user__first_name",
         "approved_by_user__last_name",
         "approved_by_user__username",
+        "guardian_decision",
+        "guardian_decision_channel",
+        "is_emergency_override",
     ).order_by("-created_at")
     rows = []
     turnarounds = []
     approver_totals = {}
-    type_totals = {}
+    consent_channel_totals = {}
     approved = rejected = cancelled = 0
     for exeat in data:
         submitted = exeat["created_at"]
@@ -2193,6 +2531,21 @@ def _approval_turnaround_report(
             rejected += 1
         elif exeat["status"] == Exeat.Status.CANCELLED:
             cancelled += 1
+
+        if exeat["is_emergency_override"]:
+            consent_label = "Emergency Override"
+        elif exeat["guardian_decision"] == Exeat.GuardianDecision.REJECTED:
+            consent_label = "Guardian Rejected"
+        elif exeat["guardian_decision"] == Exeat.GuardianDecision.APPROVED:
+            if (
+                exeat["guardian_decision_channel"]
+                == Exeat.GuardianDecisionChannel.PHONE_CALL
+            ):
+                consent_label = "Phone-Call Consent"
+            else:
+                consent_label = "Online SMS Link Consent"
+        else:
+            consent_label = "Standard / No Prior Link"
 
         type_label = _EXEAT_TYPE_LABELS.get(exeat["exeat_type"], exeat["exeat_type"])
         approver_name = (
@@ -2225,6 +2578,7 @@ def _approval_turnaround_report(
                 ),
                 f"{lead_time}h" if lead_time is not None else "—",
                 approver_name,
+                consent_label,
             )
         )
 
@@ -2236,7 +2590,9 @@ def _approval_turnaround_report(
             if turnaround is not None:
                 totals["hours"] += turnaround
                 totals["measured"] += 1
-        type_totals[type_label] = type_totals.get(type_label, 0) + 1
+            consent_channel_totals[consent_label] = (
+                consent_channel_totals.get(consent_label, 0) + 1
+            )
 
     approver_rows = [
         (
@@ -2253,16 +2609,27 @@ def _approval_turnaround_report(
             key=lambda item: (-item[1]["decisions"], item[0]),
         )
     ]
-    type_rows = [
-        (name, count)
-        for name, count in sorted(
-            type_totals.items(), key=lambda item: (-item[1], item[0])
+    total_decisions = approved + rejected
+    consent_rows = [
+        (
+            channel,
+            count,
+            f"{round(count * 100 / total_decisions, 1) if total_decisions else 0}%",
+        )
+        for channel, count in sorted(
+            consent_channel_totals.items(), key=lambda item: (-item[1], item[0])
         )
     ]
     average = round(sum(turnarounds) / len(turnarounds), 1) if turnarounds else None
 
     return {
         "title": "Exeat Approval Turnaround & Rejection",
+        "ges_purpose": (
+            "Exeat decision SLA and guardian consent governance audit measuring "
+            "officer approval speed, rejection ratios, guardian consent verification "
+            "channels (Online SMS Link vs. Verbal Phone Call), and emergency overrides."
+        ),
+        "ges_audience": "Headmaster & Senior Housemaster",
         "headers": (
             "Pass",
             "Student",
@@ -2275,6 +2642,7 @@ def _approval_turnaround_report(
             "Expected Departure",
             "Lead Time",
             "Approver",
+            "Consent / Override",
         ),
         "rows": rows,
         "summary": (
@@ -2309,9 +2677,9 @@ def _approval_turnaround_report(
                 "rows": approver_rows,
             },
             {
-                "title": "Decisions by leave type",
-                "headers": ("Exeat type", "Decisions"),
-                "rows": type_rows,
+                "title": "Guardian consent & override verification breakdown",
+                "headers": ("Verification channel", "Decisions", "Share"),
+                "rows": consent_rows,
             },
         ),
         "highlights": (
@@ -2324,8 +2692,8 @@ def _approval_turnaround_report(
 
 
 def _exeat_analytics_report(house_id=None, date_from=None, date_to=None, term_id=None):
-    """Analyze exeat types, free-text destinations, and scheduled durations."""
-    exeats = Exeat.objects.all()
+    """Analyze exeat types, cohort mobility by SHS form level, free-text destinations, and scheduled durations."""
+    exeats = Exeat.objects.select_related("student", "student__class_group")
     if house_id is not None:
         exeats = exeats.filter(student__house_id=house_id)
     if date_from:
@@ -2335,12 +2703,10 @@ def _exeat_analytics_report(house_id=None, date_from=None, date_to=None, term_id
     if term_id:
         exeats = exeats.filter(academic_term_id=term_id)
 
-    records = exeats.values(
-        "exeat_type", "destination", "expected_departure", "expected_return"
-    )
     total = 0
     type_totals = {}
     destination_totals = {}
+    level_totals = {}
     duration_buckets = {
         "Under 6 hours": 0,
         "6–24 hours": 0,
@@ -2349,10 +2715,10 @@ def _exeat_analytics_report(house_id=None, date_from=None, date_to=None, term_id
         "Over 7 days": 0,
     }
     durations = []
-    for record in records:
+    for exeat_obj in exeats:
         total += 1
-        departure = record["expected_departure"]
-        expected_return = record["expected_return"]
+        departure = exeat_obj.expected_departure
+        expected_return = exeat_obj.expected_return
         hours = (
             (expected_return - departure).total_seconds() / 3600
             if departure and expected_return
@@ -2361,7 +2727,7 @@ def _exeat_analytics_report(house_id=None, date_from=None, date_to=None, term_id
         if hours is not None and hours >= 0:
             durations.append(hours)
 
-        type_label = _EXEAT_TYPE_LABELS.get(record["exeat_type"], record["exeat_type"])
+        type_label = _EXEAT_TYPE_LABELS.get(exeat_obj.exeat_type, exeat_obj.exeat_type)
         totals = type_totals.setdefault(
             type_label, {"count": 0, "hours": 0.0, "measured": 0}
         )
@@ -2370,8 +2736,13 @@ def _exeat_analytics_report(house_id=None, date_from=None, date_to=None, term_id
             totals["hours"] += hours
             totals["measured"] += 1
 
-        destination = (record["destination"] or "").strip() or "Not stated"
+        destination = (exeat_obj.destination or "").strip() or "Not stated"
         destination_totals[destination] = destination_totals.get(destination, 0) + 1
+
+        level = getattr(exeat_obj.student.level, "label", str(exeat_obj.student.level or "Unassigned"))
+        lvl_bucket = level_totals.setdefault(level, {"passes": 0, "students": set()})
+        lvl_bucket["passes"] += 1
+        lvl_bucket["students"].add(exeat_obj.student_id)
 
         if hours is not None and hours >= 0:
             if hours < 6:
@@ -2406,10 +2777,24 @@ def _exeat_analytics_report(house_id=None, date_from=None, date_to=None, term_id
             destination_totals.items(), key=lambda item: (-item[1], item[0])
         )[:15]
     ]
+    level_rows = [
+        (
+            lvl,
+            stats["passes"],
+            len(stats["students"]),
+            f"{round(stats['passes'] * 100 / total, 1) if total else 0}%",
+        )
+        for lvl, stats in sorted(level_totals.items())
+    ]
     average = round(sum(durations) / len(durations), 1) if durations else None
 
     return {
         "title": "Exeat Type, Destination & Duration Analytics",
+        "ges_purpose": (
+            "Student leave demand, SHS form-level mobility, and off-campus destination "
+            "hotspot analysis identifying why, where, and for how long boarders leave campus."
+        ),
+        "ges_audience": "Senior Housemaster, School Nurse & Security Coordinator",
         "headers": ("Exeat type", "Passes", "Share", "Avg duration"),
         "rows": type_rows,
         "summary": (
@@ -2446,6 +2831,11 @@ def _exeat_analytics_report(house_id=None, date_from=None, date_to=None, term_id
                 "headers": ("Duration band", "Passes"),
                 "rows": list(duration_buckets.items()),
             },
+            {
+                "title": "Leave demand by SHS form level",
+                "headers": ("Form level", "Passes", "Distinct students", "Share"),
+                "rows": level_rows,
+            },
         ),
         "highlights": (
             "Destinations are free text, so similar entries may appear separately.",
@@ -2456,30 +2846,48 @@ def _exeat_analytics_report(house_id=None, date_from=None, date_to=None, term_id
 
 
 def _room_register_report(house_id=None):
-    """Summarize room capacity, boarding occupancy, and vacancies."""
+    """Summarize room capacity, boarding occupancy, exact vacant bed slots, and block rollups."""
+    active_boarder_q = Q(
+        students__residency=Student.ResidencyStatus.BOARDING,
+        students__status__in=(
+            Student.EnrollmentStatus.ENROLLED,
+            Student.EnrollmentStatus.APPROVED,
+            Student.EnrollmentStatus.IN_PROGRESS,
+        ),
+    )
     rooms = DormitoryRoom.objects.select_related(
         "dormitory", "dormitory__house"
     ).annotate(
-        occupied=Count(
-            "students",
-            filter=Q(
-                students__residency=Student.ResidencyStatus.BOARDING,
-                students__status__in=(
+        occupied=Count("students", filter=active_boarder_q)
+    )
+    if house_id is not None:
+        rooms = rooms.filter(dormitory__house_id=house_id)
+    rooms = list(
+        rooms.order_by(
+            "dormitory__house__display_order",
+            "dormitory__house__name",
+            "dormitory__name",
+            "name",
+        )
+    )
+
+    room_ids = [r.pk for r in rooms]
+    occupied_beds_by_room = {}
+    if room_ids:
+        for r_id, bed_no in (
+            Student.objects.filter(
+                room_id__in=room_ids,
+                residency=Student.ResidencyStatus.BOARDING,
+                status__in=(
                     Student.EnrollmentStatus.ENROLLED,
                     Student.EnrollmentStatus.APPROVED,
                     Student.EnrollmentStatus.IN_PROGRESS,
                 ),
-            ),
-        )
-    )
-    if house_id is not None:
-        rooms = rooms.filter(dormitory__house_id=house_id)
-    rooms = rooms.order_by(
-        "dormitory__house__display_order",
-        "dormitory__house__name",
-        "dormitory__name",
-        "name",
-    )
+                bed_number__isnull=False,
+            )
+            .values_list("room_id", "bed_number")
+        ):
+            occupied_beds_by_room.setdefault(r_id, set()).add(bed_no)
 
     headers = (
         "House",
@@ -2491,10 +2899,12 @@ def _room_register_report(house_id=None):
         "Vacant",
         "Occupancy",
         "Status",
+        "Vacant Bed Slots",
     )
     rows = []
-    over_capacity_rows = []
-    empty_rows = []
+    block_rollups = {}
+    over_capacity_count = 0
+    empty_room_count = 0
     total_capacity = 0
     total_occupied = 0
     for room in rooms:
@@ -2504,12 +2914,31 @@ def _room_register_report(house_id=None):
         occupancy = round(occupied * 100 / capacity, 1) if capacity else 0
         if occupied > capacity:
             status = f"Over capacity by {occupied - capacity}"
+            over_capacity_count += 1
         elif vacant == 0:
             status = "At capacity"
         elif occupied == 0:
             status = "Empty"
+            empty_room_count += 1
         else:
             status = f"{vacant} spaces available"
+
+        taken_beds = occupied_beds_by_room.get(room.pk, set())
+        if capacity <= 0 or occupied >= capacity:
+            free_slots_label = "None"
+        elif occupied == 0:
+            free_slots_label = f"All beds (#1–#{capacity})" if capacity > 1 else "Bed #1"
+        else:
+            free_slots = [
+                f"#{slot}"
+                for slot in range(1, capacity + 1)
+                if slot not in taken_beds
+            ]
+            if len(free_slots) > 6:
+                free_slots_label = ", ".join(free_slots[:6]) + f" (+{len(free_slots) - 6} more)"
+            else:
+                free_slots_label = ", ".join(free_slots) if free_slots else "Unslotted occupants"
+
         row = (
             room.dormitory.house.name,
             room.dormitory.name,
@@ -2520,20 +2949,50 @@ def _room_register_report(house_id=None):
             max(0, vacant),
             f"{occupancy}%",
             status,
+            free_slots_label,
         )
         rows.append(row)
         total_capacity += capacity
         total_occupied += occupied
-        if occupied > capacity:
-            over_capacity_rows.append(row)
+
+        block_key = (room.dormitory.house.name, room.dormitory.name)
+        b_stats = block_rollups.setdefault(
+            block_key,
+            {"rooms": 0, "capacity": 0, "occupied": 0, "empty": 0, "over": 0},
+        )
+        b_stats["rooms"] += 1
+        b_stats["capacity"] += capacity
+        b_stats["occupied"] += occupied
         if occupied == 0:
-            empty_rows.append(row)
+            b_stats["empty"] += 1
+        if occupied > capacity:
+            b_stats["over"] += 1
+
+    block_rollup_rows = [
+        (
+            h_name,
+            d_name,
+            stats["rooms"],
+            stats["capacity"],
+            stats["occupied"],
+            max(0, stats["capacity"] - stats["occupied"]),
+            stats["empty"],
+            stats["over"],
+        )
+        for (h_name, d_name), stats in block_rollups.items()
+    ]
 
     total_occupancy = (
         round(total_occupied * 100 / total_capacity, 1) if total_capacity else 0
     )
     return {
         "title": "Room Bed-Allocation & Vacancy Register",
+        "ges_purpose": (
+            "Micro-level dormitory room and bunk-slot inventory detailing per-room "
+            "capacity, occupied bunks, and exact vacant bed slot numbers for direct "
+            "boarder placement by Housemasters and House Tutors."
+        ),
+        "ges_audience": "Housemasters & House Tutors",
         "headers": headers,
         "rows": rows,
         "summary": (
@@ -2542,8 +3001,8 @@ def _room_register_report(house_id=None):
             ("Boarders in rooms", total_occupied),
             ("Vacant beds", max(0, total_capacity - total_occupied)),
             ("Room occupancy", f"{total_occupancy}%"),
-            ("Over-capacity rooms", len(over_capacity_rows)),
-            ("Empty rooms", len(empty_rows)),
+            ("Over-capacity rooms", over_capacity_count),
+            ("Empty rooms", empty_room_count),
         ),
         "verdict": {
             "headline": (
@@ -2553,26 +3012,30 @@ def _room_register_report(house_id=None):
             ),
             "notes": (
                 [
-                    f"{len(over_capacity_rows)} room(s) over configured capacity" if over_capacity_rows else "No rooms over capacity",
-                    f"{len(empty_rows)} empty room(s) available for allocation",
+                    f"{over_capacity_count} room(s) over configured capacity" if over_capacity_count else "No rooms over capacity",
+                    f"{empty_room_count} empty room(s) available for allocation",
                 ]
             ),
         },
         "sections": (
             {
-                "title": "Over-capacity rooms",
-                "headers": headers,
-                "rows": over_capacity_rows,
-            },
-            {
-                "title": "Empty rooms",
-                "headers": headers,
-                "rows": empty_rows,
+                "title": "Dormitory block room & bunk rollup",
+                "headers": (
+                    "House",
+                    "Dormitory",
+                    "Rooms",
+                    "Room Capacity",
+                    "Occupied",
+                    "Vacant Beds",
+                    "Empty Rooms",
+                    "Over-Capacity Rooms",
+                ),
+                "rows": block_rollup_rows,
             },
         ),
         "highlights": (
             "Vacancy is room capacity minus boarders currently assigned to that room.",
-            "Empty rooms are ready for allocation and are worth surfacing during intake.",
+            "Vacant Bed Slots lists specific free bunk numbers (e.g., #2, #4) so house staff can place students directly.",
         ),
         "point_in_time": True,
     }
@@ -2643,6 +3106,12 @@ def get_boarding_demographics(house_id=None, student_scope="all"):
 
     return {
         "title": "Student Demographics & Programme Distribution",
+        "ges_purpose": (
+            "GES EMIS enrollment census and academic track distribution across "
+            "SHS 1/2/3 Form Levels, GES Academic Programmes, Gender parity, and "
+            "Boarding vs. Day residency."
+        ),
+        "ges_audience": "Headmaster, Academic Head, EMIS Officer & Senior Housemaster",
         "layout": "distribution",
         "point_in_time": True,
         "distribution": (
@@ -2729,6 +3198,12 @@ def get_sms_usage_summary(house_id=None, date_from=None, date_to=None, term_id=N
 
     return {
         "title": "SMS Delivery & Usage",
+        "ges_purpose": (
+            "Parent communication telemetry auditing monthly SMS segment quota "
+            "consumption, automated guardian notification delivery rates, and "
+            "carrier/provider failure diagnostics."
+        ),
+        "ges_audience": "School Administrator, ICT Officer & Senior Housemaster",
         "layout": "sms_usage",
         "point_in_time": False,
         "gauge": {"used": used, "limit": limit, "percent": percent},
@@ -2781,6 +3256,10 @@ def _staff_activity_report(house_id=None, date_from=None, date_to=None, term_id=
     approvals = Exeat.objects.exclude(status=Exeat.Status.PENDING).filter(
         decided_at__isnull=False
     )
+    phone_consents = Exeat.objects.filter(
+        guardian_decision_channel=Exeat.GuardianDecisionChannel.PHONE_CALL,
+        guardian_decision_recorded_by__isnull=False,
+    )
     incidents = DisciplinaryRecord.objects.all()
     resolutions = RollCallAbsenceFollowUp.objects.filter(
         resolved_at__isnull=False,
@@ -2793,22 +3272,26 @@ def _staff_activity_report(house_id=None, date_from=None, date_to=None, term_id=
     if house_id is not None:
         roll_calls = roll_calls.filter(house_id=house_id)
         approvals = approvals.filter(student__house_id=house_id)
+        phone_consents = phone_consents.filter(student__house_id=house_id)
         incidents = incidents.filter(student__house_id=house_id)
         resolutions = resolutions.filter(entry__session__house_id=house_id)
         gate_movements = gate_movements.filter(exeat__student__house_id=house_id)
     if date_from:
         roll_calls = roll_calls.filter(date__gte=date_from)
         approvals = approvals.filter(decided_at__date__gte=date_from)
+        phone_consents = phone_consents.filter(guardian_decided_at__date__gte=date_from)
         incidents = incidents.filter(created_at__date__gte=date_from)
         resolutions = resolutions.filter(resolved_at__date__gte=date_from)
     if date_to:
         roll_calls = roll_calls.filter(date__lte=date_to)
         approvals = approvals.filter(decided_at__date__lte=date_to)
+        phone_consents = phone_consents.filter(guardian_decided_at__date__lte=date_to)
         incidents = incidents.filter(created_at__date__lte=date_to)
         resolutions = resolutions.filter(resolved_at__date__lte=date_to)
     if term_id:
         roll_calls = roll_calls.filter(academic_term_id=term_id)
         approvals = approvals.filter(academic_term_id=term_id)
+        phone_consents = phone_consents.filter(academic_term_id=term_id)
         incidents = incidents.filter(academic_term_id=term_id)
         resolutions = resolutions.filter(entry__session__academic_term_id=term_id)
         gate_movements = gate_movements.filter(exeat__academic_term_id=term_id)
@@ -2933,8 +3416,50 @@ def _staff_activity_report(house_id=None, date_from=None, date_to=None, term_id=
         )
     rows.sort(key=lambda row: (-row[7], row[0].casefold()))
     total_actions = sum(row[7] for row in rows)
+    unlogged_rc_count = unlogged_roll_calls.count()
+    unlogged_inc_count = unlogged_incidents.count()
+
+    phone_consent_rows = [
+        (
+            row["guardian_decision_recorded_by_name_snapshot"]
+            or row["guardian_decision_recorded_by__username"]
+            or "Staff Officer",
+            row["count"],
+        )
+        for row in phone_consents.values(
+            "guardian_decision_recorded_by_name_snapshot",
+            "guardian_decision_recorded_by__username",
+        )
+        .annotate(count=Count("id"))
+        .order_by("-count")
+    ]
+    sections = [
+        {
+            "title": "Unattributed records (no officer named)",
+            "headers": ("Record type", "Count"),
+            "rows": (
+                ("Roll calls without a conductor", unlogged_rc_count),
+                ("Incidents without a logger", unlogged_inc_count),
+            ),
+        },
+    ]
+    if phone_consent_rows:
+        sections.append(
+            {
+                "title": "Guardian phone-call consents logged by officer",
+                "headers": ("Recording Officer", "Phone Consents Logged"),
+                "rows": phone_consent_rows,
+            }
+        )
+
     return {
         "title": "Staff Activity & Workload",
+        "ges_purpose": (
+            "Boarding staff and security gate officer duty execution matrix auditing "
+            "roll calls conducted, exeat decisions made, conduct records filed, "
+            "absence follow-ups resolved, gate movements scanned, and unattributed logs."
+        ),
+        "ges_audience": "Headmaster & Senior Housemaster",
         "headers": (
             "Staff member",
             "Scope",
@@ -2946,6 +3471,17 @@ def _staff_activity_report(house_id=None, date_from=None, date_to=None, term_id=
             "Total actions",
         ),
         "rows": rows,
+        "verdict": {
+            "headline": (
+                f"{total_actions} attributed staff action(s) across {len(rows)} officer(s)"
+                if rows
+                else "No staff operational actions recorded in period"
+            ),
+            "notes": [
+                f"Most active: {rows[0][0]} ({rows[0][7]} actions)" if rows else "No active staff rows",
+                f"{unlogged_rc_count + unlogged_inc_count} unattributed record(s) without named officer",
+            ],
+        },
         "summary": (
             ("Staff listed", len(rows)),
             ("Total actions", total_actions),
@@ -2953,16 +3489,7 @@ def _staff_activity_report(house_id=None, date_from=None, date_to=None, term_id=
             ("Roll calls conducted", sum(row[2] for row in rows)),
             ("Incidents logged", sum(row[4] for row in rows)),
         ),
-        "sections": (
-            {
-                "title": "Unattributed records (no officer named)",
-                "headers": ("Record type", "Count"),
-                "rows": (
-                    ("Roll calls without a conductor", unlogged_roll_calls.count()),
-                    ("Incidents without a logger", unlogged_incidents.count()),
-                ),
-            },
-        ),
+        "sections": tuple(sections),
         "highlights": (
             "Approvals use the immutable decision timestamp and the authenticated authorizer account where one is recorded.",
             "Administrators, medical leads, and gate officers appear as staff rows when they act in the selected period.",
@@ -2975,39 +3502,54 @@ def _staff_activity_report(house_id=None, date_from=None, date_to=None, term_id=
 def _welfare_infirmary_report(
     house_id=None, date_from=None, date_to=None, term_id=None, student_scope="all"
 ):
-    """Summarize students with infirmary roll-call marks or medical exeats."""
+    """Summarize students with infirmary roll-call marks, medical exeats, or sick-bay admissions."""
     infirmary = RollCallEntry.objects.filter(
         status=RollCallEntry.Status.INFIRMARY,
     ).exclude(session__status=RollCallSession.Status.VOIDED)
     medical = Exeat.objects.filter(exeat_type=Exeat.ExeatType.MEDICAL)
+    sick_bay = SickBayVisit.objects.all()
     infirmary = _filter_student_scope(infirmary, student_scope)
     medical = _filter_student_scope(medical, student_scope)
+    sick_bay = _filter_student_scope(sick_bay, student_scope)
     if house_id is not None:
         infirmary = infirmary.filter(
             session__house_id=house_id,
             student__house_id=house_id,
         )
         medical = medical.filter(student__house_id=house_id)
+        sick_bay = sick_bay.filter(student__house_id=house_id)
     if date_from:
         infirmary = infirmary.filter(session__date__gte=date_from)
         medical = medical.filter(expected_departure__date__gte=date_from)
+        sick_bay = sick_bay.filter(checked_in_at__date__gte=date_from)
     if date_to:
         infirmary = infirmary.filter(session__date__lte=date_to)
         medical = medical.filter(expected_departure__date__lte=date_to)
+        sick_bay = sick_bay.filter(checked_in_at__date__lte=date_to)
     if term_id:
         infirmary = infirmary.filter(session__academic_term_id=term_id)
         medical = medical.filter(academic_term_id=term_id)
+        term_obj = AcademicTerm.objects.filter(pk=term_id).first()
+        if term_obj:
+            sick_bay = sick_bay.filter(
+                checked_in_at__date__gte=term_obj.start_date,
+                checked_in_at__date__lte=term_obj.end_date,
+            )
 
     infirmary_rows = infirmary.values("student_id").annotate(
         count=Count("id"),
         last=Max("session__date"),
     )
     medical_rows = medical.values("student_id").annotate(count=Count("id"))
+    sick_bay_rows = sick_bay.values("student_id").annotate(count=Count("id"))
     infirmary_by_student = {
         row["student_id"]: (row["count"], row["last"]) for row in infirmary_rows
     }
     medical_by_student = {row["student_id"]: row["count"] for row in medical_rows}
-    student_ids = set(infirmary_by_student) | set(medical_by_student)
+    sick_bay_by_student = {row["student_id"]: row["count"] for row in sick_bay_rows}
+    student_ids = (
+        set(infirmary_by_student) | set(medical_by_student) | set(sick_bay_by_student)
+    )
     students = (
         Student.objects.filter(pk__in=student_ids)
         .exclude(status=Student.EnrollmentStatus.COMPLETED)
@@ -3024,25 +3566,57 @@ def _welfare_infirmary_report(
     student_ids = set(student_info)
 
     rows = []
+    house_health = {}
     for student_id in student_ids:
         student = student_info[student_id]
         infirmary_count, last_infirmary = infirmary_by_student.get(
             student_id, (0, None)
         )
         medical_count = medical_by_student.get(student_id, 0)
+        sb_count = sick_bay_by_student.get(student_id, 0)
+        total_ref = infirmary_count + medical_count + sb_count
+        h_name = student["house__name"] or "Unassigned"
+        is_watchlist = (
+            infirmary_count >= 2 or medical_count >= 2 or sb_count >= 2
+        )
         rows.append(
             (
                 student["full_name"],
-                student["house__name"] or "Unassigned",
+                h_name,
                 student["dormitory__name"] or "Unassigned",
                 infirmary_count,
                 medical_count,
-                infirmary_count + medical_count,
+                total_ref,
                 last_infirmary or "—",
+                sb_count,
             )
         )
+        bucket = house_health.setdefault(
+            h_name,
+            {"students": 0, "infirmary": 0, "medical": 0, "sick_bay": 0, "watchlist": 0},
+        )
+        bucket["students"] += 1
+        bucket["infirmary"] += infirmary_count
+        bucket["medical"] += medical_count
+        bucket["sick_bay"] += sb_count
+        if is_watchlist:
+            bucket["watchlist"] += 1
+
     rows.sort(key=lambda row: (-row[5], row[0].casefold()))
-    watchlist = [row for row in rows if row[3] >= 2 or row[4] >= 2]
+    watchlist_count = sum(
+        1 for row in rows if row[3] >= 2 or row[4] >= 2 or row[7] >= 2
+    )
+    house_health_rows = [
+        (
+            h_name,
+            stats["students"],
+            stats["infirmary"],
+            stats["medical"],
+            stats["sick_bay"],
+            stats["watchlist"],
+        )
+        for h_name, stats in sorted(house_health.items())
+    ]
     headers = (
         "Student",
         "House",
@@ -3051,27 +3625,57 @@ def _welfare_infirmary_report(
         "Medical exeats",
         "Total referrals",
         "Last infirmary",
+        "Sick-bay visits",
     )
+    total_infirmary = sum(row[3] for row in rows)
+    total_medical = sum(row[4] for row in rows)
+    total_sb = sum(row[7] for row in rows)
     return {
         "title": "Welfare & Infirmary Referrals",
+        "ges_purpose": (
+            "Integrated student health surveillance and medical referral register "
+            "combining on-campus Sick-Bay clinic admissions, dormitory roll-call "
+            "Infirmary marks, and external hospital Medical Exeats."
+        ),
+        "ges_audience": "School Nurse / Medical Officer, Senior Housemaster & Housemasters",
         "headers": headers,
         "rows": rows,
+        "verdict": {
+            "headline": (
+                f"{len(rows)} student(s) with health referrals — {watchlist_count} on repeat welfare watchlist"
+                if rows
+                else "Zero infirmary marks, sick-bay admissions, or medical exeats in period"
+            ),
+            "notes": [
+                f"{total_infirmary} roll-call infirmary mark(s)",
+                f"{total_medical} external medical exeat(s)",
+                f"{total_sb} sick-bay clinic visit(s)",
+            ],
+        },
         "summary": (
             ("Students referred", len(rows)),
-            ("Infirmary marks", sum(row[3] for row in rows)),
-            ("Medical exeats", sum(row[4] for row in rows)),
-            ("Students on watchlist (2+)", len(watchlist)),
+            ("Infirmary marks", total_infirmary),
+            ("Medical exeats", total_medical),
+            ("Sick-bay visits", total_sb),
+            ("Students on watchlist (2+)", watchlist_count),
         ),
         "sections": (
             {
-                "title": "Repeat welfare watchlist",
-                "headers": headers,
-                "rows": watchlist,
+                "title": "Health & medical referral channels by house",
+                "headers": (
+                    "House",
+                    "Students Referred",
+                    "Roll-Call Infirmary",
+                    "Medical Exeats",
+                    "Sick-Bay Visits",
+                    "Watchlist Students (2+)",
+                ),
+                "rows": house_health_rows,
             },
         ),
         "highlights": (
-            "Combines roll-call 'Infirmary' marks with 'Medical' exeats for the same student.",
-            "A watchlist student has at least two infirmary marks or at least two medical exeats in the selected period.",
+            "Combines roll-call 'Infirmary' marks, on-campus Sick-Bay visits, and 'Medical' exeats for the same student without exposing confidential clinical notes.",
+            "A watchlist student has at least two infirmary marks, two sick-bay visits, or two medical exeats in the selected period.",
         ),
         "point_in_time": False,
     }
@@ -3089,21 +3693,31 @@ def _data_completeness_report(house_id=None, student_scope="all"):
         students = students.filter(house_id=house_id)
 
     counters = {"guardian": 0, "dob": 0, "photo": 0, "dorm": 0, "room": 0}
+    house_hygiene = {}
     rows = []
     complete = 0
     total = 0
     for student in students:
         total += 1
+        h_name = student.house.name if student.house else "Unassigned"
+        h_bucket = house_hygiene.setdefault(
+            h_name,
+            {"total": 0, "complete": 0, "no_guardian": 0, "no_photo": 0, "no_dob": 0},
+        )
+        h_bucket["total"] += 1
         gaps = []
         if not student.guardian_id:
             gaps.append("No guardian")
             counters["guardian"] += 1
+            h_bucket["no_guardian"] += 1
         if not student.date_of_birth:
             gaps.append("No date of birth")
             counters["dob"] += 1
+            h_bucket["no_dob"] += 1
         if not student.photo:
             gaps.append("No photo")
             counters["photo"] += 1
+            h_bucket["no_photo"] += 1
         if student.residency == Student.ResidencyStatus.BOARDING:
             if not student.dormitory_id:
                 gaps.append("No dormitory")
@@ -3116,7 +3730,7 @@ def _data_completeness_report(house_id=None, student_scope="all"):
                 (
                     student.full_name,
                     student.admission_no,
-                    student.house.name if student.house else "Unassigned",
+                    h_name,
                     student.get_residency_display(),
                     len(gaps),
                     ", ".join(gaps),
@@ -3124,11 +3738,30 @@ def _data_completeness_report(house_id=None, student_scope="all"):
             )
         else:
             complete += 1
+            h_bucket["complete"] += 1
 
     rows.sort(key=lambda row: (-row[4], row[0].casefold()))
     completion_rate = round(complete * 100 / total, 1) if total else 0
+    house_hygiene_rows = [
+        (
+            h_name,
+            stats["total"],
+            stats["complete"],
+            stats["total"] - stats["complete"],
+            stats["no_guardian"],
+            stats["no_photo"],
+            f"{round(stats['complete'] * 100 / stats['total'], 1) if stats['total'] else 0}%",
+        )
+        for h_name, stats in sorted(house_hygiene.items())
+    ]
     return {
         "title": "Data Completeness / Register Hygiene",
+        "ges_purpose": (
+            "GES student registry, CSSPS/WAEC bio-data, and parent communication "
+            "readiness audit identifying missing guardian contacts, dates of birth, "
+            "passport photographs, and boarding placement records."
+        ),
+        "ges_audience": "School Administrator, Academic/EMIS Officer & Senior Housemaster",
         "headers": (
             "Student",
             "Admission No",
@@ -3138,6 +3771,18 @@ def _data_completeness_report(house_id=None, student_scope="all"):
             "Missing",
         ),
         "rows": rows,
+        "verdict": {
+            "headline": (
+                f"{completion_rate}% registry completeness — {total - complete} student record(s) with data gaps"
+                if total > 0
+                else "No active students in selected scope"
+            ),
+            "notes": [
+                f"{counters['guardian']} missing guardian contact (blocks SMS alerts)",
+                f"{counters['photo']} missing passport photo (blocks ID card export)",
+                f"{counters['dob']} missing date of birth",
+            ],
+        },
         "summary": (
             ("Students", total),
             ("Fully complete", complete),
@@ -3158,6 +3803,19 @@ def _data_completeness_report(house_id=None, student_scope="all"):
                     ("Boarders without dormitory", counters["dorm"]),
                     ("Boarders without room", counters["room"]),
                 ),
+            },
+            {
+                "title": "Registry completeness by house",
+                "headers": (
+                    "House",
+                    "Active Students",
+                    "Fully Complete",
+                    "With Gaps",
+                    "Missing Guardian",
+                    "Missing Photo",
+                    "Completeness Rate",
+                ),
+                "rows": house_hygiene_rows,
             },
         ),
         "highlights": (
@@ -3186,37 +3844,96 @@ def _movement_concern_report(house_id=None, date_from=None, date_to=None, term_i
 
     headers = ("Raised", "Student", "House", "Pass", "Status", "Details")
     rows = []
-    open_rows = []
+    house_concerns = {}
+    open_count = 0
     for concern in concerns.order_by("-created_at", "-pk"):
         details = (concern.details or "").strip()
         if len(details) > 90:
             details = details[:87] + "..."
+        h_name = concern.student.house.name if concern.student.house else "Unassigned"
         row = (
             timezone.localtime(concern.created_at),
             concern.student.full_name,
-            concern.student.house.name if concern.student.house else "Unassigned",
+            h_name,
             concern.exeat.exeat_number if concern.exeat else "—",
             concern.get_status_display(),
             details or "—",
         )
         rows.append(row)
+        bucket = house_concerns.setdefault(
+            h_name,
+            {"total": 0, "open": 0, "reviewed": 0, "with_pass": 0, "no_pass": 0},
+        )
+        bucket["total"] += 1
         if concern.status == MovementConcernReport.Status.OPEN:
-            open_rows.append(row)
+            open_count += 1
+            bucket["open"] += 1
+        else:
+            bucket["reviewed"] += 1
+        if concern.exeat_id:
+            bucket["with_pass"] += 1
+        else:
+            bucket["no_pass"] += 1
+
+    house_concern_rows = [
+        (
+            h_name,
+            stats["total"],
+            stats["open"],
+            stats["reviewed"],
+            stats["with_pass"],
+            stats["no_pass"],
+        )
+        for h_name, stats in sorted(house_concerns.items())
+    ]
 
     return {
         "title": "Movement Concern Reports",
+        "ges_purpose": (
+            "Public QR-pass verification and community safeguarding alert register "
+            "tracking external or checkpoint scans of student ID cards that flagged "
+            "an unauthorized or concerning off-campus presence."
+        ),
+        "ges_audience": "Security Coordinator, Senior Housemaster & Housemasters",
         "headers": headers,
         "rows": rows,
+        "verdict": {
+            "headline": (
+                f"{open_count} open movement concern(s) awaiting review"
+                if open_count
+                else (
+                    f"{len(rows)} movement concern(s) recorded (all reviewed)"
+                    if rows
+                    else "Zero QR movement concerns raised in period"
+                )
+            ),
+            "notes": [
+                f"{open_count} open concern(s)",
+                f"{len(rows) - open_count} reviewed concern(s)",
+            ],
+        },
         "summary": (
             ("Concerns raised", len(rows)),
-            ("Open", len(open_rows)),
-            ("Reviewed", len(rows) - len(open_rows)),
+            ("Open", open_count),
+            ("Reviewed", len(rows) - open_count),
         ),
         "sections": (
-            {"title": "Open concerns", "headers": headers, "rows": open_rows},
+            {
+                "title": "Safeguarding concerns by house & resolution status",
+                "headers": (
+                    "House",
+                    "Concerns Raised",
+                    "Open",
+                    "Reviewed",
+                    "Linked to Pass",
+                    "No Active Pass",
+                ),
+                "rows": house_concern_rows,
+            },
         ),
         "highlights": (
             "Concerns are raised by scanning a student ID QR code; details are optional and free text.",
+            "Concerns without a linked exeat pass indicate a student scanned off-campus without an active authorized pass.",
         ),
         "point_in_time": False,
     }
@@ -3276,6 +3993,11 @@ def _conduct_normalized_report(
         row["student__house_id"]: row
         for row in active_records.values("student__house_id").annotate(
             count=Count("id"),
+            distinct_students=Count("student_id", distinct=True),
+            minor=Count(
+                "id",
+                filter=Q(severity=DisciplinaryRecord.Severity.MINOR),
+            ),
             major=Count(
                 "id",
                 filter=Q(severity=DisciplinaryRecord.Severity.MAJOR),
@@ -3287,10 +4009,16 @@ def _conduct_normalized_report(
         )
     }
     rows = []
+    clean_conduct_rows = []
     for house in houses:
         incident = incident_counts.get(house.pk, {})
         student_count = student_counts[house.pk]
         incident_count = incident.get("count", 0)
+        offending_students = incident.get("distinct_students", 0)
+        clean_students = max(0, student_count - offending_students)
+        clean_rate = (
+            round(clean_students * 100 / student_count, 1) if student_count else 100.0
+        )
         rate = round(incident_count * 100 / student_count, 1) if student_count else 0
         rows.append(
             (
@@ -3302,7 +4030,18 @@ def _conduct_normalized_report(
                 incident.get("critical", 0),
             )
         )
+        clean_conduct_rows.append(
+            (
+                house.name,
+                student_count,
+                clean_students,
+                f"{clean_rate}%",
+                offending_students,
+                incident.get("minor", 0),
+            )
+        )
     rows.sort(key=lambda row: (-row[3], row[0].casefold()))
+    clean_conduct_rows.sort(key=lambda row: (row[0].casefold(),))
     total_incidents = sum(row[2] for row in rows)
     total_students = sum(row[1] for row in rows)
     overall_rate = (
@@ -3316,6 +4055,12 @@ def _conduct_normalized_report(
     rate_label = f"Per 100 {population_label.lower()}"
     return {
         "title": "Conduct Normalized by House Size",
+        "ges_purpose": (
+            "Inter-house behavioural index normalizing active disciplinary infractions "
+            "per 100 students and measuring each house's clean-conduct population "
+            "percentage for fair house governance comparison."
+        ),
+        "ges_audience": "Headmaster, Senior Housemaster & Housemasters",
         "headers": (
             "House",
             population_label,
@@ -3325,12 +4070,37 @@ def _conduct_normalized_report(
             "Critical",
         ),
         "rows": rows,
+        "verdict": {
+            "headline": (
+                f"{overall_rate} active incidents {rate_label.lower()} across {len(rows)} house(s)"
+                if rows
+                else "No houses configured in scope"
+            ),
+            "notes": [
+                f"Highest rate: {rows[0][0]} ({rows[0][3]})" if rows else "—",
+                f"Lowest rate: {rows[-1][0]} ({rows[-1][3]})" if rows else "—",
+            ],
+        },
         "summary": (
             ("Active incidents", total_incidents),
             (population_label, total_students),
             (rate_label, overall_rate),
             ("Highest rate", f"{rows[0][0]} ({rows[0][3]})" if rows else "—"),
             ("Lowest rate", f"{rows[-1][0]} ({rows[-1][3]})" if rows else "—"),
+        ),
+        "sections": (
+            {
+                "title": "House clean-conduct rate & offender concentration",
+                "headers": (
+                    "House",
+                    population_label,
+                    "Clean Record Students",
+                    "Clean Conduct Rate",
+                    "Students with Incidents",
+                    "Minor Infractions",
+                ),
+                "rows": clean_conduct_rows,
+            },
         ),
         "highlights": (
             f"The '{rate_label.lower()}' rate compares houses using the current student population in this scope.",
@@ -3394,7 +4164,7 @@ def _intervention_effectiveness_report(
             entry["active_times"].append(record["created_at"])
 
     rows = []
-    recurrence_rows = []
+    house_rehab = {}
     recurrence_count = 0
     for entry in student_records.values():
         durations = entry["durations"]
@@ -3417,10 +4187,36 @@ def _intervention_effectiveness_report(
             "Yes" if recurrent else "No",
         )
         rows.append(row)
+        bucket = house_rehab.setdefault(
+            entry["house"],
+            {
+                "students": 0,
+                "records": 0,
+                "corrected": 0,
+                "rehabilitated": 0,
+                "recurrent": 0,
+            },
+        )
+        bucket["students"] += 1
+        bucket["records"] += entry["total"]
+        bucket["corrected"] += entry["corrected"]
         if recurrent:
-            recurrence_rows.append(row)
+            bucket["recurrent"] += 1
+        elif entry["corrected"] > 0:
+            bucket["rehabilitated"] += 1
+
     rows.sort(key=lambda row: (-row[2], row[0].casefold()))
-    recurrence_rows.sort(key=lambda row: (-row[2], row[0].casefold()))
+    house_rehab_rows = [
+        (
+            h_name,
+            stats["students"],
+            stats["records"],
+            stats["corrected"],
+            stats["rehabilitated"],
+            stats["recurrent"],
+        )
+        for h_name, stats in sorted(house_rehab.items())
+    ]
     corrected_total = sum(row[3] for row in rows)
     active_total = sum(row[4] for row in rows)
     total_records = corrected_total + active_total
@@ -3438,8 +4234,25 @@ def _intervention_effectiveness_report(
     )
     return {
         "title": "Intervention / Correction Effectiveness",
+        "ges_purpose": (
+            "Guidance & Counselling rehabilitation and sanction effectiveness tracker "
+            "measuring disciplinary record correction turnaround and post-intervention "
+            "student recidivism."
+        ),
+        "ges_audience": "Guidance & Counselling Coordinator, Disciplinary Committee & Housemasters",
         "headers": headers,
         "rows": rows,
+        "verdict": {
+            "headline": (
+                f"{correction_rate}% record correction rate — {recurrence_count} student(s) re-offended after correction"
+                if total_records > 0
+                else "No disciplinary records in selected period"
+            ),
+            "notes": [
+                f"{corrected_total} corrected record(s), {active_total} active record(s)",
+                f"{recurrence_count} recurring student(s) post-correction",
+            ],
+        },
         "summary": (
             ("Students", len(rows)),
             ("Records", total_records),
@@ -3450,9 +4263,16 @@ def _intervention_effectiveness_report(
         ),
         "sections": (
             {
-                "title": "Students who re-offended after a correction",
-                "headers": headers,
-                "rows": recurrence_rows,
+                "title": "Rehabilitation & recidivism summary by house",
+                "headers": (
+                    "House",
+                    "Students with Records",
+                    "Total Records",
+                    "Corrected Records",
+                    "Rehabilitated (No Recurrence)",
+                    "Re-offended After Correction",
+                ),
+                "rows": house_rehab_rows,
             },
         ),
         "highlights": (
@@ -3502,6 +4322,12 @@ def get_configuration_audit(date_from=None, date_to=None):
     ]
     return {
         "title": "Configuration Audit Trail",
+        "ges_purpose": (
+            "Immutable institutional governance audit trail logging privileged "
+            "administrative changes to school identity, academic terms, SMS state, "
+            "and operational settings."
+        ),
+        "ges_audience": "Headmaster & School System Administrator",
         "headers": ("When", "Actor", "Event", "Description"),
         "rows": rows,
         "summary": (

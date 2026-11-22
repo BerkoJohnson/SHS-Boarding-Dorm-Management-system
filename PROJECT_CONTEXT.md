@@ -6,7 +6,15 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-20
+**Last updated:** 2026-11-22
+
+## GES Reports & Analytics De-Duplication & Operational Deepening (2026-11-22)
+
+- Every report in `core/services/reports.py` (`get_detailed_report`, `get_boarding_kpi_pack`, `get_boarding_demographics`, `get_sms_usage_summary`, `get_configuration_audit`) carries a unique `ges_purpose` and `ges_audience` rendered in `templates/core/reports/partials/report_results.html` and `templates/core/reports/print.html`.
+- Removed the 4 static global KPI cards (`Total Boarders`, `Avg. Attendance (7d)`, `Active Exeats`, `Term Infractions`) from the `report.summary` grid and the 2 unfiltered bottom conduct widgets from `templates/core/reports/dashboard.html` (and `_reports_context` in `core/views.py`) so each report displays strictly its own summary cards and filtered data.
+- Eliminated all duplicate sub-tables (`sections`) that repeated rows from `rows` (`overdue_register`, `room_register`, `gate_conflicts`, `movement_concerns`, `welfare_infirmary`, `intervention_effectiveness`, `approval_turnaround`), replacing each with a non-duplicating analytical breakdown (e.g., per-house breach summary, block bunk rollup with exact vacant bed slot numbers, conflict direction breakdown, guardian consent channel audit, SHS form-level leave mobility, integrated `SickBayVisit` admissions, and house clean-conduct/recidivism summaries).
+- Removed inline room sub-rows from `housing` (`Boarding Occupancy & Placement`) so room-level inventory lives exclusively in `room_register` (`Room Bed-Allocation & Vacancy Register`), while retaining `Awaiting room placement` and `Awaiting bed assignment` in `housing["summary"]`.
+- Verified with `manage.py check` (0 issues), `npm run build`, `npm run test:js` (40/40 passed), and 86 focused report tests across `core.test_advanced_reports`, `core.test_room_allocation`, `core.tests.HouseScopedAccessTests`, `core.test_actor_name_snapshots`, and `core.test_roll_call_session_void` (`Ran 86 tests in 198.051s — OK`).
 
 ## Repository
 

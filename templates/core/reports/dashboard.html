@@ -87,46 +87,44 @@
     </div>
   </section>
 
-  <!-- Operational Metrics & Report Summary Cards -->
+  <!-- Report Summary Cards (Strictly Scoped to Selected Report) -->
   <section aria-labelledby="report-summary-heading">
     <div class="mb-3">
       <h2 id="report-summary-heading" class="text-sm font-bold text-slate-900 dark:text-white">
         {% if report.summary %}{{ report.title }} summary{% else %}Operational metrics{% endif %}
       </h2>
       <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-        {% if report.summary %}
-          {% if user_house_scope %}{{ user_house_scope.name }}{% else %}School-wide{% endif %}
-          {% if report.point_in_time %} · Current occupancy snapshot
-          {% else %}
-            {% if selected_date_from %} · From {{ selected_date_from|date:"M d, Y" }}{% endif %}
-            {% if selected_date_to %} · To {{ selected_date_to|date:"M d, Y" }}{% endif %}
-            {% if selected_term %} · {{ selected_term }}{% endif %}
-          {% endif %}
+        {% if user_house_scope %}{{ user_house_scope.name }}{% else %}School-wide{% endif %}
+        {% if report.point_in_time %} · Current occupancy snapshot
         {% else %}
-          {% if user_house_scope %}{{ user_house_scope.name }}{% else %}School-wide{% endif %}
+          · Total Boarders: {{ metrics.total_boarders }}
+          {% if selected_date_from %} · From {{ selected_date_from|date:"M d, Y" }}{% endif %}
+          {% if selected_date_to %} · To {{ selected_date_to|date:"M d, Y" }}{% endif %}
+          {% if selected_term %} · {{ selected_term }}{% endif %}
         {% endif %}
       </p>
     </div>
+    {% if report.summary %}
     <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
       {% for label, value in report.summary %}
         <div class="flex min-w-0 items-center gap-2.5 rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-          {% if label == "Boarders" or label == "Placed boarders" %}
+          {% if label == "Boarders" or label == "Placed boarders" or label == "Students" or label == "Staff listed" %}
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-400">
               <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2m16-10a4 4 0 010 8m-9-8a4 4 0 100-8 4 4 0 000 8zm10 0V3m-3 3h6"/></svg>
             </span>
-          {% elif label == "Configured beds" or label == "Free beds" %}
+          {% elif label == "Configured beds" or label == "Free beds" or label == "Vacant beds" or label == "Rooms" %}
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-950/50 dark:text-sky-400">
               <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 21V5a2 2 0 012-2h14a2 2 0 012 2v16M3 8h18M7 12h.01M7 16h.01M12 12h.01M12 16h.01M17 12h.01M17 16h.01"/></svg>
             </span>
-          {% elif label == "Awaiting dorm placement" or label == "Incomplete sessions" or label == "Students not yet marked" or label == "Rooms not assigned" or label == "Beds not assigned" or label == "Unplaced boarders" %}
+          {% elif label == "Awaiting dorm placement" or label == "Incomplete sessions" or label == "Students not yet marked" or label == "Rooms not assigned" or label == "Beds not assigned" or label == "Unplaced boarders" or label == "Pending review" or label == "Open" %}
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400">
               <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 2m6-2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
             </span>
-          {% elif label == "Occupied capacity" or label == "Room occupancy" %}
+          {% elif label == "Occupied capacity" or label == "Room occupancy" or label == "Attendance overall" or label == "Completion" or label == "Correction rate" %}
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
               <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 3v18h18M18 17V9m-5 8V5m-5 12v-4"/></svg>
             </span>
-          {% elif label == "Over-capacity dormitories" or label == "Over-capacity rooms" or label == "Overdue" or label == "Critical" %}
+          {% elif label == "Over-capacity dormitories" or label == "Over-capacity rooms" or label == "Overdue" or label == "Critical" or label == "Currently overdue (still out)" %}
             <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400">
               <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
             </span>
@@ -141,54 +139,8 @@
           </div>
         </div>
       {% endfor %}
-
-      {% if not report.point_in_time %}
-        <div class="flex min-w-0 items-center gap-2.5 rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-400">
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-          </span>
-          <div class="min-w-0">
-            <p class="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Total Boarders</p>
-            <p class="mt-0.5 text-lg font-bold leading-5 text-slate-900 dark:text-white">{{ metrics.total_boarders }}</p>
-          </div>
-        </div>
-      {% endif %}
-
-      <div class="flex min-w-0 items-center gap-2.5 rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-        <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
-          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-        </span>
-        <div class="min-w-0">
-          <p class="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Avg. Attendance (7d)</p>
-          <p class="mt-0.5 text-lg font-bold leading-5 text-slate-900 dark:text-white">{{ metrics.avg_attendance }}%</p>
-        </div>
-      </div>
-
-      <div class="flex min-w-0 items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-        <div class="flex min-w-0 items-center gap-2.5">
-          <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/50 dark:text-amber-400">
-            <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"/></svg>
-          </span>
-          <div class="min-w-0">
-            <p class="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Active Exeats</p>
-            <p class="mt-0.5 text-lg font-bold leading-5 text-slate-900 dark:text-white">{{ metrics.active_exeats }}</p>
-          </div>
-        </div>
-        {% if metrics.overdue_exeats > 0 %}
-          <span class="shrink-0 rounded-full bg-rose-100 px-1.5 py-0.5 text-[9px] font-bold text-rose-700 dark:bg-rose-900/50 dark:text-rose-200">{{ metrics.overdue_exeats }} overdue</span>
-        {% endif %}
-      </div>
-
-      <div class="flex min-w-0 items-center gap-2.5 rounded-lg border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-700 dark:bg-slate-800">
-        <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/50 dark:text-rose-400">
-          <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
-        </span>
-        <div class="min-w-0">
-          <p class="truncate text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Term Infractions</p>
-          <p class="mt-0.5 text-lg font-bold leading-5 text-slate-900 dark:text-white">{{ metrics.total_infractions }}</p>
-        </div>
-      </div>
     </div>
+    {% endif %}
   </section>
 
   <!-- Detailed Report Results Container -->
@@ -212,61 +164,5 @@
       {% include "core/reports/partials/report_results.html" %}
     </div>
   </section>
-
-  <!-- Disciplinary Details (Shown only on conduct-related reports) -->
-  {% if is_conduct_report %}
-  <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-    <!-- Infractions by House -->
-    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden dark:border-slate-700 dark:bg-slate-800">
-      <div class="px-5 py-4 border-b border-slate-100 bg-slate-50 dark:border-slate-700 dark:bg-slate-900/60">
-        <h3 class="text-sm font-bold text-slate-800 dark:text-white">
-          {% if user_house_scope %}Infractions in {{ user_house_scope.name }} (This Term){% else %}Infractions by House (This Term){% endif %}
-        </h3>
-      </div>
-      <div class="p-5">
-        {% if metrics.house_breakdown %}
-          <div class="space-y-4">
-            {% for house in metrics.house_breakdown %}
-              <div>
-                <div class="flex justify-between text-xs mb-1">
-                  <span class="font-medium text-slate-700 dark:text-slate-300">{{ house.name }}</span>
-                  <span class="text-slate-500 dark:text-slate-400">{{ house.infraction_count }}</span>
-                </div>
-                <div class="w-full bg-slate-100 rounded-full h-2 dark:bg-slate-700">
-                  <div class="bg-rose-500 h-2 rounded-full" style="width: {% widthratio house.infraction_count metrics.house_breakdown.0.infraction_count 100 %}%"></div>
-                </div>
-              </div>
-            {% endfor %}
-          </div>
-        {% else %}
-          <div class="text-center text-slate-400 py-8 text-sm">No infractions recorded this term.</div>
-        {% endif %}
-      </div>
-    </div>
-
-    <!-- Recent Infractions List -->
-    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden dark:border-slate-700 dark:bg-slate-800">
-      <div class="px-5 py-4 border-b border-slate-100 bg-slate-50 flex items-center justify-between dark:border-slate-700 dark:bg-slate-900/60">
-        <h3 class="text-sm font-bold text-slate-800 dark:text-white">Recent Disciplinary Incidents</h3>
-        <a href="{% url 'core:conduct_list' %}" class="text-xs text-brand-600 hover:text-brand-700 font-medium dark:text-sky-400 dark:hover:text-sky-300">View All</a>
-      </div>
-      <div class="divide-y divide-slate-100 max-h-64 overflow-y-auto dark:divide-slate-700">
-        {% for infraction in recent_infractions %}
-          <div class="p-4 hover:bg-slate-50 transition dark:hover:bg-slate-700/40">
-            <div class="flex justify-between items-start">
-              <div>
-                <h4 class="text-sm font-semibold text-slate-800 dark:text-slate-200">{{ infraction.student.full_name }}</h4>
-                <p class="text-xs text-slate-500 dark:text-slate-400">{{ infraction.student.house.name }} · {{ infraction.offense }}</p>
-              </div>
-              <span class="text-[10px] text-slate-400">{{ infraction.created_at|timesince }} ago</span>
-            </div>
-          </div>
-        {% empty %}
-          <div class="text-center text-slate-400 py-8 text-sm">No recent incidents.</div>
-        {% endfor %}
-      </div>
-    </div>
-  </div>
-  {% endif %}
 </div>
 {% endblock %}

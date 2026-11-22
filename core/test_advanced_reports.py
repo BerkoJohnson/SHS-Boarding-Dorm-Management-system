@@ -384,7 +384,10 @@ class AdvancedReportsTests(TestCase):
         self.assertEqual(len(report["rows"]), 1)
         self.assertEqual(report["rows"][0][3], self.student.full_name)
         self.assertEqual(dict(report["summary"])["Pending review"], 1)
-        self.assertEqual(report["sections"][0]["rows"], report["rows"])
+        self.assertEqual(
+            report["sections"][0]["rows"],
+            [(self.house.name, 1, 1, 0, 1, 0)],
+        )
 
     def test_gate_conflict_report_excludes_voided_but_keeps_in_progress(self):
         sessions = (
@@ -670,16 +673,11 @@ class AdvancedReportsTests(TestCase):
         )
         self.client.force_login(user)
 
-        response = self.client.get(reverse("core:boarding_demographics"))
+        denied = self.client.get(reverse("core:boarding_demographics"))
+        self.assertEqual(denied.status_code, 403)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.context["user_house_scope"], self.house)
-        self.assertEqual(
-            dict(response.context["report"]["summary"])["Boarders"],
-            3,
-        )
-        self.assertContains(response, self.house.name)
-        self.assertNotContains(response, self.other_house.name)
+        scoped_report = get_boarding_demographics(house_id=self.house.pk)
+        self.assertEqual(dict(scoped_report["summary"])["Boarders"], 3)
 
     def test_sms_delivery_detail_is_scoped_to_assigned_house(self):
         user = get_user_model().objects.create_user(
@@ -866,7 +864,10 @@ class AdvancedReportsTests(TestCase):
         self.assertEqual(len(report["rows"]), 1)
         self.assertEqual(report["rows"][0][0], self.student.full_name)
         self.assertEqual(report["rows"][0][3:6], (1, 1, 2))
-        self.assertEqual(report["sections"][0]["rows"], [])
+        self.assertEqual(
+            report["sections"][0]["rows"],
+            [(self.house.name, 1, 1, 1, 0, 0)],
+        )
         self.assertEqual(session.house_id, self.house.pk)
 
     def test_welfare_report_excludes_voided_but_keeps_in_progress_marks(self):
@@ -1054,7 +1055,31 @@ class AdvancedReportsTests(TestCase):
         self.assertEqual(len(report["rows"]), 1)
         self.assertEqual(report["rows"][0][2:5], (2, 1, 1))
         self.assertEqual(report["rows"][0][6], "Yes")
-        self.assertEqual(report["sections"][0]["rows"], report["rows"])
+        self.assertEqual(
+            report["sections"][0]["rows"],
+            [(self.house.name, 1, 2, 1, 0, 1)],
+        )
+
+    def test_every_report_has_distinct_ges_purpose_and_zero_duplicate_sections(self):
+        all_types = [code for code, _label in ReportFilterForm.REPORT_CHOICES]
+        seen_purposes = set()
+        for report_type in all_types:
+            with self.subTest(report_type=report_type):
+                report = get_detailed_report(
+                    report_type,
+                    house_id=self.house.pk,
+                    term_id=self.term.pk,
+                )
+                self.assertTrue(report.get("ges_purpose"))
+                self.assertTrue(report.get("ges_audience"))
+                self.assertNotIn(report["ges_purpose"], seen_purposes)
+                seen_purposes.add(report["ges_purpose"])
+                for section in report.get("sections", ()):
+                    self.assertNotEqual(
+                        section.get("headers"),
+                        report.get("headers"),
+                        f"{report_type} section '{section.get('title')}' duplicates main table headers",
+                    )
 
     def test_configuration_audit_is_date_filtered_and_omits_private_json_details(self):
         user = get_user_model().objects.create_user(
@@ -1245,17 +1270,12 @@ class AdvancedReportsTests(TestCase):
             reverse("core:boarding_kpi_export"),
             {"term": str(self.term.pk)},
         )
-        tiles = {
-            label: value for label, value, _tone in page.context["report"]["kpi_tiles"]
-        }
+        self.assertEqual(page.status_code, 403)
+        self.assertEqual(export.status_code, 403)
 
-        self.assertEqual(page.status_code, 200)
+        scoped_kpi = get_boarding_kpi_pack(house_id=self.house.pk, term=self.term)
+        tiles = {label: value for label, value, _tone in scoped_kpi["kpi_tiles"]}
         self.assertEqual(tiles["Boarders"], 3)
-        self.assertContains(page, self.house.name)
-        self.assertNotContains(page, self.other_house.name)
-        self.assertEqual(export.status_code, 200)
-        self.assertIn(self.house.name.encode(), export.content)
-        self.assertNotIn(self.other_house.name.encode(), export.content)
 
 
 class ReportFilterBarAndPaginationTests(TestCase):

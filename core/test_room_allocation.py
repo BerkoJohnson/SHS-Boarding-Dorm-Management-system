@@ -308,12 +308,16 @@ class DormitoryRoomAllocationTests(TestCase):
     def test_housing_report_includes_room_occupancy_and_unassigned_count(self):
         self.create_student("REPORT-001", room=self.room)
 
-        report = get_detailed_report("housing")
+        housing_report = get_detailed_report("housing")
+        room_report = get_detailed_report("room_register")
 
-        self.assertIn(("Configured rooms", 2), report["summary"])
-        self.assertIn(("Boarders assigned to rooms", 1), report["summary"])
-        self.assertIn(("Awaiting room placement", 0), report["summary"])
-        self.assertTrue(any(row[2] == "Room 1" for row in report["rows"]))
+        self.assertIn(("Configured beds", 20), housing_report["summary"])
+        self.assertIn(("Placed boarders", 1), housing_report["summary"])
+        self.assertFalse(any(row[2] == "Room 1" for row in housing_report["rows"]))
+
+        self.assertIn(("Rooms", 2), room_report["summary"])
+        self.assertIn(("Boarders in rooms", 1), room_report["summary"])
+        self.assertTrue(any(row[2] == "Room 1" for row in room_report["rows"]))
 
     def test_housing_report_groups_beds_by_cohort_with_signed_vacancy(self):
         girls_block = Dormitory.objects.create(

@@ -7141,17 +7141,9 @@ def _reports_context(request, paginate=True):
     return {
         "report_categories": REPORT_CATEGORIES,
         "current_category_id": current_category_id,
-        "is_conduct_report": report_type in ("discipline", "conduct_normalized", "intervention_effectiveness"),
         "metrics": get_dashboard_metrics(
             house_id=house_scope.pk if house_scope is not None else None
         ),
-        "recent_infractions": DisciplinaryRecord.objects.select_related(
-            "student", "student__house"
-        )
-        .filter(
-            **({"student__house_id": house_scope.pk} if house_scope is not None else {})
-        )
-        .order_by("-created_at")[:10],
         "user_house_scope": house_scope,
         "report": report,
         "report_filters": report_filters,

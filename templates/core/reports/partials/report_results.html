@@ -9,6 +9,21 @@
         </ul>
       </div>
     {% endif %}
+    {% if report.ges_purpose %}
+      <div class="border-b border-slate-200 bg-slate-50/80 px-5 py-3 dark:border-slate-700 dark:bg-slate-900/50">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="inline-flex items-center gap-1.5 rounded-md bg-teal-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-teal-800 border border-teal-200 dark:bg-teal-950/50 dark:text-teal-300 dark:border-teal-800">
+            GES Institutional Purpose
+          </span>
+          {% if report.ges_audience %}
+            <span class="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+              Target Officers: <strong class="text-slate-900 dark:text-white">{{ report.ges_audience }}</strong>
+            </span>
+          {% endif %}
+        </div>
+        <p class="mt-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">{{ report.ges_purpose }}</p>
+      </div>
+    {% endif %}
     {% if report.highlights %}
       <ul class="space-y-1 border-b border-slate-200 px-5 py-3 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
         {% for note in report.highlights %}<li>• {{ note }}</li>{% endfor %}
@@ -103,27 +118,6 @@
                     <span class="inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold {% if row.tone == 'good' %}bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300{% elif row.tone == 'watch' %}bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300{% elif row.tone == 'bad' %}bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300{% else %}bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300{% endif %}">{{ row.state }}</span>
                   </td>
                 </tr>
-                {% if row.rooms %}
-                  <tr>
-                    <td colspan="7" class="bg-slate-50/60 px-2 py-0 dark:bg-slate-900/40">
-                      <details class="py-1">
-                        <summary class="cursor-pointer text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Room detail · {{ row.room_placed }} of {{ row.placed }} boarders have a room recorded
-                        </summary>
-                        <ul class="mb-2 mt-1 space-y-1">
-                          {% for room in row.rooms %}
-                            <li class="flex items-center gap-3 text-xs text-slate-600 dark:text-slate-300">
-                              <span class="w-40 truncate">{{ room.name }}</span>
-                              <span class="w-20 text-right tabular-nums">{{ room.placed }} / {{ room.capacity }}</span>
-                              <span class="w-14 text-right tabular-nums text-slate-500 dark:text-slate-400">{{ room.occupancy_display }}</span>
-                              <span class="text-slate-500 dark:text-slate-400">{{ room.state }}</span>
-                            </li>
-                          {% endfor %}
-                        </ul>
-                      </details>
-                    </td>
-                  </tr>
-                {% endif %}
               {% endfor %}
             {% empty %}
               <tr><td colspan="7" class="px-4 py-10 text-center text-slate-500 dark:text-slate-400">No dormitories configured.</td></tr>
