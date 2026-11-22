@@ -47,6 +47,10 @@ Do not use this as a second task plan or copy unrelated task details into it.
   a database constraint permits only one open visit per student.
 - The Sick Bay Register is managed by Medical and Admin roles. Keep visit notes on that
   restricted page; roll-call entries expose only the Infirmary status and its source.
+- Sick Bay student check-in uses a dark-navy modal dialog (`#sick-bay-checkin-dialog`) with
+  HTMX autocomplete (`/exeats/search-students/?mode=sick_bay`) and an Alpine.js snapshot
+  selection card. Medical and Admin staff query boarding students school-wide for sick bay
+  admissions without house-level restriction.
 - `core.services.roll_call.create_roll_call_session` premarks active, unreturned gate
   departures as On Exeat and open sick-bay visits as Infirmary. Approved-but-unused
   exeats remain eligible for ordinary attendance.

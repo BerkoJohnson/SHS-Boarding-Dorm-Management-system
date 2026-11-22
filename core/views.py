@@ -4237,7 +4237,6 @@ def _safe_next_url(request, fallback_url: str) -> str:
 
 @login_required
 @role_required(*EXEAT_ROLES, *GATE_ROLES)
-@tenant_feature_required("exeat_gate")
 def student_search_view(request):
     """
     HTMX live autocomplete endpoint for student lookup.
@@ -4246,14 +4245,35 @@ def student_search_view(request):
     same endpoint for a read-only lookup that exposes only basic school data and
     never creates or authorizes an exeat. Authorized gate/admin staff may also
     pass ``?mode=visitor`` to link a campus visitor to any active student.
+    Authorized medical/admin staff may pass ``?mode=sick_bay`` to check in any
+    boarding student into the sick bay.
     """
+    mode = request.GET.get("mode")
+    if mode != "sick_bay":
+        if not feature_enabled("exeat_gate"):
+            raise PermissionDenied(
+                "This tenant's subscription does not include exeat gate."
+            )
+
     query = request.GET.get("q", "").strip()
     profile = get_user_profile(request.user)
     is_gate_lookup = bool(profile and profile.role == StaffRole.GATE_OFFICER)
     is_visitor_lookup = (
-        request.GET.get("mode") == "visitor"
+        mode == "visitor"
         and _is_gate_visitor_authorized(request.user)
     )
+    is_sick_bay_lookup = (
+        mode == "sick_bay"
+        and (
+            request.user.is_superuser
+            or (profile and profile.role in (StaffRole.ADMIN, StaffRole.MEDICAL))
+        )
+    )
+    if mode == "sick_bay" and not is_sick_bay_lookup:
+        raise PermissionDenied(
+            "Only medical and administrative staff can perform sick-bay student lookups."
+        )
+
     students = []
     if len(query) >= 2:
         students_qs = (
@@ -4276,6 +4296,10 @@ def student_search_view(request):
         )
         if is_visitor_lookup or is_gate_lookup:
             students = students_qs[:8]
+        elif is_sick_bay_lookup:
+            students = students_qs.filter(
+                residency=Student.ResidencyStatus.BOARDING
+            )[:8]
         else:
             students_qs = students_qs.filter(
                 residency=Student.ResidencyStatus.BOARDING
@@ -4290,6 +4314,7 @@ def student_search_view(request):
             "query": query,
             "is_gate_lookup": is_gate_lookup,
             "is_visitor_lookup": is_visitor_lookup,
+            "is_sick_bay_lookup": is_sick_bay_lookup,
         },
     )
 
@@ -5701,11 +5726,22 @@ def sick_bay_visits_view(request):
             )
             return redirect("core:sick_bay_visits")
 
+    selected_student = None
+    if request.method == "POST":
+        student_id = request.POST.get("student")
+        if student_id:
+            selected_student = (
+                Student.objects.filter(pk=student_id)
+                .select_related("house", "dormitory", "class_group")
+                .first()
+            )
+
     visits = SickBayVisit.objects.select_related(
         "student", "checked_in_by", "checked_out_by"
     )
     context = {
         "form": form,
+        "selected_student": selected_student,
         "open_visits": visits.filter(checked_out_at__isnull=True).order_by(
             "checked_in_at"
         ),

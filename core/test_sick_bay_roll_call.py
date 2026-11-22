@@ -168,3 +168,52 @@ class SickBayRollCallTests(TestCase):
         response = self.client.get(reverse("core:sick_bay_visits"))
 
         self.assertRedirects(response, reverse("core:dashboard"))
+
+    def test_sick_bay_page_renders_modal_and_trigger(self):
+        self.client.force_login(self.medical)
+        response = self.client.get(reverse("core:sick_bay_visits"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-modal-open="sick-bay-checkin-dialog"')
+        self.assertContains(response, 'id="sick-bay-checkin-dialog"')
+        self.assertContains(
+            response,
+            f'hx-get="{reverse("core:student_search")}?mode=sick_bay"',
+        )
+
+    def test_sick_bay_student_search_allows_medical_staff(self):
+        self.client.force_login(self.medical)
+        response = self.client.get(
+            reverse("core:student_search"),
+            {"q": "Ama", "mode": "sick_bay"},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, self.student.full_name)
+        self.assertContains(response, self.student.admission_no)
+
+    def test_sick_bay_student_search_rejects_unauthorized_staff(self):
+        self.client.force_login(self.housemaster)
+        response = self.client.get(
+            reverse("core:student_search"),
+            {"q": "Ama", "mode": "sick_bay"},
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_open_visit_duplicate_auto_opens_modal(self):
+        self.client.force_login(self.medical)
+        self.client.post(
+            reverse("core:sick_bay_visits"),
+            {"student": str(self.student.pk)},
+        )
+
+        duplicate = self.client.post(
+            reverse("core:sick_bay_visits"),
+            {"student": str(self.student.pk)},
+        )
+
+        self.assertEqual(duplicate.status_code, 200)
+        self.assertContains(duplicate, "data-modal-auto-open")
+        self.assertEqual(duplicate.context["selected_student"], self.student)
+        self.assertContains(duplicate, "This student already has an open sick-bay visit.")
