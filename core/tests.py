@@ -3634,6 +3634,10 @@ class HouseScopedAccessTests(TestCase):
         )
 
         self.hm_user = User.objects.create_user(username='amber_hm', password='password123')
+        hm_profile = get_user_profile(self.hm_user)
+        hm_profile.role = StaffRole.HOUSEMASTER
+        hm_profile.save(update_fields=['role'])
+        hm_profile.roll_call_dormitories.add(self.dorm_a)
         self.hm_a = HouseMaster.objects.create(
             user=self.hm_user,
             full_name='Amber Housemaster',
@@ -3684,10 +3688,12 @@ class HouseScopedAccessTests(TestCase):
         self.session_a = create_roll_call_session(
             house=self.house_a,
             conducted_by=self.hm_a,
+            dormitory=self.dorm_a,
         )
         self.session_b = create_roll_call_session(
             house=self.house_b,
             conducted_by=self.hm_b,
+            dormitory=self.dorm_b,
         )
 
     def create_boarder(self, suffix, name, house, dormitory):

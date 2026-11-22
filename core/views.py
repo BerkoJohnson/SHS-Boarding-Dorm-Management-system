@@ -7244,11 +7244,11 @@ def scheduled_report_emails_view(request):
     if request.method == "POST":
         action = request.POST.get("action", "subscribe")
         if action == "deactivate":
-            subscription_id = parse_uuid_parameter(
-                request.POST.get("subscription_id"), "subscription"
-            )
-            if isinstance(subscription_id, HttpResponse):
-                return subscription_id
+            raw_subscription_id = request.POST.get("subscription_id")
+            try:
+                subscription_id = int(raw_subscription_id)
+            except (TypeError, ValueError):
+                return HttpResponseBadRequest("Invalid subscription ID.")
             subscription = get_object_or_404(
                 ScheduledReportEmail,
                 pk=subscription_id,

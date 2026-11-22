@@ -18,6 +18,7 @@ PERIODIC_JOBS = {
     "phase-out-shs3-students-after-academic-year": "phase_out_shs3_students",
     "send-daily-boarding-digest": "send_daily_boarding_digest",
     "backup-active-tenants": "backup_active_tenants",
+    "dispatch-queued-whatsapp-deliveries": "dispatch_queued_whatsapp_deliveries",
 }
 
 
