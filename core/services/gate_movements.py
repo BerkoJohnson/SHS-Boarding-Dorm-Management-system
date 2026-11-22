@@ -159,6 +159,12 @@ def record_gate_return(exeat, *, actor, recorded_by, at=None):
     if locked_exeat.status != Exeat.Status.APPROVED:
         raise ValueError("Only approved exeats can have gate return logged.")
 
+    if ExeatReconciliation.objects.filter(
+        exeat=locked_exeat,
+        outcome=ExeatReconciliation.Outcome.UNUSED,
+    ).exists():
+        raise ValueError("Cannot log return for a pass declared unused.")
+
     reconciliation = (
         ExeatReconciliation.objects.select_for_update()
         .filter(

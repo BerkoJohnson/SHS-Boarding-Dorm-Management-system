@@ -1,15 +1,20 @@
 from django.contrib.auth import get_user_model
+from django.template.loader import render_to_string
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from core.models import (
     Dormitory,
     Exeat,
     ExeatMovement,
+    ExeatReconciliation,
     House,
     HouseMaster,
     Programme,
+    StaffRole,
     Student,
+    get_user_profile,
 )
 from core.services.gate_movements import record_gate_departure, record_gate_return
 from core.testing import create_active_calendar
@@ -35,7 +40,7 @@ class GateMovementConcurrencyGuardTests(TestCase):
             house=house,
             dormitory=dormitory,
         )
-        approver = HouseMaster.objects.create(
+        self.approver = HouseMaster.objects.create(
             full_name="Gate Movement Approver",
             staff_id="GATE-SENIOR",
             phone_number="+233200000030",
@@ -50,7 +55,7 @@ class GateMovementConcurrencyGuardTests(TestCase):
             expected_departure=now - timezone.timedelta(minutes=5),
             expected_return=now + timezone.timedelta(hours=2),
             status=Exeat.Status.APPROVED,
-            approved_by=approver,
+            approved_by=self.approver,
         )
         user_model = get_user_model()
         self.first_actor = user_model.objects.create_user(username="gate-first")
@@ -110,3 +115,71 @@ class GateMovementConcurrencyGuardTests(TestCase):
         self.assertEqual(movement.actual_return, first_return_time)
         self.assertEqual(movement.return_recorded_by, "First Officer")
         self.assertEqual(movement.return_recorded_by_user, self.first_actor)
+
+    def test_record_gate_return_rejects_unused_pass(self):
+        ExeatReconciliation.objects.create(
+            exeat=self.exeat,
+            outcome=ExeatReconciliation.Outcome.UNUSED,
+            reason="Student did not travel",
+            reconciled_by=self.first_actor,
+        )
+        with self.assertRaisesMessage(
+            ValueError, "Cannot log return for a pass declared unused."
+        ):
+            record_gate_return(
+                self.exeat,
+                actor=self.first_actor,
+                recorded_by="First Officer",
+            )
+
+    def test_gate_return_views_reject_unused_pass(self):
+        ExeatReconciliation.objects.create(
+            exeat=self.exeat,
+            outcome=ExeatReconciliation.Outcome.UNUSED,
+            reason="Student did not travel",
+            reconciled_by=self.first_actor,
+        )
+        admin_user = get_user_model().objects.create_user(
+            username="admin_test", password="password123"
+        )
+        profile = get_user_profile(admin_user)
+        profile.role = StaffRole.ADMIN
+        profile.save(update_fields=["role"])
+
+        self.client.login(username="admin_test", password="password123")
+
+        # 1. exeat_action view
+        response = self.client.post(
+            reverse("core:exeat_action", args=[self.exeat.pk, "return"]),
+            follow=True,
+        )
+        messages = [str(m) for m in response.context["messages"]]
+        self.assertIn("Cannot log gate return for a pass declared unused.", messages)
+
+        # 2. gate_terminal_action view
+        response = self.client.post(
+            reverse("core:gate_terminal_action", args=[self.exeat.pk, "return"]),
+            follow=True,
+        )
+        messages = [str(m) for m in response.context["messages"]]
+        self.assertIn("Cannot log gate return for a pass declared unused.", messages)
+
+    def test_exeat_table_partial_does_not_render_log_gate_return_for_unused_pass(self):
+        ExeatReconciliation.objects.create(
+            exeat=self.exeat,
+            outcome=ExeatReconciliation.Outcome.UNUSED,
+            reason="Student did not travel",
+            reconciled_by=self.first_actor,
+        )
+        self.assertEqual(self.exeat.current_state, "Pass Unused")
+
+        content = render_to_string(
+            "core/exeats/partials/exeat_table.html",
+            {
+                "exeats": [self.exeat],
+                "can_log_gate": True,
+                "current_time": timezone.now(),
+            },
+        )
+        self.assertIn("Pass Unused", content)
+        self.assertNotIn("Log Gate Return", content)

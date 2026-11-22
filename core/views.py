@@ -4916,6 +4916,12 @@ def exeat_action_view(request, pk, action):
                     messages.error(
                         request, "Cannot record gate return for an unapproved exeat."
                     )
+                elif ExeatReconciliation.objects.filter(
+                    exeat=exeat, outcome=ExeatReconciliation.Outcome.UNUSED
+                ).exists():
+                    messages.error(
+                        request, "Cannot log gate return for a pass declared unused."
+                    )
                 else:
                     try:
                         movement_record, recorded = record_gate_return(
@@ -6664,6 +6670,10 @@ def gate_terminal_action_view(request, exeat_pk, action):
     elif action == "return":
         if exeat.status != Exeat.Status.APPROVED:
             messages.error(request, "Only approved exeats can have gate return logged.")
+        elif ExeatReconciliation.objects.filter(
+            exeat=exeat, outcome=ExeatReconciliation.Outcome.UNUSED
+        ).exists():
+            messages.error(request, "Cannot log gate return for a pass declared unused.")
         else:
             try:
                 movement_record, recorded = record_gate_return(

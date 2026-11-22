@@ -191,7 +191,11 @@
       <!-- Gate Action Execution Section -->
       <div class="mt-4 pt-3 border-t border-slate-200/80 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div class="text-xs text-slate-500 dark:text-slate-400">
-          {% if exeat.movement.actual_departure and not exeat.movement.actual_return %}
+          {% if exeat.reconciliation and exeat.reconciliation.outcome == 'unused' %}
+            <span>Pass declared unused. No gate movement permitted.</span>
+          {% elif exeat.reconciliation and exeat.reconciliation.actual_return %}
+            <span>Returned to campus at: <strong class="text-emerald-700 dark:text-emerald-400">{{ exeat.reconciliation.actual_return|date:"M d, H:i" }}</strong> (Reconciled)</span>
+          {% elif exeat.movement.actual_departure and not exeat.movement.actual_return %}
             <span>Exited campus at: <strong class="text-slate-800 dark:text-slate-100">{{ exeat.movement.actual_departure|date:"M d, H:i" }}</strong> (Recorded by {{ exeat.movement.departure_recorded_by|default:"Gate" }})</span>
           {% elif exeat.movement.actual_return %}
             <span>Returned to campus at: <strong class="text-emerald-700 dark:text-emerald-400">{{ exeat.movement.actual_return|date:"M d, H:i" }}</strong> (Completed by {{ exeat.movement.return_recorded_by|default:"Gate" }})</span>
@@ -212,7 +216,27 @@
               {% endif %}
             </span>
           {% elif exeat.status == 'Approved' and can_log_gate %}
-            {% if not exeat.movement.actual_departure %}
+            {% if exeat.reconciliation and exeat.reconciliation.outcome == 'unused' %}
+              <span class="px-2.5 py-1 bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 font-semibold rounded-lg text-xs">
+                Pass Unused
+              </span>
+            {% elif exeat.reconciliation and exeat.reconciliation.outcome == 'returned' %}
+              <span class="px-2.5 py-1 bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-400 font-semibold rounded-lg text-xs">
+                Pass Expired / Returned
+              </span>
+            {% elif exeat.reconciliation and exeat.reconciliation.outcome == 'student_out' and not exeat.reconciliation.actual_return %}
+              <!-- One Click Log Return -->
+              <form method="post" action="{% url 'core:gate_terminal_action' exeat.id 'return' %}">
+                {% csrf_token %}
+                <button type="submit" 
+                        class="inline-flex min-h-11 items-center justify-center gap-1.5 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg text-sm transition shadow-xs cursor-pointer">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1"/>
+                  </svg>
+                  <span>Log Return (Enter Campus)</span>
+                </button>
+              </form>
+            {% elif not exeat.reconciliation and not exeat.movement.actual_departure %}
               <!-- One Click Log Exit -->
               <form method="post" action="{% url 'core:gate_terminal_action' exeat.id 'departure' %}">
                 {% csrf_token %}
@@ -224,7 +248,7 @@
                   <span>Log Departure (Exit Gate)</span>
                 </button>
               </form>
-            {% elif not exeat.movement.actual_return %}
+            {% elif not exeat.reconciliation and not exeat.movement.actual_return %}
               <!-- One Click Log Return -->
               <form method="post" action="{% url 'core:gate_terminal_action' exeat.id 'return' %}">
                 {% csrf_token %}
