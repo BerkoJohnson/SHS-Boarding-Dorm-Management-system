@@ -6,7 +6,22 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-22
+**Last updated:** 2026-11-23
+
+## Performance Optimization Batch 6 (2026-11-23)
+
+- **Tenant & DB round-trip elimination (`schoolsystem/settings/base.py`, `core/auth_backends.py`, `core/models.py`):**
+  - Enabled `PGSCHEMAS_LIMIT_SET_CALLS=True` by default (env-overridable; set `False` ONLY behind PgBouncer transaction pooling), cutting per-query `SET search_path` overhead by 50% on direct local PostgreSQL / Neon direct endpoints. Made `CONN_MAX_AGE` (default `600`) and `CONN_HEALTH_CHECKS` (default `False`) env-configurable, and added Redis cache `socket_connect_timeout=2.0`, `socket_timeout=2.0`, and `retry_on_timeout=True`.
+  - Switched `AUTHENTICATION_BACKENDS` to `core.auth_backends.PrefetchStaffAuthBackend`, preloading `User` + `profile` + `housemaster` + `house` + `assigned_dormitory` in 1 query (`get_user_profile` reuses `user._state.fields_cache["profile"]`, and `_clear_user_cache()` evicts `"profile"` / `"housemaster"` on save/delete).
+  - Added transaction-safe `cache` caching and QuerySet/save/delete invalidation for `OperationalSettings.get_solo()` and `WhatsAppConfiguration.is_enabled()` (with schema guard running before Redis/DB on non-pilot tenants).
+  - Added 6 composite/partial indexes in `core/migrations/0080_performance_indexes_batch6.py` (`core_exeatrecon_currently_out`, `core_gateduty_user_active`, `core_smsdeliv_status_created`, `core_rcsess_status_date`, `core_rcnotif_user_read`, `core_rcentry_session_status`).
+- **View, service & blocking-I/O optimizations:**
+  - `core/services/whatsapp.py`: `_enqueue_delivery()` defers dispatch under `CELERY_TASK_ALWAYS_EAGER=True` when `BACKGROUND_JOBS_ENABLED=False` and `SMS_DEFER_DISPATCH_IN_EAGER_MODE=True` (cron `dispatch-queued-whatsapp-deliveries`).
+  - `core/api/views/telemetry.py`: `_dispatch_admin_email()` dispatches SMTP alerts in a daemon thread while remaining synchronous for `locmem`/`console`/`dummy`/`filebased` email backends.
+  - `core/services/reports.py` (`get_boarding_kpi_pack`), `core/services/gate_movements.py` (`local_date_range_bounds`, `get_gate_officer_personal_stats`), `core/context_processors.py`, `core/forms.py` (`DormitoryCapacityExceptionForm`), and `core/views.py` (dashboard, houses/rosters, `student_photo_view` `.only(...)` preserving `@never_cache`, conduct HTMX skip, exeat detail unchanged-policy guard, roll-call pagination reuse, sick-bay `select_related`, gate dashboard/security `aggregate()` + sargable date bounds, `_reports_context`, `boarding_kpi_view`, `configuration_hub_view` `#structure-panel-classgroups` HTMX early-return + shared choices binding eliminating N+1 `core_house` & cursors, and cached `pwa_manifest_view`).
+- **Verified SQL round-trips on local `atebubu_shs` (`atebubushs.localhost`, warm):**
+  - `/` (`kb`): **24 → 7** (`dan`: **6**; cold `kb`: **48 → 20**, `SET search_path`: `24 → 2`/`0`); `/configuration/`: **92 → 26** (`0` cursors, `0` N+1 `core_house`); `/reports/boarding-kpi/`: **57 → 10**; `/operations/gate/dashboard/` (`gate`): **48 → 9** (`kb`: **44 → 11**); `/operations/gate/` (`gate`): **38 → 9**; `/reports/?report=housing`: **33 → 9**; `/conduct/`: **30 → 10**; `/operations/roll-call/`: **30 → 10**; `/houses/<id>/roster/`: **26 → 9**; `/houses/`: **24 → 7**; `/students/`: **20 → 8**; `/exeats/`: **22 → 9**.
+- **Verification:** `manage.py check` (0 issues), `makemigrations --check --dry-run core` (no changes), isolated `tenancy.test_tenants tenancy.test_cache_performance tenancy.test_api_isolation tenancy.test_schema_isolation` (**41/41 OK** under `perf_b6_tenancy`), `core.test_performance_optimizations core.test_advanced_reports` (**76/76 OK** under `perf_b6_core`), `core.test_gate_operations` (**11/11 OK**; earlier 12-module run had 180/182 with a UTC-midnight fixture shift in `test_gate_operations` that passed on re-run and pre-existing `test_exeat_action_rejects_external_referer_redirects` in untouched `exeat_action_view`).
 
 ## GES Reports & Analytics De-Duplication & Operational Deepening (2026-11-22)
 

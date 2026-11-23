@@ -258,6 +258,7 @@ from .services.exeat_policy import ensure_required_confirmations, evaluate_exeat
 from .services.gate_movements import (
     get_gate_officer_personal_stats,
     get_student_last_exeat_summary,
+    local_date_range_bounds,
     log_gate_scan,
     record_gate_departure,
     record_gate_return,
@@ -478,7 +479,9 @@ def dashboard_view(request):
 
     now = timezone.now()
     house_scope = get_house_scope(request.user)
-    active_terms = AcademicTerm.objects.filter(is_current=True)
+    active_terms = AcademicTerm.objects.filter(is_current=True).select_related(
+        "academic_year"
+    )
 
     # 1. Core Boarding & Cohort Metrics
     students = active_students()
@@ -595,6 +598,7 @@ def dashboard_view(request):
         "student__dormitory",
         "student__class_group",
         "academic_term",
+        "academic_term__academic_year",
         "movement",
         "reconciliation",
         "approved_by",
@@ -1326,28 +1330,25 @@ def house_list_view(request):
         )
 
     boarders = active_boarders()
-    capacity_qs = Dormitory.objects.all()
     if house_scope is not None:
         boarders = boarders.filter(house_id=house_scope.pk)
-        unassigned_boarders = boarders.filter(
-            Q(dormitory__isnull=True) | ~Q(dormitory__house_id=F("house_id"))
-        ).count()
-        capacity_qs = capacity_qs.filter(house_id=house_scope.pk)
+        unassigned_q = Q(dormitory__isnull=True) | ~Q(
+            dormitory__house_id=F("house_id")
+        )
     else:
-        unassigned_boarders = boarders.filter(
+        unassigned_q = (
             Q(house__isnull=True)
             | Q(dormitory__isnull=True)
             | ~Q(dormitory__house_id=F("house_id"))
-        ).count()
-    total_boarders = boarders.count()
-    total_normal_capacity = capacity_qs.aggregate(total=Sum("capacity"))["total"] or 0
-    total_exception_capacity = sum(
-        exception.additional_capacity
-        for exception in active_exceptions.filter(
-            dormitory__in=capacity_qs.values("pk")
         )
+    boarder_totals = boarders.aggregate(
+        total_boarders=Count("id"),
+        unassigned_boarders=Count("id", filter=unassigned_q),
     )
-    total_capacity = total_normal_capacity + total_exception_capacity
+    total_boarders = boarder_totals["total_boarders"] or 0
+    unassigned_boarders = boarder_totals["unassigned_boarders"] or 0
+    total_normal_capacity = sum(house.normal_capacity for house in houses)
+    total_capacity = sum(house.capacity for house in houses)
     housed_boarders = max(total_boarders - unassigned_boarders, 0)
     overall_occupancy_rate = (
         round(housed_boarders / total_capacity * 100, 1) if total_capacity else 0
@@ -1504,7 +1505,7 @@ def _resolve_house_for_roster(request, house_pk=None):
                 if house_pk is not None:
                     raise Http404("House not found.")
             else:
-                house = House.objects.filter(pk=parsed_id).first()
+                house = next((item for item in all_houses if item.pk == parsed_id), None)
                 if house is None and house_pk is not None:
                     raise Http404("House not found.")
         if house is None:
@@ -1581,10 +1582,52 @@ def house_student_roster_view(request, house_pk=None):
     else:
         filter_values["form_level"] = ""
 
-    dormitories_qs = Dormitory.objects.filter(house=house).order_by("name")
-    rooms_qs = DormitoryRoom.objects.filter(dormitory__house=house).select_related(
-        "dormitory"
-    ).order_by("dormitory__name", "name")
+    dormitories_list = list(Dormitory.objects.filter(house=house).order_by("name"))
+    dormitories_by_id = {d.pk: d for d in dormitories_list}
+
+    # Build room occupancy summary once and reuse it for room filter options.
+    active_room_boarder = Q(
+        students__residency=Student.ResidencyStatus.BOARDING,
+        students__status__in=ACTIVE_ENROLLMENT_STATUSES,
+    )
+    house_rooms_summary = list(
+        DormitoryRoom.objects.filter(dormitory__house=house)
+        .select_related("dormitory")
+        .annotate(
+            occupied_count=Count("students", filter=active_room_boarder),
+            needs_bed_count=Count(
+                "students",
+                filter=active_room_boarder & Q(students__bed_number__isnull=True),
+            ),
+            form3_count=Count(
+                "students",
+                filter=active_room_boarder
+                & Q(students__class_group__name__istartswith="3"),
+            ),
+            form2_count=Count(
+                "students",
+                filter=active_room_boarder
+                & Q(students__class_group__name__istartswith="2"),
+            ),
+            form1_count=Count(
+                "students",
+                filter=active_room_boarder
+                & (
+                    Q(students__class_group__name__istartswith="1")
+                    | Q(students__class_group__isnull=True)
+                ),
+            ),
+        )
+        .order_by("dormitory__gender", "dormitory__name", "name")
+    )
+    for rm in house_rooms_summary:
+        rm.free_places = max(rm.capacity - rm.occupied_count, 0)
+    rooms_by_id = {rm.pk: rm for rm in house_rooms_summary}
+    rooms_sorted_by_dorm = sorted(
+        house_rooms_summary,
+        key=lambda rm: (rm.dormitory.name, rm.name),
+    )
+
     programmes_qs = (
         Programme.objects.filter(students__house=house)
         .distinct()
@@ -1596,14 +1639,33 @@ def house_student_roster_view(request, house_pk=None):
         .order_by("name")
     )
 
-    relation_filters = {
-        "dormitory": ("dormitory_id", dormitories_qs),
-        "room": ("room_id", rooms_qs),
-        "programme": ("programme_id", programmes_qs),
-        "class_group": ("class_group_id", class_groups_qs),
+    filter_options = {
+        "dormitory": dormitories_list,
+        "room": rooms_sorted_by_dorm,
+        "programme": programmes_qs,
+        "class_group": class_groups_qs,
     }
-    filter_options = {}
-    for name, (field_name, options) in relation_filters.items():
+    in_memory_filters = {
+        "dormitory": ("dormitory_id", dormitories_by_id),
+        "room": ("room_id", rooms_by_id),
+    }
+    for name, (field_name, lookup_map) in in_memory_filters.items():
+        selected_value = filter_values[name]
+        if selected_value:
+            try:
+                selected_id = uuid.UUID(selected_value)
+            except (ValueError, TypeError):
+                filter_values[name] = ""
+            else:
+                if selected_id in lookup_map:
+                    filtered_base = filtered_base.filter(**{field_name: selected_id})
+                else:
+                    filter_values[name] = ""
+
+    for name, (field_name, options) in (
+        ("programme", ("programme_id", programmes_qs)),
+        ("class_group", ("class_group_id", class_groups_qs)),
+    ):
         selected_value = filter_values[name]
         if selected_value:
             try:
@@ -1615,12 +1677,13 @@ def house_student_roster_view(request, house_pk=None):
                     filtered_base = filtered_base.filter(**{field_name: selected_id})
                 else:
                     filter_values[name] = ""
-        filter_options[name] = options
 
     if filter_values["dormitory"]:
-        filter_options["room"] = rooms_qs.filter(
-            dormitory_id=filter_values["dormitory"]
-        )
+        filter_options["room"] = [
+            rm
+            for rm in rooms_sorted_by_dorm
+            if str(rm.dormitory_id) == filter_values["dormitory"]
+        ]
 
     if query:
         if len(query) < 2:
@@ -1761,44 +1824,6 @@ def house_student_roster_view(request, house_pk=None):
             )
         )
     )
-
-    # Build room occupancy summary for quick bed allocation & room overview
-    active_room_boarder = Q(
-        students__residency=Student.ResidencyStatus.BOARDING,
-        students__status__in=ACTIVE_ENROLLMENT_STATUSES,
-    )
-    house_rooms_summary = list(
-        DormitoryRoom.objects.filter(dormitory__house=house)
-        .select_related("dormitory")
-        .annotate(
-            occupied_count=Count("students", filter=active_room_boarder),
-            needs_bed_count=Count(
-                "students",
-                filter=active_room_boarder & Q(students__bed_number__isnull=True),
-            ),
-            form3_count=Count(
-                "students",
-                filter=active_room_boarder
-                & Q(students__class_group__name__istartswith="3"),
-            ),
-            form2_count=Count(
-                "students",
-                filter=active_room_boarder
-                & Q(students__class_group__name__istartswith="2"),
-            ),
-            form1_count=Count(
-                "students",
-                filter=active_room_boarder
-                & (
-                    Q(students__class_group__name__istartswith="1")
-                    | Q(students__class_group__isnull=True)
-                ),
-            ),
-        )
-        .order_by("dormitory__gender", "dormitory__name", "name")
-    )
-    for rm in house_rooms_summary:
-        rm.free_places = max(rm.capacity - rm.occupied_count, 0)
 
     # Preserve filter query string for tabs
     tab_query_params = request.GET.copy()
@@ -3412,13 +3437,18 @@ def _student_photo_response(student, etag=None):
 @role_required(*STUDENT_RECORD_ROLES, StaffRole.GATE_OFFICER, StaffRole.TEACHER)
 def student_photo_view(request, student_pk):
     user_profile = get_user_profile(request.user)
+    photo_fields = ("id", "photo", "updated_at", "house_id")
     if user_profile and user_profile.role == StaffRole.GATE_OFFICER:
-        student = get_object_or_404(active_students(), pk=student_pk)
+        student = get_object_or_404(active_students().only(*photo_fields), pk=student_pk)
     elif user_profile and user_profile.role == StaffRole.TEACHER and not request.user.is_superuser:
-        student = get_object_or_404(teacher_students(request.user), pk=student_pk)
+        student = get_object_or_404(
+            teacher_students(request.user).only(*photo_fields), pk=student_pk
+        )
     else:
         student = get_object_or_404(
-            filter_queryset_by_house(request.user, Student.objects.all(), "house_id"),
+            filter_queryset_by_house(
+                request.user, Student.objects.only(*photo_fields), "house_id"
+            ),
             pk=student_pk,
         )
     if not student.photo:
@@ -3841,16 +3871,23 @@ def conduct_list_view(request):
         all_records = all_records.filter(academic_term=period_term)
     elif period_year is not None:
         all_records = all_records.filter(academic_term__academic_year=period_year)
-    total_incidents = all_records.count()
-    critical_count = all_records.filter(
-        severity=DisciplinaryRecord.Severity.CRITICAL
-    ).count()
-    major_count = all_records.filter(severity=DisciplinaryRecord.Severity.MAJOR).count()
-    minor_count = all_records.filter(severity=DisciplinaryRecord.Severity.MINOR).count()
+    stat_counts = all_records.aggregate(
+        total_incidents=Count("id"),
+        critical_count=Count(
+            "id", filter=Q(severity=DisciplinaryRecord.Severity.CRITICAL)
+        ),
+        major_count=Count(
+            "id", filter=Q(severity=DisciplinaryRecord.Severity.MAJOR)
+        ),
+        minor_count=Count(
+            "id", filter=Q(severity=DisciplinaryRecord.Severity.MINOR)
+        ),
+    )
+    total_incidents = stat_counts["total_incidents"] or 0
+    critical_count = stat_counts["critical_count"] or 0
+    major_count = stat_counts["major_count"] or 0
+    minor_count = stat_counts["minor_count"] or 0
 
-    houses = House.objects.all().order_by("display_order", "name")
-    if house_scope is not None:
-        houses = houses.filter(pk=house_scope.pk)
     active_filters_count = sum(1 for v in [severity, house_id, status, source] if v)
     if period_scope_active:
         active_filters_count += 1
@@ -3885,63 +3922,93 @@ def conduct_list_view(request):
         )
     )
 
-    # Check for pending unreviewed Teacher Incident Reports
-    profile = get_user_profile(request.user)
-    is_super = request.user.is_superuser
-    can_review_teacher_incidents = is_super or (profile and profile.role in ADMIN_ROLES) or (
-        house_scope is not None and profile and profile.role == StaffRole.HOUSEMASTER
-    )
-    pending_teacher_reports_count = 0
-    if can_review_teacher_incidents:
-        teacher_reports_qs = TeacherIncidentReport.objects.filter(
-            status=TeacherIncidentReport.Status.PENDING
-        )
-        if house_scope is not None:
-            teacher_reports_qs = teacher_reports_qs.filter(student__house_id=house_scope.pk)
-        pending_teacher_reports_count = teacher_reports_qs.count()
-
-    open_late_return_count = 0
-    if is_super or (profile and profile.role in (
-        StaffRole.ADMIN,
-        StaffRole.SENIOR_HOUSEMASTER,
-        StaffRole.HOUSEMASTER,
-    )):
-        open_late_return_qs = LateReturnIncident.objects.filter(
-            status__in=(
-                LateReturnIncident.Status.OPEN,
-                LateReturnIncident.Status.INVESTIGATING,
-            )
-        )
-        open_late_return_qs = filter_queryset_by_house(
-            request.user,
-            open_late_return_qs,
-            "student__house_id",
-        )
-        open_late_return_count = open_late_return_qs.count()
-
-    open_dispute_count = 0
-    if is_super or (profile and profile.role in (
-        StaffRole.ADMIN,
-        StaffRole.SENIOR_HOUSEMASTER,
-        StaffRole.HOUSEMASTER,
-        StaffRole.HOUSE_TUTOR,
-    )):
-        open_dispute_qs = DisputeCase.objects.filter(
-            status__in=(DisputeCase.Status.OPEN, DisputeCase.Status.UNDER_REVIEW)
-        )
-        open_dispute_qs = filter_queryset_by_house(
-            request.user,
-            open_dispute_qs,
-            "student__house_id",
-        )
-        open_dispute_count = open_dispute_qs.count()
-
     records_page, pagination_query = paginate_queryset(records_qs, request)
 
-    # Disciplinary codes for in-page modal
-    disciplinary_codes = DisciplinaryCode.objects.filter(is_active=True).order_by(
-        "severity", "name"
-    )
+    is_htmx_partial = bool(request.htmx) and not getattr(request.htmx, "boosted", False)
+    if is_htmx_partial:
+        houses = []
+        academic_years = []
+        academic_terms = []
+        disciplinary_codes = []
+        pending_teacher_reports_count = 0
+        open_late_return_count = 0
+        open_dispute_count = 0
+    else:
+        houses = House.objects.all().order_by("display_order", "name")
+        if house_scope is not None:
+            houses = houses.filter(pk=house_scope.pk)
+
+        # Check for pending unreviewed Teacher Incident Reports
+        profile = get_user_profile(request.user)
+        is_super = request.user.is_superuser
+        can_review_teacher_incidents = (
+            is_super
+            or (profile and profile.role in ADMIN_ROLES)
+            or (house_scope is not None and profile and profile.role == StaffRole.HOUSEMASTER)
+        )
+        pending_teacher_reports_count = 0
+        if can_review_teacher_incidents:
+            teacher_reports_qs = TeacherIncidentReport.objects.filter(
+                status=TeacherIncidentReport.Status.PENDING
+            )
+            if house_scope is not None:
+                teacher_reports_qs = teacher_reports_qs.filter(
+                    student__house_id=house_scope.pk
+                )
+            pending_teacher_reports_count = teacher_reports_qs.count()
+
+        open_late_return_count = 0
+        if is_super or (
+            profile
+            and profile.role
+            in (
+                StaffRole.ADMIN,
+                StaffRole.SENIOR_HOUSEMASTER,
+                StaffRole.HOUSEMASTER,
+            )
+        ):
+            open_late_return_qs = LateReturnIncident.objects.filter(
+                status__in=(
+                    LateReturnIncident.Status.OPEN,
+                    LateReturnIncident.Status.INVESTIGATING,
+                )
+            )
+            open_late_return_qs = filter_queryset_by_house(
+                request.user,
+                open_late_return_qs,
+                "student__house_id",
+            )
+            open_late_return_count = open_late_return_qs.count()
+
+        open_dispute_count = 0
+        if is_super or (
+            profile
+            and profile.role
+            in (
+                StaffRole.ADMIN,
+                StaffRole.SENIOR_HOUSEMASTER,
+                StaffRole.HOUSEMASTER,
+                StaffRole.HOUSE_TUTOR,
+            )
+        ):
+            open_dispute_qs = DisputeCase.objects.filter(
+                status__in=(DisputeCase.Status.OPEN, DisputeCase.Status.UNDER_REVIEW)
+            )
+            open_dispute_qs = filter_queryset_by_house(
+                request.user,
+                open_dispute_qs,
+                "student__house_id",
+            )
+            open_dispute_count = open_dispute_qs.count()
+
+        academic_years = AcademicYear.objects.order_by("-start_date")
+        academic_terms = AcademicTerm.objects.select_related("academic_year").order_by(
+            "-start_date"
+        )
+        # Disciplinary codes for in-page modal
+        disciplinary_codes = DisciplinaryCode.objects.filter(is_active=True).order_by(
+            "severity", "name"
+        )
 
     context = {
         "records": records_page,
@@ -3960,10 +4027,8 @@ def conduct_list_view(request):
         "selected_house": house_id,
         "active_filters_count": active_filters_count,
         "query": query,
-        "academic_years": AcademicYear.objects.order_by("-start_date"),
-        "academic_terms": AcademicTerm.objects.select_related("academic_year").order_by(
-            "-start_date"
-        ),
+        "academic_years": academic_years,
+        "academic_terms": academic_terms,
         "current_term": current_term,
         "period_kind": period_kind,
         "period_term_id": period_term.pk if period_term else None,
@@ -4527,8 +4592,9 @@ def exeat_detail_view(request, pk):
     )
     ensure_required_confirmations(exeat)
     policy = evaluate_exeat_policy(exeat)
-    exeat.policy_evaluation = policy
-    Exeat.objects.filter(pk=exeat.pk).update(policy_evaluation=policy)
+    if policy != exeat.policy_evaluation:
+        exeat.policy_evaluation = policy
+        Exeat.objects.filter(pk=exeat.pk).update(policy_evaluation=policy)
 
     latest_requested_sms = (
         exeat.sms_deliveries.filter(event_type=SMSDelivery.EventType.REQUESTED)
@@ -5568,12 +5634,12 @@ def roll_call_sessions_view(request):
         pending_follow_ups_qs = pending_follow_ups_qs.filter(
             entry__session__house_id=selected_house_id
         )
-    pending_follow_up_count = pending_follow_ups_qs.count()
     pending_follow_ups_page, pending_follow_up_pagination_query = paginate_queryset(
         pending_follow_ups_qs,
         request,
         page_parameter="follow_up_page",
     )
+    pending_follow_up_count = pending_follow_ups_page.paginator.count
 
     recent_sessions = list(sessions_qs[:15])
     selected_session_id = request.GET.get("session_id")
@@ -5597,9 +5663,18 @@ def roll_call_sessions_view(request):
             .first()
         )
     elif recent_sessions:
-        in_progress = sessions_qs.filter(
-            status=RollCallSession.Status.IN_PROGRESS
-        ).first()
+        in_progress = next(
+            (
+                s
+                for s in recent_sessions
+                if s.status == RollCallSession.Status.IN_PROGRESS
+            ),
+            None,
+        )
+        if in_progress is None and len(recent_sessions) == 15:
+            in_progress = sessions_qs.filter(
+                status=RollCallSession.Status.IN_PROGRESS
+            ).first()
         current_session = in_progress or recent_sessions[0]
 
     if current_session:
@@ -5664,6 +5739,10 @@ def roll_call_sessions_view(request):
             .distinct()
             .count()
             if current_session
+            and (
+                pending_follow_up_count > 0
+                or current_session.status == RollCallSession.Status.VOIDED
+            )
             else 0
         ),
         "pending_follow_ups": pending_follow_ups_page,
@@ -5737,7 +5816,12 @@ def sick_bay_visits_view(request):
             )
 
     visits = SickBayVisit.objects.select_related(
-        "student", "checked_in_by", "checked_out_by"
+        "student",
+        "student__house",
+        "student__dormitory",
+        "student__class_group",
+        "checked_in_by",
+        "checked_out_by",
     )
     context = {
         "form": form,
@@ -5789,15 +5873,19 @@ def gate_dashboard_view(request):
         active_duty.gate_name if active_duty else "Main Gate (School Compound)"
     )
 
-    academic_years = AcademicYear.objects.all().order_by("-start_date")
+    academic_years = list(AcademicYear.objects.all().order_by("-start_date"))
     selected_year_id = request.GET.get("academic_year", "").strip()
     selected_academic_year = None
     if selected_year_id:
-        selected_academic_year = AcademicYear.objects.filter(pk=selected_year_id).first()
+        selected_academic_year = next(
+            (y for y in academic_years if str(y.pk) == selected_year_id),
+            None,
+        )
     if not selected_academic_year:
-        selected_academic_year = AcademicYear.objects.filter(is_current=True).first()
-        if not selected_academic_year and academic_years.exists():
-            selected_academic_year = academic_years.first()
+        selected_academic_year = next(
+            (y for y in academic_years if y.is_current),
+            academic_years[0] if academic_years else None,
+        )
 
     active_departures = (
         ExeatMovement.objects.filter(
@@ -5834,35 +5922,46 @@ def gate_dashboard_view(request):
         boarders = boarders.filter(house_id=house_scope.pk)
     total_boarders = boarders.count()
 
-    currently_out_count = active_departures.count() + active_reconciliations.count()
-    overdue_count = (
-        active_departures.filter(exeat__expected_return__lte=now).count()
-        + active_reconciliations.filter(exeat__expected_return__lte=now).count()
+    dep_stats = active_departures.aggregate(
+        total=Count("id"),
+        overdue=Count("id", filter=Q(exeat__expected_return__lte=now)),
     )
+    recon_stats = active_reconciliations.aggregate(
+        total=Count("id"),
+        overdue=Count("id", filter=Q(exeat__expected_return__lte=now)),
+    )
+    currently_out_count = (dep_stats["total"] or 0) + (recon_stats["total"] or 0)
+    overdue_count = (dep_stats["overdue"] or 0) + (recon_stats["overdue"] or 0)
     in_campus_count = max(0, total_boarders - currently_out_count)
 
-    movement_rows = active_departures.order_by().values(
-        "exeat_id",
-        "actual_departure",
-        student_name=F("exeat__student__full_name"),
-        student_admission=F("exeat__student__admission_no"),
-        student_house=F("exeat__student__house__name"),
-        exeat_number=F("exeat__exeat_number"),
-        expected_return=F("exeat__expected_return"),
-        reconciled=Value(False, output_field=BooleanField()),
-    )
-    reconciliation_rows = active_reconciliations.order_by().values(
-        "exeat_id",
-        "actual_departure",
-        student_name=F("exeat__student__full_name"),
-        student_admission=F("exeat__student__admission_no"),
-        student_house=F("exeat__student__house__name"),
-        exeat_number=F("exeat__exeat_number"),
-        expected_return=F("exeat__expected_return"),
-        reconciled=Value(True, output_field=BooleanField()),
-    )
+    if currently_out_count > 0:
+        movement_rows = active_departures.order_by().values(
+            "exeat_id",
+            "actual_departure",
+            student_name=F("exeat__student__full_name"),
+            student_admission=F("exeat__student__admission_no"),
+            student_house=F("exeat__student__house__name"),
+            exeat_number=F("exeat__exeat_number"),
+            expected_return=F("exeat__expected_return"),
+            reconciled=Value(False, output_field=BooleanField()),
+        )
+        reconciliation_rows = active_reconciliations.order_by().values(
+            "exeat_id",
+            "actual_departure",
+            student_name=F("exeat__student__full_name"),
+            student_admission=F("exeat__student__admission_no"),
+            student_house=F("exeat__student__house__name"),
+            exeat_number=F("exeat__exeat_number"),
+            expected_return=F("exeat__expected_return"),
+            reconciled=Value(True, output_field=BooleanField()),
+        )
+        active_out_source = movement_rows.union(reconciliation_rows).order_by(
+            "actual_departure"
+        )
+    else:
+        active_out_source = []
     active_out_page, active_out_query = paginate_queryset(
-        movement_rows.union(reconciliation_rows).order_by("actual_departure"),
+        active_out_source,
         request,
         page_parameter="out_page",
     )
@@ -5880,35 +5979,46 @@ def gate_dashboard_view(request):
         awaiting_departures = awaiting_departures.filter(
             student__house_id=house_scope.pk
         )
-    awaiting_departure_count = awaiting_departures.count()
     gate_departure_window_open = in_allowed_exeat_window(now)
-    ready_for_exit = awaiting_departures.filter(
-        expected_departure__lte=now,
-        expected_return__gt=now,
-    )
+    ready_filter = Q(expected_departure__lte=now, expected_return__gt=now)
     if not gate_departure_window_open:
-        ready_for_exit = ready_for_exit.filter(is_emergency_override=True)
-    ready_for_exit_count = ready_for_exit.count()
+        ready_filter &= Q(is_emergency_override=True)
+    awaiting_stats = awaiting_departures.aggregate(
+        total=Count("id"),
+        ready=Count("id", filter=ready_filter),
+    )
+    awaiting_departure_count = awaiting_stats["total"] or 0
+    ready_for_exit_count = awaiting_stats["ready"] or 0
     awaiting_departures_page, awaiting_departures_query = paginate_queryset(
-        awaiting_departures, request, page_parameter="awaiting_page"
+        awaiting_departures if awaiting_departure_count > 0 else [],
+        request,
+        page_parameter="awaiting_page",
     )
 
     officer_name = request.user.get_full_name() or request.user.username
-    today_date = now.date()
-    today_departures = ExeatMovement.objects.filter(
-        Q(departure_recorded_by_user=request.user) | Q(departure_recorded_by=officer_name),
-        actual_departure__date=today_date,
-    ).count()
-    today_returns = ExeatMovement.objects.filter(
-        Q(return_recorded_by_user=request.user) | Q(return_recorded_by=officer_name),
-        actual_return__date=today_date,
-    ).count()
+    today_start, today_end = local_date_range_bounds(timezone.localdate(now))
+    today_dep_q = (
+        Q(departure_recorded_by_user=request.user)
+        | Q(departure_recorded_by=officer_name)
+    ) & Q(actual_departure__gte=today_start, actual_departure__lt=today_end)
+    today_ret_q = (
+        Q(return_recorded_by_user=request.user)
+        | Q(return_recorded_by=officer_name)
+    ) & Q(actual_return__gte=today_start, actual_return__lt=today_end)
+    today_stats = ExeatMovement.objects.filter(today_dep_q | today_ret_q).aggregate(
+        departures=Count("id", filter=today_dep_q),
+        returns=Count("id", filter=today_ret_q),
+    )
+    today_departures = today_stats["departures"] or 0
+    today_returns = today_stats["returns"] or 0
 
     personal_stats = get_gate_officer_personal_stats(
         request.user, selected_academic_year
     )
     personal_movements_page, personal_movements_query = paginate_queryset(
-        personal_stats["movements"], request, page_parameter="movement_page"
+        personal_stats["movements"] if personal_stats["total_movements"] > 0 else [],
+        request,
+        page_parameter="movement_page",
     )
 
     context = {
@@ -6002,30 +6112,41 @@ def gate_security_view(request):
         boarders = boarders.filter(house_id=house_scope.pk)
     total_boarders = boarders.count()
 
-    currently_out_count = active_departures.count() + active_reconciliations.count()
-    overdue_count = (
-        active_departures.filter(exeat__expected_return__lte=now).count()
-        + active_reconciliations.filter(exeat__expected_return__lte=now).count()
+    dep_stats = active_departures.aggregate(
+        total=Count("id"),
+        overdue=Count("id", filter=Q(exeat__expected_return__lte=now)),
     )
+    recon_stats = active_reconciliations.aggregate(
+        total=Count("id"),
+        overdue=Count("id", filter=Q(exeat__expected_return__lte=now)),
+    )
+    currently_out_count = (dep_stats["total"] or 0) + (recon_stats["total"] or 0)
+    overdue_count = (dep_stats["overdue"] or 0) + (recon_stats["overdue"] or 0)
 
-    movement_rows = active_departures.order_by().values(
-        "exeat_id",
-        "actual_departure",
-        student_name=F("exeat__student__full_name"),
-        exeat_number=F("exeat__exeat_number"),
-        expected_return=F("exeat__expected_return"),
-        reconciled=Value(False, output_field=BooleanField()),
-    )
-    reconciliation_rows = active_reconciliations.order_by().values(
-        "exeat_id",
-        "actual_departure",
-        student_name=F("exeat__student__full_name"),
-        exeat_number=F("exeat__exeat_number"),
-        expected_return=F("exeat__expected_return"),
-        reconciled=Value(True, output_field=BooleanField()),
-    )
+    if currently_out_count > 0:
+        movement_rows = active_departures.order_by().values(
+            "exeat_id",
+            "actual_departure",
+            student_name=F("exeat__student__full_name"),
+            exeat_number=F("exeat__exeat_number"),
+            expected_return=F("exeat__expected_return"),
+            reconciled=Value(False, output_field=BooleanField()),
+        )
+        reconciliation_rows = active_reconciliations.order_by().values(
+            "exeat_id",
+            "actual_departure",
+            student_name=F("exeat__student__full_name"),
+            exeat_number=F("exeat__exeat_number"),
+            expected_return=F("exeat__expected_return"),
+            reconciled=Value(True, output_field=BooleanField()),
+        )
+        active_out_source = movement_rows.union(reconciliation_rows).order_by(
+            "actual_departure"
+        )
+    else:
+        active_out_source = []
     active_out_page, active_out_query = paginate_queryset(
-        movement_rows.union(reconciliation_rows).order_by("actual_departure"),
+        active_out_source,
         request,
         page_parameter="out_page",
     )
@@ -6037,14 +6158,12 @@ def gate_security_view(request):
     academic_year_returns = 0
     gate_operations_are_personal = False
     if current_academic_year:
-        academic_year_range = (
+        year_start, year_end = local_date_range_bounds(
             current_academic_year.start_date,
             current_academic_year.end_date,
         )
-        academic_year_movements = ExeatMovement.objects.filter(
-            Q(actual_departure__date__range=academic_year_range)
-            | Q(actual_return__date__range=academic_year_range)
-        )
+        dep_range_q = Q(actual_departure__gte=year_start, actual_departure__lt=year_end)
+        ret_range_q = Q(actual_return__gte=year_start, actual_return__lt=year_end)
         profile = get_user_profile(request.user)
         if (
             profile
@@ -6059,41 +6178,32 @@ def gate_security_view(request):
             return_actor = Q(return_recorded_by_user=request.user) | Q(
                 return_recorded_by=officer_name
             )
-            academic_year_departures = ExeatMovement.objects.filter(
-                departure_actor,
-                actual_departure__date__range=academic_year_range,
-            ).count()
-            academic_year_returns = ExeatMovement.objects.filter(
-                return_actor,
-                actual_return__date__range=academic_year_range,
-            ).count()
-            academic_year_movements = ExeatMovement.objects.filter(
-                Q(
-                    departure_actor,
-                    actual_departure__date__range=academic_year_range,
-                )
-                | Q(
-                    return_actor,
-                    actual_return__date__range=academic_year_range,
-                )
-            )
+            dep_filter = departure_actor & dep_range_q
+            ret_filter = return_actor & ret_range_q
         else:
-            academic_year_departures = ExeatMovement.objects.filter(
-                actual_departure__date__range=academic_year_range
-            ).count()
-            academic_year_returns = ExeatMovement.objects.filter(
-                actual_return__date__range=academic_year_range
-            ).count()
+            dep_filter = dep_range_q
+            ret_filter = ret_range_q
 
-    recent_movements = (
-        academic_year_movements.filter(actual_departure__isnull=False)
-        .select_related("exeat", "exeat__student", "exeat__student__house")
-        .order_by("-updated_at")
-    )
-    if house_scope is not None:
-        recent_movements = recent_movements.filter(
-            exeat__student__house_id=house_scope.pk
+        academic_year_movements = ExeatMovement.objects.filter(dep_filter | ret_filter)
+        year_counts = academic_year_movements.aggregate(
+            departures=Count("id", filter=dep_filter),
+            returns=Count("id", filter=ret_filter),
         )
+        academic_year_departures = year_counts["departures"] or 0
+        academic_year_returns = year_counts["returns"] or 0
+
+    if academic_year_departures or academic_year_returns:
+        recent_movements = (
+            academic_year_movements.filter(actual_departure__isnull=False)
+            .select_related("exeat", "exeat__student", "exeat__student__house")
+            .order_by("-updated_at")
+        )
+        if house_scope is not None:
+            recent_movements = recent_movements.filter(
+                exeat__student__house_id=house_scope.pk
+            )
+    else:
+        recent_movements = []
     recent_movements_page, recent_movements_query = paginate_queryset(
         recent_movements, request, page_parameter="movement_page"
     )
@@ -6112,17 +6222,20 @@ def gate_security_view(request):
         awaiting_departures = awaiting_departures.filter(
             student__house_id=house_scope.pk
         )
-    awaiting_departure_count = awaiting_departures.count()
     gate_departure_window_open = in_allowed_exeat_window(now)
-    ready_for_exit = awaiting_departures.filter(
-        expected_departure__lte=now,
-        expected_return__gt=now,
-    )
+    ready_filter = Q(expected_departure__lte=now, expected_return__gt=now)
     if not gate_departure_window_open:
-        ready_for_exit = ready_for_exit.filter(is_emergency_override=True)
-    ready_for_exit_count = ready_for_exit.count()
+        ready_filter &= Q(is_emergency_override=True)
+    awaiting_stats = awaiting_departures.aggregate(
+        total=Count("id"),
+        ready=Count("id", filter=ready_filter),
+    )
+    awaiting_departure_count = awaiting_stats["total"] or 0
+    ready_for_exit_count = awaiting_stats["ready"] or 0
     awaiting_departures_page, awaiting_departures_query = paginate_queryset(
-        awaiting_departures, request, page_parameter="awaiting_page"
+        awaiting_departures if awaiting_departure_count > 0 else [],
+        request,
+        page_parameter="awaiting_page",
     )
 
     context = {
@@ -7061,7 +7174,7 @@ def reports_print_view(request):
 
 
 def _reports_context(request, paginate=True):
-    from core.services.reports import get_dashboard_metrics, get_detailed_report
+    from core.services.reports import get_detailed_report
 
     house_scope = get_house_scope(request.user)
     filter_data = request.GET.copy()
@@ -7184,12 +7297,31 @@ def _reports_context(request, paginate=True):
         "housing",
     )
 
+    if not paginate or request.htmx:
+        metrics = {"current_term": None, "total_boarders": 0}
+    else:
+        current_term = (
+            AcademicTerm.objects.filter(is_current=True)
+            .select_related("academic_year")
+            .first()
+        )
+        total_boarders = 0
+        if not report.get("point_in_time"):
+            boarders_qs = Student.objects.filter(
+                residency=Student.ResidencyStatus.BOARDING,
+            ).exclude(status=Student.EnrollmentStatus.COMPLETED)
+            if house_scope is not None:
+                boarders_qs = boarders_qs.filter(house_id=house_scope.pk)
+            total_boarders = boarders_qs.count()
+        metrics = {
+            "current_term": current_term,
+            "total_boarders": total_boarders,
+        }
+
     return {
         "report_categories": REPORT_CATEGORIES,
         "current_category_id": current_category_id,
-        "metrics": get_dashboard_metrics(
-            house_id=house_scope.pk if house_scope is not None else None
-        ),
+        "metrics": metrics,
         "user_house_scope": house_scope,
         "report": report,
         "report_filters": report_filters,
@@ -7390,8 +7522,11 @@ def boarding_kpi_view(request):
     filter_data = request.GET.copy()
     filter_data.pop("print", None)
     _drop_pagination_params(filter_data)
+    all_terms = list(
+        AcademicTerm.objects.select_related("academic_year").order_by("-start_date")
+    )
     if not filter_data and (
-        current_term := AcademicTerm.objects.filter(is_current=True).first()
+        current_term := next((t for t in all_terms if t.is_current), None)
     ):
         filter_data["term"] = str(current_term.pk)
 
@@ -7399,6 +7534,14 @@ def boarding_kpi_view(request):
     report_filters_valid = report_filters.is_valid()
     cleaned_data = report_filters.cleaned_data
     term = cleaned_data.get("term") if report_filters_valid else None
+    term_field = report_filters.fields["term"]
+    term_choices = []
+    if term_field.empty_label is not None:
+        term_choices.append(("", term_field.empty_label))
+    term_choices.extend(
+        (str(t.pk), term_field.label_from_instance(t)) for t in all_terms
+    )
+    term_field.choices = term_choices
     report = (
         get_boarding_kpi_pack(
             house_id=house_scope.pk if house_scope is not None else None,
@@ -7982,6 +8125,34 @@ def configuration_hub_view(request):
     System configuration Control Center hub.
     Provides tenant configuration pages and inline academic activation controls.
     """
+    if (
+        request.htmx
+        and request.headers.get("HX-Target") == "#structure-panel-classgroups"
+    ):
+        classgroups, classgroups_query = paginate_queryset(
+            ClassGroup.objects.select_related("programme").order_by("name"),
+            request,
+            page_parameter="classes_page",
+            per_page=10,
+        )
+        return render(
+            request,
+            "core/config/partials/classgroups_panel.html",
+            {
+                "classgroups": classgroups,
+                "classgroups_query": classgroups_query,
+            },
+        )
+
+    def _bind_choices(field, objects):
+        choices = []
+        if getattr(field, "empty_label", None) is not None:
+            choices.append(("", field.empty_label))
+        choices.extend(
+            (str(obj.pk), field.label_from_instance(obj)) for obj in objects
+        )
+        field.choices = choices
+
     academic_terms, _ = paginate_queryset(
         AcademicTerm.objects.select_related("academic_year").order_by(
             "-academic_year__start_date", "-term"
@@ -7990,10 +8161,13 @@ def configuration_hub_view(request):
         page_parameter="year_terms_page",
         per_page=10,
     )
-    academic_year_queryset = AcademicYear.objects.order_by("-start_date")
-    active_academic_year = academic_year_queryset.filter(is_current=True).first()
+    all_academic_years = list(AcademicYear.objects.order_by("-start_date"))
+    active_academic_year = next(
+        (y for y in all_academic_years if y.is_current),
+        None,
+    )
     academic_years, _ = paginate_queryset(
-        academic_year_queryset,
+        all_academic_years,
         request,
         page_parameter="years_page",
         per_page=10,
@@ -8005,9 +8179,6 @@ def configuration_hub_view(request):
         if hasattr(request.user, "pk")
         else StudentIDExport.objects.none()
     )
-    configuration_audit = ConfigurationAuditLog.objects.select_related(
-        "actor"
-    ).order_by("-created_at")[:10]
     student_id_cards_enabled = feature_enabled("student_id_cards")
     sms_dispatch_enabled = feature_enabled("sms_dispatch")
     from core.services.whatsapp import whatsapp_configuration_errors
@@ -8021,22 +8192,39 @@ def configuration_hub_view(request):
         .filter(is_staff=True)
         .order_by("username")
     )
-    config_staff_form = StaffAccountForm()
-    config_staff_form.fields["house"].queryset = House.objects.order_by("display_order", "name")
-    config_staff_form.fields["roll_call_dormitories"].queryset = (
-        Dormitory.objects.select_related("house").order_by("house__name", "name")
+    all_houses_list = list(
+        House.objects.prefetch_related("dormitories").order_by(
+            "display_order", "name"
+        )
     )
-    all_houses_with_dormitories = [
-        {
-            "id": str(h.pk),
-            "name": h.name,
-            "dormitories": [
-                {"id": str(d.pk), "name": d.name, "gender": d.get_gender_display()}
-                for d in h.dormitories.all()
-            ],
-        }
-        for h in House.objects.prefetch_related("dormitories").order_by("display_order", "name")
-    ]
+    all_dormitories_raw = []
+    all_houses_with_dormitories = []
+    for h in all_houses_list:
+        house_dorms = list(h.dormitories.all())
+        for d in house_dorms:
+            d.house = h
+        all_dormitories_raw.extend(house_dorms)
+        all_houses_with_dormitories.append(
+            {
+                "id": str(h.pk),
+                "name": h.name,
+                "dormitories": [
+                    {
+                        "id": str(d.pk),
+                        "name": d.name,
+                        "gender": d.get_gender_display(),
+                    }
+                    for d in house_dorms
+                ],
+            }
+        )
+    all_dormitories_for_rooms = sorted(
+        all_dormitories_raw, key=lambda d: (d.house.name, d.gender, d.name)
+    )
+    all_dormitories_by_house = sorted(
+        all_dormitories_raw, key=lambda d: (d.house.name, d.name)
+    )
+
     academic_periods, _ = paginate_queryset(
         AcademicPeriod.objects.select_related("academic_year", "academic_term").order_by("-start_date"),
         request,
@@ -8061,14 +8249,15 @@ def configuration_hub_view(request):
         page_parameter="disciplinary_codes_page",
         per_page=10,
     )
+    all_programmes = list(Programme.objects.order_by("name"))
     programmes, _ = paginate_queryset(
-        Programme.objects.order_by("name"),
+        all_programmes,
         request,
         page_parameter="programmes_page",
         per_page=10,
     )
     houses, _ = paginate_queryset(
-        House.objects.order_by("display_order", "name"),
+        all_houses_list,
         request,
         page_parameter="houses_page",
         per_page=10,
@@ -8123,6 +8312,38 @@ def configuration_hub_view(request):
         page_parameter="audit_page",
         per_page=10,
     )
+
+    config_term_form = AcademicTermForm()
+    _bind_choices(config_term_form.fields["academic_year"], all_academic_years)
+
+    config_period_form = AcademicPeriodForm()
+    _bind_choices(config_period_form.fields["academic_year"], all_academic_years)
+
+    config_dormitory_form = DormitoryForm()
+    _bind_choices(config_dormitory_form.fields["house"], all_houses_list)
+
+    config_room_form = DormitoryRoomForm()
+    _bind_choices(
+        config_room_form.fields["dormitory"], all_dormitories_for_rooms
+    )
+
+    config_classgroup_form = ClassGroupForm()
+    _bind_choices(config_classgroup_form.fields["programme"], all_programmes)
+
+    config_capacity_exception_form = DormitoryCapacityExceptionForm()
+    _bind_choices(
+        config_capacity_exception_form.fields["dormitory"],
+        all_dormitories_by_house,
+    )
+
+    config_staff_form = StaffAccountForm()
+    _bind_choices(config_staff_form.fields["house"], all_houses_list)
+    _bind_choices(
+        config_staff_form.fields["roll_call_dormitories"],
+        all_dormitories_by_house,
+    )
+
+    school_config = SchoolConfiguration.get_solo()
     context = {
         "academic_terms": academic_terms,
         "academic_years": academic_years,
@@ -8138,26 +8359,26 @@ def configuration_hub_view(request):
         "classgroups_query": classgroups_query,
         "staff_accounts": staff_accounts,
         "config_year_form": AcademicYearForm(),
-        "config_term_form": AcademicTermForm(),
-        "config_period_form": AcademicPeriodForm(),
+        "config_term_form": config_term_form,
+        "config_period_form": config_period_form,
         "config_exeat_category_form": ExeatCategoryForm(),
         "config_gate_assignment_form": GateDutyAssignmentForm(),
         "config_disciplinary_code_form": DisciplinaryCodeForm(),
         "config_programme_form": ProgrammeForm(),
         "config_house_form": HouseForm(),
-        "config_dormitory_form": DormitoryForm(),
-        "config_room_form": DormitoryRoomForm(),
-        "config_classgroup_form": ClassGroupForm(),
+        "config_dormitory_form": config_dormitory_form,
+        "config_room_form": config_room_form,
+        "config_classgroup_form": config_classgroup_form,
         "config_staff_form": config_staff_form,
         "houses_with_dormitories": all_houses_with_dormitories,
-        "all_houses": House.objects.order_by("display_order", "name"),
+        "all_houses": all_houses_list,
         "selected_dormitory_house": dormitory_house_filter,
         "selected_room_house": room_house_filter,
         "selected_room_dormitory": room_dormitory_filter,
         "config_operational_form": OperationalSettingsForm(instance=get_operational_settings()),
-        "config_school_identity_form": SchoolIdentityForm(instance=SchoolConfiguration.get_solo()),
-        "config_capacity_exception_form": DormitoryCapacityExceptionForm(),
-        "school_configuration": SchoolConfiguration.get_solo(),
+        "config_school_identity_form": SchoolIdentityForm(instance=school_config),
+        "config_capacity_exception_form": config_capacity_exception_form,
+        "school_configuration": school_config,
         "active_academic_year": active_academic_year,
         "sms_enabled": sms_dispatch_enabled and SMSConfiguration.is_enabled(),
         "sms_dispatch_enabled": sms_dispatch_enabled,
@@ -8178,15 +8399,6 @@ def configuration_hub_view(request):
         ],
         "active_tab": "configuration",
     }
-    if (
-        request.htmx
-        and request.headers.get("HX-Target") == "#structure-panel-classgroups"
-    ):
-        return render(
-            request,
-            "core/config/partials/classgroups_panel.html",
-            context,
-        )
     return render(request, "core/config/hub.html", context)
 
 
@@ -10634,7 +10846,7 @@ def pwa_manifest_view(request):
     from django.http import JsonResponse
     from core.models import SchoolConfiguration
 
-    config = SchoolConfiguration.objects.first()
+    config = SchoolConfiguration.get_solo()
     school_name = (
         config.name if config and config.name else "SHS Boarding System"
     )
@@ -10676,7 +10888,9 @@ def pwa_manifest_view(request):
             },
         ],
     }
-    return JsonResponse(manifest, content_type="application/manifest+json")
+    response = JsonResponse(manifest, content_type="application/manifest+json")
+    response["Cache-Control"] = "public, max-age=3600"
+    return response
 
 
 @require_GET

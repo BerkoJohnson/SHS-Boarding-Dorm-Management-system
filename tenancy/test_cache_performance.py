@@ -80,8 +80,12 @@ class DomainRoutingAndEntitlementCachingTests(TransactionTestCase):
         # Verify query count drops on cache hit vs cache miss
         cache.clear()
         self._flush_search_path()
-        with self.assertNumQueries(4):
-            # SET search_path=public + Domain SELECT + SET search_path=tenant + SELECT current_schema()
+        expected_miss_queries = (
+            3 if getattr(settings, "PGSCHEMAS_LIMIT_SET_CALLS", False) else 4
+        )
+        with self.assertNumQueries(expected_miss_queries):
+            # Domain SELECT + SET search_path=tenant + SELECT current_schema()
+            # (plus SET search_path=public when PGSCHEMAS_LIMIT_SET_CALLS=False)
             self.assertEqual(
                 middleware(rf.get("/", HTTP_HOST=self.host)), self.schema_name
             )
@@ -111,8 +115,11 @@ class DomainRoutingAndEntitlementCachingTests(TransactionTestCase):
         key = subscription_cache_key(self.tenant.schema_name)
         self.assertIsNone(cache.get(key))
 
-        with self.assertNumQueries(2):
-            # SET search_path = public + SELECT tenancy_tenantsubscription
+        expected_sub_queries = (
+            1 if getattr(settings, "PGSCHEMAS_LIMIT_SET_CALLS", False) else 2
+        )
+        with self.assertNumQueries(expected_sub_queries):
+            # SELECT tenancy_tenantsubscription (plus SET search_path = public when limit disabled)
             self.assertTrue(
                 feature_enabled("sms_dispatch", schema_name=self.tenant.schema_name)
             )
@@ -127,7 +134,7 @@ class DomainRoutingAndEntitlementCachingTests(TransactionTestCase):
         self.subscription.save()
         self.assertIsNone(cache.get(key))
 
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(expected_sub_queries):
             self.assertFalse(
                 feature_enabled("sms_dispatch", schema_name=self.tenant.schema_name)
             )

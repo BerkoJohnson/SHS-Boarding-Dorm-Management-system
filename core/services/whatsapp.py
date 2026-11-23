@@ -124,17 +124,23 @@ def _enqueue_delivery(
         },
     )
     if created:
-        from core.tasks import send_whatsapp_delivery_task
+        defer_in_eager = (
+            getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False)
+            and not getattr(settings, "BACKGROUND_JOBS_ENABLED", False)
+            and getattr(settings, "SMS_DEFER_DISPATCH_IN_EAGER_MODE", False)
+        )
+        if not defer_in_eager:
+            from core.tasks import send_whatsapp_delivery_task
 
-        schema_name = _pilot_tenant_schema()
-        transaction.on_commit(
-            lambda delivery_id=str(delivery.pk), schema=schema_name: (
-                send_whatsapp_delivery_task.apply_async(
-                    args=[delivery_id],
-                    kwargs={"tenant_schema": schema},
+            schema_name = _pilot_tenant_schema()
+            transaction.on_commit(
+                lambda delivery_id=str(delivery.pk), schema=schema_name: (
+                    send_whatsapp_delivery_task.apply_async(
+                        args=[delivery_id],
+                        kwargs={"tenant_schema": schema},
+                    )
                 )
             )
-        )
     return delivery, created
 
 

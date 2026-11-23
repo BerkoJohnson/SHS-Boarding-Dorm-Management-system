@@ -870,8 +870,10 @@ class UserProfile(BaseModel):
 
     def _clear_user_cache(self):
         cached_user = UserProfile.user.field.get_cached_value(self, default=None)
-        if cached_user is not None and hasattr(cached_user, "_cached_user_profile"):
-            delattr(cached_user, "_cached_user_profile")
+        if cached_user is not None:
+            if hasattr(cached_user, "_cached_user_profile"):
+                delattr(cached_user, "_cached_user_profile")
+            cached_user._state.fields_cache.pop("profile", None)
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
@@ -1037,8 +1039,11 @@ class HouseMaster(BaseModel):
 
     def _clear_user_cache(self):
         cached_user = HouseMaster.user.field.get_cached_value(self, default=None)
-        if cached_user is not None and hasattr(cached_user, "_cached_user_profile"):
-            delattr(cached_user, "_cached_user_profile")
+        if cached_user is not None:
+            if hasattr(cached_user, "_cached_user_profile"):
+                delattr(cached_user, "_cached_user_profile")
+            cached_user._state.fields_cache.pop("profile", None)
+            cached_user._state.fields_cache.pop("housemaster", None)
 
     def save(self, *args, **kwargs):
         self.full_clean()
@@ -2657,6 +2662,13 @@ class ExeatReconciliation(BaseModel):
     class Meta:
         verbose_name = "Exeat Movement Reconciliation"
         verbose_name_plural = "Exeat Movement Reconciliations"
+        indexes = [
+            models.Index(
+                fields=["exeat"],
+                condition=models.Q(outcome="student_out", actual_return__isnull=True),
+                name="core_exeatrecon_currently_out",
+            ),
+        ]
 
     def clean(self):
         super().clean()
@@ -2978,6 +2990,12 @@ class GateDutyAssignment(BaseModel):
         ordering = ["-starts_at", "user__username"]
         verbose_name = "Gate Duty Assignment"
         verbose_name_plural = "Gate Duty Assignments"
+        indexes = [
+            models.Index(
+                fields=["user", "cancelled_at", "starts_at", "ends_at"],
+                name="core_gateduty_user_active",
+            ),
+        ]
 
     def clean(self):
         super().clean()
@@ -3378,12 +3396,38 @@ class SMSDelivery(BaseModel):
         ordering = ["-created_at"]
         verbose_name = "SMS Delivery"
         verbose_name_plural = "SMS Deliveries"
+        indexes = [
+            models.Index(
+                fields=["status", "created_at"],
+                name="core_smsdeliv_status_created",
+            ),
+        ]
 
     def __str__(self):
         return (
             f"{self.get_event_type_display()} to {self.phone_number} "
             f"({self.get_status_display()})"
         )
+
+
+WHATSAPP_CONFIGURATION_CACHE_KEY = "whatsapp_configuration:local_enabled"
+SMS_CONFIGURATION_CACHE_KEY = "sms_configuration:local_enabled"
+SCHOOL_CONFIGURATION_CACHE_KEY = "school_configuration:solo"
+OPERATIONAL_SETTINGS_CACHE_KEY = "operational_settings:solo"
+CONFIGURATION_CACHE_TTL_SECONDS = 300
+_MISSING_SINGLETON = "__missing__"
+
+
+class _WhatsAppConfigurationQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        rows = super().update(**kwargs)
+        cache_delete_now_and_on_commit(WHATSAPP_CONFIGURATION_CACHE_KEY)
+        return rows
+
+    def delete(self):
+        result = super().delete()
+        cache_delete_now_and_on_commit(WHATSAPP_CONFIGURATION_CACHE_KEY)
+        return result
 
 
 class WhatsAppConfiguration(models.Model):
@@ -3393,6 +3437,8 @@ class WhatsAppConfiguration(models.Model):
     enabled = models.BooleanField(default=False)
     updated_at = models.DateTimeField(auto_now=True)
 
+    objects = models.Manager.from_queryset(_WhatsAppConfigurationQuerySet)()
+
     class Meta:
         verbose_name = "WhatsApp Configuration"
         verbose_name_plural = "WhatsApp Configuration"
@@ -3400,21 +3446,44 @@ class WhatsAppConfiguration(models.Model):
     def save(self, *args, **kwargs):
         self.pk = 1
         super().save(*args, **kwargs)
+        cache_delete_now_and_on_commit(WHATSAPP_CONFIGURATION_CACHE_KEY)
+
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        cache_delete_now_and_on_commit(WHATSAPP_CONFIGURATION_CACHE_KEY)
+        return result
 
     @classmethod
     def is_enabled(cls) -> bool:
-        configuration = cls.objects.filter(pk=1).only("enabled").first()
-        if configuration is None or not configuration.enabled:
-            return False
         if settings.TENANCY_ENABLED:
             schema = get_current_schema()
             schema_name = getattr(schema, "schema_name", None) if schema else None
-            return bool(
+            if not (
                 schema_name
                 and schema_name != "public"
                 and schema_name == getattr(settings, "WHATSAPP_TENANT_SCHEMA", "")
+            ):
+                return False
+        cached = cache.get(WHATSAPP_CONFIGURATION_CACHE_KEY)
+        if cached == _MISSING_SINGLETON:
+            return False
+        if isinstance(cached, bool):
+            return cached
+        configuration = cls.objects.filter(pk=1).only("enabled").first()
+        if configuration is None:
+            cache_set_on_commit(
+                WHATSAPP_CONFIGURATION_CACHE_KEY,
+                _MISSING_SINGLETON,
+                timeout=CONFIGURATION_CACHE_TTL_SECONDS,
             )
-        return True
+            return False
+        local_enabled = bool(configuration.enabled)
+        cache_set_on_commit(
+            WHATSAPP_CONFIGURATION_CACHE_KEY,
+            local_enabled,
+            timeout=CONFIGURATION_CACHE_TTL_SECONDS,
+        )
+        return local_enabled
 
     def __str__(self):
         return "WhatsApp Notifications"
@@ -3486,12 +3555,6 @@ class WhatsAppDelivery(BaseModel):
             f"{self.get_event_type_display()} to {self.phone_number} "
             f"({self.get_status_display()})"
         )
-
-
-SMS_CONFIGURATION_CACHE_KEY = "sms_configuration:local_enabled"
-SCHOOL_CONFIGURATION_CACHE_KEY = "school_configuration:solo"
-CONFIGURATION_CACHE_TTL_SECONDS = 300
-_MISSING_SINGLETON = "__missing__"
 
 
 class _SMSConfigurationQuerySet(models.QuerySet):
@@ -3704,6 +3767,18 @@ class ConfigurationAuditLog(models.Model):
         return f"{self.get_event_display()} - {self.created_at:%Y-%m-%d %H:%M}"
 
 
+class _OperationalSettingsQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        rows = super().update(**kwargs)
+        cache_delete_now_and_on_commit(OPERATIONAL_SETTINGS_CACHE_KEY)
+        return rows
+
+    def delete(self):
+        result = super().delete()
+        cache_delete_now_and_on_commit(OPERATIONAL_SETTINGS_CACHE_KEY)
+        return result
+
+
 class OperationalSettings(models.Model):
     """Tenant-level operational timing and escalation settings with safe defaults."""
 
@@ -3748,6 +3823,8 @@ class OperationalSettings(models.Model):
         related_name="updated_operational_settings",
     )
     updated_at = models.DateTimeField(auto_now=True)
+
+    objects = models.Manager.from_queryset(_OperationalSettingsQuerySet)()
 
     class Meta:
         verbose_name = "Operational Settings"
@@ -3797,6 +3874,7 @@ class OperationalSettings(models.Model):
         )
         self.full_clean()
         super().save(*args, **kwargs)
+        cache_delete_now_and_on_commit(OPERATIONAL_SETTINGS_CACHE_KEY)
         current = {
             "roll_call_timeout_minutes": self.roll_call_timeout_minutes,
             "late_return_incident_after_minutes": self.late_return_incident_after_minutes,
@@ -3825,9 +3903,49 @@ class OperationalSettings(models.Model):
             details=details,
         )
 
+    def delete(self, *args, **kwargs):
+        result = super().delete(*args, **kwargs)
+        cache_delete_now_and_on_commit(OPERATIONAL_SETTINGS_CACHE_KEY)
+        return result
+
     @classmethod
     def get_solo(cls):
-        return cls.objects.filter(pk=1).first() or cls()
+        cached = cache.get(OPERATIONAL_SETTINGS_CACHE_KEY)
+        if cached == _MISSING_SINGLETON:
+            return cls()
+        if isinstance(cached, dict):
+            instance = cls(**cached)
+            instance._state.adding = False
+            instance._state.db = "default"
+            return instance
+        settings_row = cls.objects.filter(pk=1).first()
+        if settings_row is None:
+            cache_set_on_commit(
+                OPERATIONAL_SETTINGS_CACHE_KEY,
+                _MISSING_SINGLETON,
+                timeout=CONFIGURATION_CACHE_TTL_SECONDS,
+            )
+            return cls()
+        cache_set_on_commit(
+            OPERATIONAL_SETTINGS_CACHE_KEY,
+            {
+                "id": settings_row.id,
+                "roll_call_timeout_minutes": settings_row.roll_call_timeout_minutes,
+                "late_return_incident_after_minutes": settings_row.late_return_incident_after_minutes,
+                "senior_housemaster_escalation_after_minutes": (
+                    settings_row.senior_housemaster_escalation_after_minutes
+                ),
+                "headmaster_escalation_after_minutes": (
+                    settings_row.headmaster_escalation_after_minutes
+                ),
+                "absence_follow_up_deadline_hours": settings_row.absence_follow_up_deadline_hours,
+                "gate_duty_enforcement_enabled": settings_row.gate_duty_enforcement_enabled,
+                "updated_by_id": settings_row.updated_by_id,
+                "updated_at": settings_row.updated_at,
+            },
+            timeout=CONFIGURATION_CACHE_TTL_SECONDS,
+        )
+        return settings_row
 
     def __str__(self):
         return "Operational Settings"
@@ -4412,6 +4530,12 @@ class RollCallSession(BaseModel):
         ordering = ["-date", "-created_at"]
         verbose_name = "Roll Call Session"
         verbose_name_plural = "Roll Call Sessions"
+        indexes = [
+            models.Index(
+                fields=["status", "-date", "-created_at"],
+                name="core_rcsess_status_date",
+            ),
+        ]
         constraints = [
             models.UniqueConstraint(
                 fields=["house", "dormitory", "session_type", "date"],
@@ -4557,6 +4681,12 @@ class RollCallNotification(BaseModel):
 
     class Meta:
         ordering = ["-created_at"]
+        indexes = [
+            models.Index(
+                fields=["user", "read_at"],
+                name="core_rcnotif_user_read",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.title} for {self.user}"
@@ -4652,6 +4782,12 @@ class RollCallEntry(BaseModel):
         unique_together = ("session", "student")
         verbose_name = "Roll Call Entry"
         verbose_name_plural = "Roll Call Entries"
+        indexes = [
+            models.Index(
+                fields=["session", "status"],
+                name="core_rcentry_session_status",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.student.full_name}: {self.get_status_display()}"
@@ -5337,13 +5473,17 @@ def get_user_profile(user):
     cached_profile = getattr(user, "_cached_user_profile", None)
     if cached_profile is not None:
         return cached_profile
-    try:
-        profile = UserProfile.objects.get(user=user)
-    except UserProfile.DoesNotExist:
-        role = StaffRole.ADMIN if user.is_superuser else StaffRole.UNASSIGNED
-        profile, _ = UserProfile.objects.get_or_create(
-            user=user, defaults={"role": role}
-        )
+    cached_rel_profile = user._state.fields_cache.get("profile")
+    if cached_rel_profile is not None:
+        profile = cached_rel_profile
+    else:
+        try:
+            profile = UserProfile.objects.get(user=user)
+        except UserProfile.DoesNotExist:
+            role = StaffRole.ADMIN if user.is_superuser else StaffRole.UNASSIGNED
+            profile, _ = UserProfile.objects.get_or_create(
+                user=user, defaults={"role": role}
+            )
 
     # Keep role in sync if linked to a HouseMaster
     hm = getattr(user, "housemaster", None)

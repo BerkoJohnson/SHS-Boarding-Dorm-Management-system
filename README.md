@@ -2170,6 +2170,10 @@ PGUSER=eden_db_admin
 PGPASSWORD=<STRONG_LOCAL_PASSWORD>
 PGPORT=5432
 PGSSLMODE=disable
+# Cuts DB round-trips ~50% by skipping redundant SET search_path per query.
+# Safe ONLY for direct PostgreSQL (local VPS or Neon direct); set False if behind PgBouncer transaction pooling.
+PGSCHEMAS_LIMIT_SET_CALLS=True
+DATABASE_CONN_HEALTH_CHECKS=False
 
 TENANCY_ENABLED=True
 ALLOWED_HOSTS=*
@@ -2185,7 +2189,7 @@ REDIS_URL=redis://127.0.0.1:6379/1
 
 # Single-VPS Task Mode: Cron executes scheduled jobs via run_periodic_job.
 # SMS_DEFER_DISPATCH_IN_EAGER_MODE=True prevents web requests from blocking on
-# outbound SMSOnlineGH HTTP calls; cron dispatches queued SMS every 1-2 mins.
+# outbound SMSOnlineGH or WhatsApp Cloud API HTTP calls; cron dispatches queued messages every 1-2 mins.
 BACKGROUND_JOBS_ENABLED=False
 CELERY_TASK_ALWAYS_EAGER=True
 CELERY_ALLOW_LOOPBACK_BROKER=True
@@ -2201,17 +2205,17 @@ MEDIA_STORAGE_BACKEND=filesystem
 # AWS_REGION=us-east-2
 # AWS_ENDPOINT_URL_S3=https://...
 
-# Outbound Email
+# Outbound Email (Port 465 SSL avoids STARTTLS timeouts on locked-down networks)
 DEFAULT_FROM_EMAIL=ops@ecreativesys.com
 SERVER_EMAIL=server-errors@ecreativesys.com
 DJANGO_ADMINS=Operations <ops@ecreativesys.com>
 EMAIL_BACKEND=django.core.mail.backends.smtp.EmailBackend
 EMAIL_HOST=smtp.gmail.com
-EMAIL_PORT=587
+EMAIL_PORT=465
 EMAIL_HOST_USER=your-email@gmail.com
 EMAIL_HOST_PASSWORD=your-app-password
-EMAIL_USE_TLS=True
-EMAIL_USE_SSL=False
+EMAIL_USE_TLS=False
+EMAIL_USE_SSL=True
 
 # SMS Gateway (SMSOnlineGH)
 SMS_ENABLED=True
@@ -2341,7 +2345,7 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm SCHEMA public;
 
 ---
 
-### 10.5 All 9 Background Tasks Scheduled via Linux Cron
+### 10.5 All 10 Background Tasks Scheduled via Linux Cron
 
 In single-VPS deployment, background jobs run through Linux Cron with `manage.py run_periodic_job` and
 `CELERY_TASK_ALWAYS_EAGER=True`. This delivers **100% reliable execution** with **zero memory overhead**
@@ -2359,28 +2363,31 @@ CELERY_TASK_ALWAYS_EAGER=True
 # 1. Outbound SMS Queue Dispatch (Every 2 minutes)
 */2 * * * * root cd /var/www/schoolsystem && .venv/bin/python manage.py run_periodic_job dispatch-queued-sms-deliveries >> /var/log/sms-queue.log 2>&1
 
-# 2. Expire Abandoned Roll-Call Sessions (Every 5 minutes)
+# 2. Outbound WhatsApp Queue Dispatch (Every 2 minutes, paired with SMS_DEFER_DISPATCH_IN_EAGER_MODE=True)
+*/2 * * * * root cd /var/www/schoolsystem && .venv/bin/python manage.py run_periodic_job dispatch-queued-whatsapp-deliveries >> /var/log/whatsapp-queue.log 2>&1
+
+# 3. Expire Abandoned Roll-Call Sessions (Every 5 minutes)
 */5 * * * * root cd /var/www/schoolsystem && .venv/bin/python manage.py run_periodic_job expire-unfinished-roll-calls >> /var/log/rollcall-expiry.log 2>&1
 
-# 3. Check Overdue Exeat Returns for Guardian SMS (Every 15 minutes)
+# 4. Check Overdue Exeat Returns for Guardian SMS (Every 15 minutes)
 */15 * * * * root cd /var/www/schoolsystem && .venv/bin/python manage.py run_periodic_job check-overdue-exeats-for-sms >> /var/log/overdue-exeats.log 2>&1
 
-# 4. Send Scheduled Operational Report Emails (Every 15 minutes)
+# 5. Send Scheduled Operational Report Emails (Every 15 minutes)
 */15 * * * * root cd /var/www/schoolsystem && .venv/bin/python manage.py run_periodic_job send-scheduled-report-emails >> /var/log/report-emails.log 2>&1
 
-# 5. Check Monthly SMS Quota Low Warning (Hourly)
+# 6. Check Monthly SMS Quota Low Warning (Hourly)
 0 * * * * root cd /var/www/schoolsystem && .venv/bin/python manage.py run_periodic_job check-sms-quota-low >> /var/log/sms-quota.log 2>&1
 
-# 6. Daily Morning Boarding Digest for Housemasters (Daily at 05:30 AM)
+# 7. Daily Morning Boarding Digest for Housemasters (Daily at 05:30 AM)
 30 5 * * * root cd /var/www/schoolsystem && .venv/bin/python manage.py run_periodic_job send-daily-boarding-digest >> /var/log/boarding-digest.log 2>&1
 
-# 7. Automated Tenant & Full Database Backup to Google Drive (Daily at 02:00 AM)
+# 8. Automated Tenant & Full Database Backup to Google Drive (Daily at 02:00 AM)
 0 2 * * * root /usr/local/bin/backup-to-gdrive.sh >> /var/log/db-backup.log 2>&1
 
-# 8. Clean Up Expired Student ID Card Exports (Daily at 03:00 AM)
+# 9. Clean Up Expired Student ID Card Exports (Daily at 03:00 AM)
 0 3 * * * root cd /var/www/schoolsystem && .venv/bin/python manage.py run_periodic_job cleanup-expired-student-id-exports >> /var/log/cleanup.log 2>&1
 
-# 9. Phase Out SHS 3 Graduates After Academic Year (Daily at 04:00 AM)
+# 10. Phase Out SHS 3 Graduates After Academic Year (Daily at 04:00 AM)
 0 4 * * * root cd /var/www/schoolsystem && .venv/bin/python manage.py run_periodic_job phase-out-shs3-students-after-academic-year >> /var/log/shs3-phaseout.log 2>&1
 EOF
 
@@ -2560,6 +2567,13 @@ systemctl status redis-server --no-pager
 ```bash
 # Test Gunicorn socket directly
 curl --unix-socket /run/schoolsystem.sock -H "Host: atebubushs.ecreativesys.com" -I http://localhost/login/
+
+# Measure network vs backend TTFB timing on the live domain
+curl -sS -o /dev/null -w "dns:%{time_namelookup} tcp:%{time_connect} tls:%{time_appconnect} ttfb:%{time_starttransfer} total:%{time_total}\n" https://atebubushs.ecreativesys.com/login/
+
+# Confirm the live VPS uses local PostgreSQL (not a remote Neon endpoint) and threaded Gunicorn workers
+grep -E "^PGHOST=" /var/www/schoolsystem/.env
+systemctl cat schoolsystem | grep -E "worker-class|threads"
 
 # Check database counts across all schools
 cd /var/www/schoolsystem

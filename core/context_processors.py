@@ -278,7 +278,7 @@ def header_context(request) -> Dict[str, Any]:
                     }
                     for house_item in sidebar_houses_qs
                 ]
-                cache_set_on_commit(sidebar_cache_key, rows, timeout=30)
+                cache_set_on_commit(sidebar_cache_key, rows, timeout=120)
                 all_sidebar_houses = [SimpleNamespace(**row) for row in rows]
             if is_school_wide:
                 sidebar_houses = all_sidebar_houses
@@ -358,6 +358,7 @@ def header_context(request) -> Dict[str, Any]:
             #    Housemasters only see requests for students in their assigned House.
             pending_exeats = get_approvable_pending_for_user(request.user)
             pending_count = pending_exeats.count()
+            pending_preview = list(pending_exeats[:3]) if pending_count > 0 else []
 
             # 3. Critical Infractions
             critical_records_base = DisciplinaryRecord.objects.filter(
@@ -416,7 +417,7 @@ def header_context(request) -> Dict[str, Any]:
                     "icon": "alert-triangle",
                 })
 
-            for exeat in pending_exeats[:3]:
+            for exeat in pending_preview:
                 student = exeat.student
                 house_name = student.house.name if student.house else "Boarding House"
                 notifications.append({

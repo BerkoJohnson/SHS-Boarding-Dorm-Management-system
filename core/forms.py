@@ -1953,6 +1953,13 @@ class DormitoryCapacityExceptionForm(forms.ModelForm):
             "reason": "Explain why extra places are needed and how safety will be maintained.",
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "dormitory" in self.fields:
+            self.fields["dormitory"].queryset = (
+                Dormitory.objects.select_related("house").order_by("house__name", "name")
+            )
+
 
 class AcademicYearForm(forms.ModelForm):
     class Meta:

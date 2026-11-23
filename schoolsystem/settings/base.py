@@ -165,6 +165,12 @@ TEMPLATES = [
 WSGI_APPLICATION = "schoolsystem.wsgi.application"
 
 
+# Avoid running `SET search_path = ...` before every single SQL query when the
+# connection is already on the active tenant schema (cuts DB round-trips by 50%).
+# Safe for direct PostgreSQL (local VPS Postgres or Neon direct endpoint).
+# Set PGSCHEMAS_LIMIT_SET_CALLS=False only if using transaction-mode PgBouncer.
+PGSCHEMAS_LIMIT_SET_CALLS = env_bool("PGSCHEMAS_LIMIT_SET_CALLS", True)
+
 DATABASES = {
     "default": {
         "ENGINE": (
@@ -177,8 +183,10 @@ DATABASES = {
         "PASSWORD": DB_PASSWORD,
         "HOST": DB_HOST,
         "PORT": DB_PORT,
-        "CONN_MAX_AGE": 600,
-        "CONN_HEALTH_CHECKS": True,
+        "CONN_MAX_AGE": env_int("DATABASE_CONN_MAX_AGE", 600),
+        # Skip per-request `SELECT 1` health checks on local/direct Postgres by
+        # default; set True only when an idle proxy drops connections silently.
+        "CONN_HEALTH_CHECKS": env_bool("DATABASE_CONN_HEALTH_CHECKS", False),
         "OPTIONS": {
             "options": os.getenv(
                 "DATABASE_CONNECTION_OPTIONS", "-c statement_timeout=30000ms"
@@ -213,6 +221,10 @@ AUTH_PASSWORD_VALIDATORS = [
     },
 ]
 
+AUTHENTICATION_BACKENDS = [
+    "core.auth_backends.PrefetchStaffAuthBackend",
+]
+
 # -----------------------------------------------------------------------------
 # SESSION & SECURITY TIMEOUTS (Added for Security Audit)
 # -----------------------------------------------------------------------------
@@ -228,13 +240,26 @@ SESSION_EXPIRE_AT_BROWSER_CLOSE = True  # Force re-login if browser is closed
 # so a multi-worker deployment should point CACHE_BACKEND at a shared backend
 # (e.g. django.core.cache.backends.redis.RedisCache with CACHE_LOCATION set to
 # the Redis URL) for accurate, cluster-wide throttling.
+_cache_backend = (
+    os.getenv("CACHE_BACKEND", "").strip()
+    or "django.core.cache.backends.locmem.LocMemCache"
+)
+_cache_options = (
+    {
+        "db": env_int("CACHE_REDIS_DB", 1),
+        "socket_connect_timeout": env_float("CACHE_REDIS_CONNECT_TIMEOUT", 2.0),
+        "socket_timeout": env_float("CACHE_REDIS_SOCKET_TIMEOUT", 2.0),
+        "retry_on_timeout": True,
+    }
+    if "redis" in _cache_backend.lower()
+    else {}
+)
 CACHES = {
     "default": {
-        "BACKEND": os.getenv("CACHE_BACKEND", "").strip()
-        or "django.core.cache.backends.locmem.LocMemCache",
+        "BACKEND": _cache_backend,
         "LOCATION": os.getenv("CACHE_LOCATION", "").strip() or "schoolsystem-cache",
         "KEY_FUNCTION": "schoolsystem.cache.make_tenant_cache_key",
-        "OPTIONS": {"db": env_int("CACHE_REDIS_DB", 1)},
+        "OPTIONS": _cache_options,
     }
 }
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import threading
 from typing import Any
 
 from django.conf import settings
@@ -25,6 +26,22 @@ logger = logging.getLogger("core.telemetry")
 MAX_CLIENT_ERRORS_PER_HOUR = 20
 # Deduplication window for identical error signatures (seconds)
 ERROR_DEDUP_WINDOW_SECONDS = 900  # 15 minutes
+
+
+def _dispatch_admin_email(subject: str, body: str) -> None:
+    """Dispatch client telemetry error mail off-thread for network SMTP backends."""
+
+    def _send():
+        try:
+            mail_admins(subject=subject, message=body, fail_silently=True)
+        except Exception as exc:
+            logger.warning("Failed to dispatch client error email: %s", exc)
+
+    backend = (getattr(settings, "EMAIL_BACKEND", "") or "").lower()
+    if any(token in backend for token in ("locmem", "console", "dummy", "filebased")):
+        _send()
+        return
+    threading.Thread(target=_send, name="client-telemetry-mail", daemon=True).start()
 
 
 def _get_client_ip(request: HttpRequest) -> str:
@@ -107,9 +124,6 @@ def report_client_error(request: HttpRequest) -> JsonResponse:
         f"Stack Trace:\n{stack}\n"
     )
 
-    try:
-        mail_admins(subject=subject, message=body, fail_silently=True)
-    except Exception as exc:
-        logger.warning("Failed to dispatch client error email: %s", exc)
+    _dispatch_admin_email(subject=subject, body=body)
 
     return JsonResponse({"status": "reported"}, status=200)

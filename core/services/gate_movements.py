@@ -1,7 +1,10 @@
 """Serialized gate movement recording for approved exeat passes."""
 
+from datetime import datetime, time as dt_time, timedelta
+
+from django.conf import settings
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.utils import timezone
 
 from core.models import Exeat, ExeatMovement, ExeatReconciliation
@@ -67,6 +70,18 @@ def get_student_last_exeat_summary(student):
     )
 
 
+def local_date_range_bounds(start_date, end_date=None):
+    """Return inclusive-start, exclusive-end timestamps for local date filtering."""
+    end_date = end_date or start_date
+    start_dt = datetime.combine(start_date, dt_time.min)
+    end_dt = datetime.combine(end_date + timedelta(days=1), dt_time.min)
+    if timezone.is_naive(start_dt) and settings.USE_TZ:
+        tz = timezone.get_current_timezone()
+        start_dt = timezone.make_aware(start_dt, tz)
+        end_dt = timezone.make_aware(end_dt, tz)
+    return start_dt, end_dt
+
+
 def get_gate_officer_personal_stats(officer, academic_year=None):
     """
     Retrieve personal metrics for a gate officer over the given academic year
@@ -80,29 +95,34 @@ def get_gate_officer_personal_stats(officer, academic_year=None):
         return_recorded_by=officer_name
     )
 
-    qs = ExeatMovement.objects.all()
     if academic_year:
-        date_range = (academic_year.start_date, academic_year.end_date)
-        qs = qs.filter(
-            Q(actual_departure__date__range=date_range)
-            | Q(actual_return__date__range=date_range)
+        start_dt, end_dt = local_date_range_bounds(
+            academic_year.start_date, academic_year.end_date
         )
+        dep_filter = departure_q & Q(
+            actual_departure__gte=start_dt, actual_departure__lt=end_dt
+        )
+        ret_filter = return_q & Q(
+            actual_return__gte=start_dt, actual_return__lt=end_dt
+        )
+    else:
+        dep_filter = departure_q & Q(actual_departure__isnull=False)
+        ret_filter = return_q & Q(actual_return__isnull=False)
 
-    departures_count = qs.filter(
-        departure_q, actual_departure__isnull=False
-    ).count()
-    returns_count = qs.filter(return_q, actual_return__isnull=False).count()
-    movements = (
-        qs.filter(departure_q | return_q)
-        .select_related("exeat", "exeat__student", "exeat__student__house")
-        .order_by("-updated_at")
+    scoped_movements = ExeatMovement.objects.filter(dep_filter | ret_filter)
+    counts = scoped_movements.aggregate(
+        departures_count=Count("id", filter=dep_filter),
+        returns_count=Count("id", filter=ret_filter),
+        total_movements=Count("id"),
     )
-    total_movements = movements.count()
+    movements = scoped_movements.select_related(
+        "exeat", "exeat__student", "exeat__student__house"
+    ).order_by("-updated_at")
 
     return {
-        "departures_count": departures_count,
-        "returns_count": returns_count,
-        "total_movements": total_movements,
+        "departures_count": counts["departures_count"] or 0,
+        "returns_count": counts["returns_count"] or 0,
+        "total_movements": counts["total_movements"] or 0,
         "movements": movements,
     }
 

@@ -1440,30 +1440,39 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
     now = timezone.now()
     start, end = _resolve_report_period(term, date_from, date_to)
 
-    boarders = Student.objects.exclude(
+    student_scope_qs = Student.objects.exclude(
         status=Student.EnrollmentStatus.COMPLETED
-    ).filter(residency=Student.ResidencyStatus.BOARDING)
-    day_students = Student.objects.exclude(
-        status=Student.EnrollmentStatus.COMPLETED
-    ).filter(residency=Student.ResidencyStatus.DAY)
+    )
     if house_id is not None:
-        boarders = boarders.filter(house_id=house_id)
-        day_students = day_students.filter(house_id=house_id)
+        student_scope_qs = student_scope_qs.filter(house_id=house_id)
 
-    total_boarders = boarders.count()
-    placed_boarders = boarders.filter(dormitory__isnull=False).count()
-    awaiting_dorm = boarders.filter(dormitory__isnull=True).count()
-    awaiting_room = boarders.filter(dormitory__isnull=False, room__isnull=True).count()
-    awaiting_bed = boarders.filter(
-        dormitory__isnull=False, room__isnull=False, bed_number__isnull=True
-    ).count()
-    day_student_count = day_students.count()
+    boarding_q = Q(residency=Student.ResidencyStatus.BOARDING)
+    student_counts = student_scope_qs.aggregate(
+        total_boarders=Count("id", filter=boarding_q),
+        placed_boarders=Count("id", filter=boarding_q & Q(dormitory__isnull=False)),
+        awaiting_dorm=Count("id", filter=boarding_q & Q(dormitory__isnull=True)),
+        awaiting_room=Count(
+            "id",
+            filter=boarding_q & Q(dormitory__isnull=False, room__isnull=True),
+        ),
+        awaiting_bed=Count(
+            "id",
+            filter=boarding_q
+            & Q(dormitory__isnull=False, room__isnull=False, bed_number__isnull=True),
+        ),
+        day_student_count=Count("id", filter=Q(residency=Student.ResidencyStatus.DAY)),
+    )
+    total_boarders = student_counts["total_boarders"] or 0
+    placed_boarders = student_counts["placed_boarders"] or 0
+    awaiting_dorm = student_counts["awaiting_dorm"] or 0
+    awaiting_room = student_counts["awaiting_room"] or 0
+    awaiting_bed = student_counts["awaiting_bed"] or 0
+    day_student_count = student_counts["day_student_count"] or 0
 
     dormitories = Dormitory.objects.all()
     if house_id is not None:
         dormitories = dormitories.filter(house_id=house_id)
-    configured_beds = dormitories.aggregate(total=Sum("capacity"))["total"] or 0
-    over_capacity_dorms = (
+    dorm_rows = list(
         dormitories.annotate(
             occupied=Count(
                 "boarders",
@@ -1476,9 +1485,11 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
                     ),
                 ),
             )
-        )
-        .filter(occupied__gt=F("capacity"))
-        .count()
+        ).values("capacity", "occupied")
+    )
+    configured_beds = sum(row["capacity"] for row in dorm_rows)
+    over_capacity_dorms = sum(
+        1 for row in dorm_rows if row["occupied"] > row["capacity"]
     )
     occupancy = (
         round(placed_boarders * 100 / configured_beds, 1) if configured_beds else 0
@@ -1493,29 +1504,46 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
         exeats = exeats.filter(expected_departure__date__gte=start)
     if end is not None:
         exeats = exeats.filter(expected_departure__date__lte=end)
-    exeat_total = exeats.count()
-    exeat_pending = exeats.filter(status=Exeat.Status.PENDING).count()
-    exeat_approved = exeats.filter(status=Exeat.Status.APPROVED).count()
-    exeat_rejected = exeats.filter(status=Exeat.Status.REJECTED).count()
-
-    active_qs = (
-        Exeat.objects.filter(status=Exeat.Status.APPROVED)
-        .filter(
-            Q(
-                movement__actual_departure__isnull=False,
-                movement__actual_return__isnull=True,
-            )
-            | Q(
-                reconciliation__outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
-                reconciliation__actual_return__isnull=True,
-            )
+    exeat_type_agg = list(
+        exeats.values("exeat_type")
+        .annotate(
+            count=Count("id"),
+            pending=Count("id", filter=Q(status=Exeat.Status.PENDING)),
+            approved=Count("id", filter=Q(status=Exeat.Status.APPROVED)),
+            rejected=Count("id", filter=Q(status=Exeat.Status.REJECTED)),
         )
-        .distinct()
+        .order_by("-count", "exeat_type")
+    )
+    exeat_total = sum(row["count"] for row in exeat_type_agg)
+    exeat_pending = sum(row["pending"] for row in exeat_type_agg)
+    exeat_approved = sum(row["approved"] for row in exeat_type_agg)
+    exeat_rejected = sum(row["rejected"] for row in exeat_type_agg)
+    exeat_type_rows = [
+        (
+            _EXEAT_TYPE_LABELS.get(row["exeat_type"], row["exeat_type"]),
+            row["count"],
+        )
+        for row in exeat_type_agg
+    ]
+
+    active_qs = Exeat.objects.filter(status=Exeat.Status.APPROVED).filter(
+        Q(
+            movement__actual_departure__isnull=False,
+            movement__actual_return__isnull=True,
+        )
+        | Q(
+            reconciliation__outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+            reconciliation__actual_return__isnull=True,
+        )
     )
     if house_id is not None:
         active_qs = active_qs.filter(student__house_id=house_id)
-    active_out = active_qs.count()
-    overdue = active_qs.filter(expected_return__lte=now).count()
+    active_counts = active_qs.aggregate(
+        active_out=Count("id", distinct=True),
+        overdue=Count("id", filter=Q(expected_return__lte=now), distinct=True),
+    )
+    active_out = active_counts["active_out"] or 0
+    overdue = active_counts["overdue"] or 0
 
     sessions = RollCallSession.objects.filter(status=RollCallSession.Status.COMPLETED)
     if house_id is not None:
@@ -1526,17 +1554,6 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
         sessions = sessions.filter(date__gte=start)
     if end is not None:
         sessions = sessions.filter(date__lte=end)
-    attendance = sessions.aggregate(
-        expected=Count("entries"),
-        present=Count(
-            "entries", filter=Q(entries__status=RollCallEntry.Status.PRESENT)
-        ),
-    )
-    expected_marks = attendance["expected"] or 0
-    present_marks = attendance["present"] or 0
-    attendance_rate = (
-        round(present_marks * 100 / expected_marks, 1) if expected_marks else 0
-    )
 
     incidents = DisciplinaryRecord.objects.all()
     if house_id is not None:
@@ -1548,32 +1565,33 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
     if end is not None:
         incidents = incidents.filter(created_at__date__lte=end)
     active_incidents = incidents.filter(corrected_at__isnull=True)
-    active_incident_count = active_incidents.count()
-    students_with_incidents = active_incidents.values("student_id").distinct().count()
-    repeat_students = (
-        active_incidents.values("student_id")
-        .annotate(incident_count=Count("id"))
-        .filter(incident_count__gte=2)
-        .count()
+    severity_agg = list(
+        active_incidents.values("severity")
+        .annotate(count=Count("id"))
+        .order_by("severity")
     )
-
-    exeat_type_rows = [
+    active_incident_count = sum(row["count"] for row in severity_agg)
+    severity_rows = [
         (
-            _EXEAT_TYPE_LABELS.get(row["exeat_type"], row["exeat_type"]),
+            _SEVERITY_LABELS.get(row["severity"], row["severity"]),
             row["count"],
         )
-        for row in exeats.values("exeat_type")
-        .annotate(count=Count("id"))
-        .order_by("-count", "exeat_type")
+        for row in severity_agg
     ]
-    attendance_rows = [
-        (
-            row["house__name"],
-            row["expected"],
-            row["present"],
-            f'{round(row["present"] * 100 / row["expected"], 1) if row["expected"] else 0}%',
+    if active_incident_count > 0:
+        student_incident_counts = list(
+            active_incidents.values("student_id").annotate(incident_count=Count("id"))
         )
-        for row in sessions.values("house__name")
+        students_with_incidents = len(student_incident_counts)
+        repeat_students = sum(
+            1 for row in student_incident_counts if row["incident_count"] >= 2
+        )
+    else:
+        students_with_incidents = 0
+        repeat_students = 0
+
+    attendance_by_house = list(
+        sessions.values("house__name")
         .annotate(
             expected=Count("entries"),
             present=Count(
@@ -1581,15 +1599,20 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
             ),
         )
         .order_by("house__name")
-    ]
-    severity_rows = [
+    )
+    expected_marks = sum(row["expected"] for row in attendance_by_house)
+    present_marks = sum(row["present"] for row in attendance_by_house)
+    attendance_rate = (
+        round(present_marks * 100 / expected_marks, 1) if expected_marks else 0
+    )
+    attendance_rows = [
         (
-            _SEVERITY_LABELS.get(row["severity"], row["severity"]),
-            row["count"],
+            row["house__name"],
+            row["expected"],
+            row["present"],
+            f'{round(row["present"] * 100 / row["expected"], 1) if row["expected"] else 0}%',
         )
-        for row in active_incidents.values("severity")
-        .annotate(count=Count("id"))
-        .order_by("severity")
+        for row in attendance_by_house
     ]
 
     capacity_exceptions = DormitoryCapacityException.objects.select_related(
@@ -1601,9 +1624,15 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
         capacity_exceptions = capacity_exceptions.filter(ends_at__date__gte=start)
     if end is not None:
         capacity_exceptions = capacity_exceptions.filter(starts_at__date__lte=end)
-    active_exception_count = capacity_exceptions.filter(
-        starts_at__lte=now, ends_at__gte=now
-    ).count()
+    exception_list = list(capacity_exceptions.order_by("-starts_at")[:101])
+    if len(exception_list) <= 100:
+        active_exception_count = sum(
+            1 for exc in exception_list if exc.starts_at <= now <= exc.ends_at
+        )
+    else:
+        active_exception_count = capacity_exceptions.filter(
+            starts_at__lte=now, ends_at__gte=now
+        ).count()
     capacity_exception_rows = [
         (
             exception.dormitory.house.name,
@@ -1621,7 +1650,7 @@ def get_boarding_kpi_pack(house_id=None, term=None, date_from=None, date_to=None
             ),
             exception.reason,
         )
-        for exception in capacity_exceptions.order_by("-starts_at")[:100]
+        for exception in exception_list[:100]
     ]
 
     return {
