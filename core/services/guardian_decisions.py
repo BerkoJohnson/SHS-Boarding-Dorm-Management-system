@@ -31,9 +31,12 @@ from core.models import (
     SMSDelivery,
     StaffNotification,
     UserProfile,
+    WhatsAppConfiguration,
+    WhatsAppDelivery,
     get_user_profile,
 )
 from core.services.sms import enqueue_exeat_event_sms, normalize_phone_number
+from core.services.whatsapp import whatsapp_consent_guardian
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +80,35 @@ def _digest(raw_token):
 def _guardian_phone(exeat):
     guardian = getattr(exeat.student, "guardian", None) if exeat.student_id else None
     return normalize_phone_number(getattr(guardian, "phone_number", ""))
+
+
+def guardian_consent_channels(exeat) -> dict:
+    """Return available online guardian consent delivery channels for ``exeat``."""
+    sms_enabled = SMSConfiguration.is_enabled()
+    wa_guardian = whatsapp_consent_guardian(exeat)
+    return {
+        "sms": sms_enabled,
+        "whatsapp": wa_guardian is not None,
+        "whatsapp_guardian": wa_guardian,
+    }
+
+
+def has_online_consent_channel(exeat) -> bool:
+    """True when SMS or an opted-in WhatsApp channel can deliver consent links."""
+    channels = guardian_consent_channels(exeat)
+    return bool(channels["sms"] or channels["whatsapp"])
+
+
+def _consent_guardian_phone(exeat) -> str:
+    """Return the guardian phone targeted by an online consent link."""
+    primary_phone = _guardian_phone(exeat)
+    wa_guardian = whatsapp_consent_guardian(exeat)
+    wa_phone = (
+        normalize_phone_number(wa_guardian.phone_number) if wa_guardian else ""
+    )
+    if SMSConfiguration.is_enabled():
+        return primary_phone or wa_phone
+    return wa_phone or primary_phone
 
 
 def _is_public_hostname(hostname):
@@ -141,7 +173,7 @@ def issue_decision_link(exeat, *, origin, ttl_hours=None):
     raw_token = secrets.token_urlsafe(TOKEN_BYTES)
     exeat.guardian_decision_token_hash = _digest(raw_token)
     exeat.guardian_decision_expires_at = expires_at
-    exeat.guardian_decision_phone = _guardian_phone(exeat)
+    exeat.guardian_decision_phone = _consent_guardian_phone(exeat)
     exeat.save(
         update_fields=[
             "guardian_decision_token_hash",
@@ -165,7 +197,9 @@ def issue_decision_link_for_request(exeat, request):
     the marketing domain.
     """
 
-    if not _guardian_phone(exeat):
+    if not has_online_consent_channel(exeat):
+        return None
+    if not _consent_guardian_phone(exeat):
         return None
     origin = _guardian_decision_origin(request)
     if not origin:
@@ -391,11 +425,7 @@ def record_guardian_phone_decision(
 
 @transaction.atomic
 def reissue_guardian_decision_link(exeat, request, *, actor=None):
-    """Issue a new guardian consent link on a pending pass and queue its SMS."""
-    if not SMSConfiguration.is_enabled():
-        raise GuardianDecisionError(
-            "SMS dispatch is disabled for this school; no guardian consent link was sent."
-        )
+    """Issue a new guardian consent link on a pending pass and queue delivery."""
     exeat = (
         Exeat.objects.select_for_update(of=("self",))
         .select_related(
@@ -406,13 +436,21 @@ def reissue_guardian_decision_link(exeat, request, *, actor=None):
         )
         .get(pk=exeat.pk)
     )
+    if not has_online_consent_channel(exeat):
+        if WhatsAppConfiguration.is_enabled():
+            raise GuardianDecisionError(
+                "SMS dispatch is disabled and no guardian has opted in to WhatsApp for this student; no guardian consent link was sent."
+            )
+        raise GuardianDecisionError(
+            "SMS dispatch is disabled and WhatsApp is not enabled; no guardian consent link was sent."
+        )
     if exeat.status != Exeat.Status.PENDING:
         raise GuardianDecisionError(
             "Only pending requests can receive a new guardian consent link."
         )
     if exeat.guardian_decision:
         raise GuardianDecisionError("This request has already been answered.")
-    if not _guardian_phone(exeat):
+    if not _consent_guardian_phone(exeat):
         raise GuardianDecisionError(
             "Record a primary or secondary guardian phone number before sending a consent link."
         )
@@ -434,13 +472,22 @@ def reissue_guardian_decision_link(exeat, request, *, actor=None):
             "Could not generate an active guardian consent link for this departure window."
         )
 
-    # Pass a token-derived occurrence_key so SMSDelivery.dedupe_key allows resending.
-    deliveries = enqueue_exeat_event_sms(
+    # Pass a token-derived occurrence_key so SMSDelivery/WhatsAppDelivery dedupe_key allows resending.
+    occurrence_key = f"reissue:{exeat.guardian_decision_token_hash[:12]}"
+    sms_deliveries = enqueue_exeat_event_sms(
         exeat,
         SMSDelivery.EventType.REQUESTED,
-        occurrence_key=f"reissue:{exeat.guardian_decision_token_hash[:12]}",
+        occurrence_key=occurrence_key,
         decision_link=link.url,
     )
+    whatsapp_deliveries = list(
+        WhatsAppDelivery.objects.filter(
+            exeat=exeat,
+            event_type=WhatsAppDelivery.EventType.REQUESTED,
+            dedupe_key__endswith=f":{occurrence_key}",
+        )
+    )
+    deliveries = [*sms_deliveries, *whatsapp_deliveries]
     AuditEvent.record(
         action=AuditEvent.Action.ADMIN_EDIT,
         actor=actor,
@@ -459,12 +506,16 @@ def reissue_guardian_decision_link(exeat, request, *, actor=None):
                 if exeat.guardian_decision_expires_at
                 else None
             ),
-            "sms_queued": len(deliveries),
+            "sms_queued": len(sms_deliveries),
+            "whatsapp_queued": len(whatsapp_deliveries),
         },
         metadata={
             "event": "guardian_link_reissued",
             "had_previous_token": had_previous_token,
-            "sms_delivery_ids": [str(delivery.pk) for delivery in deliveries],
+            "sms_delivery_ids": [str(delivery.pk) for delivery in sms_deliveries],
+            "whatsapp_delivery_ids": [
+                str(delivery.pk) for delivery in whatsapp_deliveries
+            ],
         },
     )
     return link, deliveries

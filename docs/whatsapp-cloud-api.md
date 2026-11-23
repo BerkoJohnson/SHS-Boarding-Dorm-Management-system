@@ -15,12 +15,16 @@ from SMS.
    the Graph API version for that app. Keep these values in the server's secret
    environment only; do not put them in source control or browser-visible
    settings.
-3. Create and obtain approval for two utility message templates in the same
+3. Create and obtain approval for three utility message templates in the same
    WhatsApp Business Account:
    - `school_exeat_update`, language `en_US`, with five body parameters in this
      order: guardian/staff name, student name, status text, exeat reference,
      expected return time. For example:
      `Hello {{1}}, update for {{2}}: exeat {{4}} is {{3}}. Expected return: {{5}}.`
+   - `school_exeat_consent`, language `en_US`, with six body parameters in this
+     order: guardian name, student name, status text, exeat reference,
+     expected return time, single-use guardian consent URL. For example:
+     `Hello {{1}}, {{2}} has a pending exeat ({{4}}, {{3}}). Expected return: {{5}}. Review and respond: {{6}}`
    - `school_notice`, language `en_US`, with two body parameters: guardian name,
      notice text. For example: `Hello {{1}}, school notice: {{2}}.`
 4. Configure the Meta app's webhook callback as
@@ -45,6 +49,7 @@ Set these variables in the server's secret environment:
 | `WHATSAPP_GRAPH_API_VERSION` | Graph API version, formatted like `vNN.N` |
 | `WHATSAPP_TENANT_SCHEMA` | Exact schema allowed to send during the single-school pilot |
 | `WHATSAPP_EXEAT_TEMPLATE` | Approved exeat template name (default `school_exeat_update`) |
+| `WHATSAPP_EXEAT_CONSENT_TEMPLATE` | Approved exeat guardian consent template name with 6 parameters including the consent URL (default `school_exeat_consent`) |
 | `WHATSAPP_NOTICE_TEMPLATE` | Approved notice template name (default `school_notice`) |
 | `WHATSAPP_TEMPLATE_LANGUAGE` | Exact approved template locale (default `en_US`) |
 

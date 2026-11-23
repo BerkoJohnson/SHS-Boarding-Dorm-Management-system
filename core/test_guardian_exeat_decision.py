@@ -36,7 +36,10 @@ from core.models import (
     SMSDelivery,
     StaffNotification,
     StaffRole,
+    WhatsAppConfiguration,
+    WhatsAppDelivery,
 )
+from core.services.exeat_policy import evaluate_exeat_policy
 from core.services.guardian_decisions import (
     LINK_ANSWERED,
     GuardianDecisionError,
@@ -1126,6 +1129,7 @@ class GuardianConsentPhase2WorkflowTests(_AnsweredRequest, TestCase):
             self.category.save(update_fields=["guardian_consent_required"])
 
     def test_category_guardian_consent_required_blocks_ordinary_single_approval(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
         now = timezone.now()
         exeat = Exeat.objects.create(
             student=self.student,
@@ -1153,6 +1157,7 @@ class GuardianConsentPhase2WorkflowTests(_AnsweredRequest, TestCase):
         self.assertEqual(exeat.status, Exeat.Status.PENDING)
 
     def test_category_guardian_consent_required_blocks_bulk_approval(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
         now = timezone.now()
         exeat = Exeat.objects.create(
             student=self.student,
@@ -1175,6 +1180,260 @@ class GuardianConsentPhase2WorkflowTests(_AnsweredRequest, TestCase):
         self.assertEqual(exeat.status, Exeat.Status.PENDING)
         messages_text = " ".join(str(m) for m in response.context["messages"])
         self.assertIn("require guardian consent before approval", messages_text)
+
+    @override_settings(SMS_ENABLED=False, ALLOWED_HOSTS=["unity.example.gh", "testserver", "localhost"])
+    def test_both_channels_disabled_unblocks_create_policy_and_approvals(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        WhatsAppConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        departure = (timezone.now() + timedelta(days=1)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+        expected_return = departure.replace(hour=14)
+        self.client.force_login(self.hm)
+
+        create_response = self.client.post(
+            "/exeats/new/",
+            data={
+                "student": str(self.student.pk),
+                "category": str(self.category.pk),
+                "exeat_type": Exeat.ExeatType.MEDICAL,
+                "expected_departure": departure.strftime("%Y-%m-%dT%H:%M"),
+                "expected_return": expected_return.strftime("%Y-%m-%dT%H:%M"),
+                "destination": "Clinic",
+                "reason": "Routine checkup",
+            },
+            HTTP_HOST="unity.example.gh",
+            secure=True,
+            follow=True,
+        )
+        self.assertEqual(create_response.status_code, 200)
+        messages_text = " ".join(str(m) for m in create_response.context["messages"])
+        self.assertNotIn("No online guardian consent link", messages_text)
+
+        exeat = Exeat.objects.latest("created_at")
+        self.assertEqual(exeat.guardian_decision_token_hash, "")
+        policy = evaluate_exeat_policy(exeat)
+        self.assertFalse(policy["missing_guardian_consent"])
+        self.assertTrue(policy["guardian_consent_waived_channels_disabled"])
+
+        detail_response = self.client.get(reverse("core:exeat_detail", args=[exeat.pk]))
+        self.assertContains(detail_response, "ordinary approval is not blocked")
+        self.assertNotContains(detail_response, "Issue Consent Link")
+
+        self.client.post(reverse("core:exeat_action", args=[exeat.pk, "approve"]))
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.APPROVED)
+
+        # Create a second medical request and verify bulk approval also succeeds.
+        second = Exeat.objects.create(
+            student=create_student(
+                "GD-401",
+                full_name="Ama Mensah",
+                house=self.house,
+                guardian=self.guardian,
+            ),
+            academic_term=self.term,
+            category=self.category,
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            reason="Follow-up visit",
+            destination="Clinic",
+            expected_departure=departure,
+            expected_return=expected_return,
+            status=Exeat.Status.PENDING,
+        )
+        self.client.force_login(self.admin)
+        self.client.post(
+            reverse("core:exeat_bulk_approve"),
+            {"exeat_ids": [str(second.pk)]},
+        )
+        second.refresh_from_db()
+        self.assertEqual(second.status, Exeat.Status.APPROVED)
+
+    @override_settings(SMS_ENABLED=False)
+    def test_both_channels_disabled_still_blocks_when_guardian_rejected_by_phone(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        WhatsAppConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            category=self.category,
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            reason="Hospital checkup",
+            destination="Hospital",
+            expected_departure=now + timedelta(hours=2),
+            expected_return=now + timedelta(hours=6),
+            status=Exeat.Status.PENDING,
+        )
+        record_guardian_phone_decision(
+            exeat,
+            Exeat.GuardianDecision.REJECTED,
+            actor=self.hm,
+            notes="Guardian asked to reschedule.",
+        )
+
+        with self.assertRaises(ValueError) as ctx:
+            approve_exeat(exeat, actor=self.hm)
+        self.assertIn("guardian rejection", str(ctx.exception).lower())
+
+        self.client.force_login(self.hm)
+        self.client.post(reverse("core:exeat_action", args=[exeat.pk, "approve"]))
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.PENDING)
+
+    @override_settings(
+        TENANCY_ENABLED=False,
+        SMS_ENABLED=False,
+        ALLOWED_HOSTS=["unity.example.gh", "testserver", "localhost"],
+        WHATSAPP_ACCESS_TOKEN="test-token",
+        WHATSAPP_PHONE_NUMBER_ID="123456789",
+        WHATSAPP_APP_SECRET="test-app-secret",
+        WHATSAPP_VERIFY_TOKEN="test-verify-token",
+        WHATSAPP_GRAPH_API_VERSION="v21.0",
+        WHATSAPP_TEMPLATE_LANGUAGE="en_US",
+    )
+    def test_whatsapp_only_with_opted_in_guardian_sends_consent_and_blocks_until_answered(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        WhatsAppConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
+        self.guardian.whatsapp_opt_in = True
+        self.guardian.save(update_fields=["whatsapp_opt_in"])
+
+        departure = (timezone.now() + timedelta(days=1)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+        expected_return = departure.replace(hour=14)
+        self.client.force_login(self.hm)
+
+        create_response = self.client.post(
+            "/exeats/new/",
+            data={
+                "student": str(self.student.pk),
+                "category": str(self.category.pk),
+                "exeat_type": Exeat.ExeatType.MEDICAL,
+                "expected_departure": departure.strftime("%Y-%m-%dT%H:%M"),
+                "expected_return": expected_return.strftime("%Y-%m-%dT%H:%M"),
+                "destination": "Regional Hospital",
+                "reason": "Specialist checkup",
+            },
+            HTTP_HOST="unity.example.gh",
+            secure=True,
+            follow=True,
+        )
+        self.assertEqual(create_response.status_code, 200)
+
+        exeat = Exeat.objects.latest("created_at")
+        self.assertTrue(exeat.guardian_decision_token_hash)
+        self.assertFalse(SMSDelivery.objects.filter(exeat=exeat).exists())
+        wa_delivery = WhatsAppDelivery.objects.get(
+            exeat=exeat,
+            event_type=WhatsAppDelivery.EventType.REQUESTED,
+        )
+        self.assertEqual(wa_delivery.template_name, "school_exeat_consent")
+        self.assertEqual(len(wa_delivery.template_parameters), 6)
+        consent_url = wa_delivery.template_parameters[5]
+        self.assertIn("https://unity.example.gh/gd/", consent_url)
+
+        policy = evaluate_exeat_policy(exeat)
+        self.assertTrue(policy["missing_guardian_consent"])
+        self.assertTrue(policy["online_consent_channel_available"])
+        self.assertFalse(policy["guardian_consent_waived_channels_disabled"])
+
+        with self.assertRaises(ValueError):
+            approve_exeat(exeat, actor=self.hm)
+
+        self.client.force_login(self.admin)
+        self.client.post(
+            reverse("core:exeat_bulk_approve"),
+            {"exeat_ids": [str(exeat.pk)]},
+        )
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.PENDING)
+
+        self.client.force_login(self.hm)
+        detail_response = self.client.get(reverse("core:exeat_detail", args=[exeat.pk]))
+        self.assertContains(detail_response, "Consent link WhatsApp queued")
+        self.assertContains(detail_response, "Resend Consent Link")
+
+        reissue_response = self.client.post(
+            reverse("core:exeat_reissue_guardian_link", args=[exeat.pk]),
+            HTTP_HOST="unity.example.gh",
+            secure=True,
+            follow=True,
+        )
+        self.assertEqual(reissue_response.status_code, 200)
+        self.assertContains(reissue_response, "queued via WhatsApp")
+        self.assertEqual(
+            WhatsAppDelivery.objects.filter(
+                exeat=exeat,
+                event_type=WhatsAppDelivery.EventType.REQUESTED,
+                template_name="school_exeat_consent",
+            ).count(),
+            2,
+        )
+
+        latest_wa = WhatsAppDelivery.objects.filter(
+            exeat=exeat,
+            event_type=WhatsAppDelivery.EventType.REQUESTED,
+            template_name="school_exeat_consent",
+        ).latest("created_at")
+        token_in_link = latest_wa.template_parameters[5].rstrip("/").split("/")[-1]
+        consent_post = Client().post(
+            f"/gd/{token_in_link}/",
+            {"decision": Exeat.GuardianDecision.APPROVED},
+        )
+        self.assertEqual(consent_post.status_code, 200)
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.guardian_decision, Exeat.GuardianDecision.APPROVED)
+
+        approve_exeat(exeat, actor=self.hm)
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.APPROVED)
+
+    @override_settings(
+        TENANCY_ENABLED=False,
+        SMS_ENABLED=False,
+        ALLOWED_HOSTS=["unity.example.gh", "testserver", "localhost"],
+    )
+    def test_whatsapp_enabled_without_guardian_opt_in_does_not_block_approval(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        WhatsAppConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
+        self.guardian.whatsapp_opt_in = False
+        self.guardian.save(update_fields=["whatsapp_opt_in"])
+
+        departure = (timezone.now() + timedelta(days=1)).replace(
+            hour=10, minute=0, second=0, microsecond=0
+        )
+        expected_return = departure.replace(hour=14)
+        self.client.force_login(self.hm)
+        response = self.client.post(
+            "/exeats/new/",
+            data={
+                "student": str(self.student.pk),
+                "category": str(self.category.pk),
+                "exeat_type": Exeat.ExeatType.MEDICAL,
+                "expected_departure": departure.strftime("%Y-%m-%dT%H:%M"),
+                "expected_return": expected_return.strftime("%Y-%m-%dT%H:%M"),
+                "destination": "Clinic",
+                "reason": "Lab review",
+            },
+            HTTP_HOST="unity.example.gh",
+            secure=True,
+            follow=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        messages_text = " ".join(str(m) for m in response.context["messages"])
+        self.assertNotIn("No online guardian consent link", messages_text)
+
+        exeat = Exeat.objects.latest("created_at")
+        self.assertEqual(exeat.guardian_decision_token_hash, "")
+        self.assertFalse(WhatsAppDelivery.objects.filter(exeat=exeat).exists())
+        policy = evaluate_exeat_policy(exeat)
+        self.assertFalse(policy["missing_guardian_consent"])
+        self.assertTrue(policy["guardian_consent_waived_channels_disabled"])
+
+        approve_exeat(exeat, actor=self.hm)
+        exeat.refresh_from_db()
+        self.assertEqual(exeat.status, Exeat.Status.APPROVED)
 
     def test_category_guardian_consent_required_allows_emergency_override(self):
         now = timezone.now()

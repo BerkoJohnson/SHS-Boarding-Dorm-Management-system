@@ -127,6 +127,86 @@ class WhatsAppIntegrationTests(TestCase):
             "An alternate number without its own consent must not be used.",
         )
 
+    def test_requested_exeat_sends_consent_template_only_to_consent_guardian(self):
+        secondary = Guardian.objects.create(
+            full_name="Secondary Guardian",
+            phone_number="0240000005",
+            whatsapp_opt_in=True,
+        )
+        self.student.secondary_guardian = secondary
+        self.student.save(update_fields=["secondary_guardian"])
+        hm_user = User.objects.create_user(username="wa-hm-user", password="test-password")
+        hm_user.profile.role = StaffRole.HOUSEMASTER
+        hm_user.profile.phone_number = "0240000006"
+        hm_user.profile.whatsapp_opt_in = True
+        hm_user.profile.save(update_fields=["role", "phone_number", "whatsapp_opt_in"])
+        self.housemaster.user = hm_user
+        self.housemaster.save(update_fields=["user"])
+
+        pending_exeat = Exeat.objects.create(
+            student=self.student,
+            exeat_type=Exeat.ExeatType.TOWN,
+            reason="Dental appointment",
+            destination="Cape Coast",
+            expected_departure=timezone.now() + timezone.timedelta(hours=2),
+            expected_return=timezone.now() + timezone.timedelta(hours=6),
+            status=Exeat.Status.PENDING,
+        )
+        link = "https://school.example.gh/gd/tok123/"
+        deliveries = enqueue_exeat_event_whatsapp(
+            pending_exeat,
+            WhatsAppDelivery.EventType.REQUESTED,
+            decision_link=link,
+        )
+        by_phone = {delivery.phone_number: delivery for delivery in deliveries}
+        self.assertEqual(len(by_phone), 3)
+
+        primary_delivery = by_phone["+233240000000"]
+        self.assertEqual(primary_delivery.template_name, "school_exeat_consent")
+        self.assertEqual(len(primary_delivery.template_parameters), 6)
+        self.assertEqual(primary_delivery.template_parameters[5], link)
+
+        for other_phone in ("+233240000005", "+233240000006"):
+            other_delivery = by_phone[other_phone]
+            self.assertEqual(other_delivery.template_name, "school_exeat_update")
+            self.assertEqual(len(other_delivery.template_parameters), 5)
+            self.assertNotIn(link, other_delivery.template_parameters)
+
+        # When primary is opted out, secondary guardian becomes the consent recipient.
+        self.guardian.whatsapp_opt_in = False
+        self.guardian.save(update_fields=["whatsapp_opt_in"])
+        second_exeat = Exeat.objects.create(
+            student=self.student,
+            exeat_type=Exeat.ExeatType.TOWN,
+            reason="Eye clinic",
+            destination="Kumasi",
+            expected_departure=timezone.now() + timezone.timedelta(hours=3),
+            expected_return=timezone.now() + timezone.timedelta(hours=7),
+            status=Exeat.Status.PENDING,
+        )
+        second_link = "https://school.example.gh/gd/tok456/"
+        second_deliveries = {
+            d.phone_number: d
+            for d in enqueue_exeat_event_whatsapp(
+                second_exeat,
+                WhatsAppDelivery.EventType.REQUESTED,
+                decision_link=second_link,
+            )
+        }
+        self.assertNotIn("+233240000000", second_deliveries)
+        self.assertEqual(
+            second_deliveries["+233240000005"].template_name,
+            "school_exeat_consent",
+        )
+        self.assertEqual(
+            second_deliveries["+233240000005"].template_parameters[5],
+            second_link,
+        )
+        self.assertEqual(
+            second_deliveries["+233240000006"].template_name,
+            "school_exeat_update",
+        )
+
     def test_group_notices_skip_guardians_without_whatsapp_consent(self):
         opted_out_guardian = Guardian.objects.create(
             full_name="Nonconsenting Guardian",

@@ -84,6 +84,7 @@ from .models import (
     SMSOptOut,
     WhatsAppConfiguration,
     WhatsAppConversation,
+    WhatsAppDelivery,
     WhatsAppHelpTopic,
     WhatsAppMessage,
     GroupSMSCampaign,
@@ -226,12 +227,14 @@ from .services.guardian_decisions import (
     decision_link_status,
     guardian_decision_origin,
     guardian_rejected,
+    has_online_consent_channel,
     issue_decision_link_for_request,
     record_guardian_decision,
     reissue_guardian_decision_link,
     resolve_decision_link,
 )
 from .services.sms import enqueue_exeat_event_sms, normalize_phone_number
+from .services.whatsapp import whatsapp_consent_guardian
 from .services.group_sms import (
     count_unreachable_for_form,
     create_group_sms_campaign,
@@ -999,7 +1002,14 @@ def exeat_bulk_approve_view(request):
                     get_approvable_pending_for_user(request.user)
                     .select_for_update(of=("self",))
                     .filter(pk=exeat_id)
-                    .select_related("category", "student", "student__house", "approved_by")
+                    .select_related(
+                        "category",
+                        "student",
+                        "student__house",
+                        "student__guardian",
+                        "student__secondary_guardian",
+                        "approved_by",
+                    )
                     .first()
                 )
                 if exeat is None:
@@ -4439,9 +4449,10 @@ def exeat_create_view(request):
             exeat.policy_evaluation = evaluate_exeat_policy(exeat)
             exeat.save(update_fields=["policy_evaluation"])
             guardian_link = issue_decision_link_for_request(exeat, request)
+            wa_guardian = whatsapp_consent_guardian(exeat)
             guardian_has_phone = bool(
-                exeat.student.guardian
-                and exeat.student.guardian.phone_number
+                (exeat.student.guardian and exeat.student.guardian.phone_number)
+                or wa_guardian is not None
             )
             enqueue_exeat_event_sms(
                 exeat,
@@ -4481,7 +4492,7 @@ def exeat_create_view(request):
                 request,
                 f"Exeat Request {exeat.exeat_number} submitted for {exeat.student.full_name}.{routing_note}",
             )
-            if guardian_has_phone and guardian_link is None:
+            if has_online_consent_channel(exeat) and guardian_has_phone and guardian_link is None:
                 if guardian_decision_origin(request):
                     messages.warning(
                         request,
@@ -4550,6 +4561,19 @@ def exeat_create_view(request):
     return render(request, "core/exeats/create.html", context)
 
 
+def _delivery_channel_label(deliveries) -> str:
+    """Return a concise label describing which channels received deliveries."""
+    has_sms = any(isinstance(item, SMSDelivery) for item in deliveries)
+    has_whatsapp = any(isinstance(item, WhatsAppDelivery) for item in deliveries)
+    if has_sms and has_whatsapp:
+        return "SMS and WhatsApp"
+    if has_sms:
+        return "SMS"
+    if has_whatsapp:
+        return "WhatsApp"
+    return ""
+
+
 def _guardian_consent_permissions(user, exeat):
     """Return ``(can_manage, is_admin_or_senior)`` for guardian consent actions."""
     profile = get_user_profile(user)
@@ -4608,10 +4632,23 @@ def exeat_detail_view(request, pk):
         .first()
     )
     sms_enabled = SMSConfiguration.is_enabled()
+    whatsapp_consent_available = whatsapp_consent_guardian(exeat) is not None
+    online_consent_channel_available = sms_enabled or whatsapp_consent_available
     fallback_requested_sms = (
         exeat.sms_deliveries.filter(
             event_type=SMSDelivery.EventType.REQUESTED,
             fallback_for__isnull=False,
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    consent_template = getattr(
+        settings, "WHATSAPP_EXEAT_CONSENT_TEMPLATE", "school_exeat_consent"
+    )
+    latest_requested_whatsapp = (
+        exeat.whatsapp_deliveries.filter(
+            event_type=WhatsAppDelivery.EventType.REQUESTED,
+            template_name=consent_template,
         )
         .order_by("-created_at")
         .first()
@@ -4629,7 +4666,10 @@ def exeat_detail_view(request, pk):
             "exeat_policy": policy,
             "latest_requested_sms": latest_requested_sms,
             "fallback_requested_sms": fallback_requested_sms,
+            "latest_requested_whatsapp": latest_requested_whatsapp,
             "sms_enabled": sms_enabled,
+            "whatsapp_consent_available": whatsapp_consent_available,
+            "online_consent_channel_available": online_consent_channel_available,
             "exeat_confirmations": exeat.confirmations.select_related(
                 "confirmed_by"
             ).all(),
@@ -9576,9 +9616,10 @@ def exeat_reschedule_view(request, pk):
                         except GuardianDecisionError:
                             pass
                         else:
-                            if deliveries:
+                            channel_label = _delivery_channel_label(deliveries)
+                            if channel_label:
                                 schedule_note = (
-                                    " A new guardian consent link has been queued via SMS "
+                                    f" A new guardian consent link has been queued via {channel_label} "
                                     "for the updated schedule."
                                 )
                             else:
@@ -10634,14 +10675,7 @@ def exeat_record_guardian_decision_view(request, pk):
 @require_POST
 @tenant_feature_required("exeat_gate")
 def exeat_reissue_guardian_link_view(request, pk):
-    """Issue a fresh guardian consent link on an unanswered pending pass and queue SMS."""
-    if not SMSConfiguration.is_enabled():
-        messages.warning(
-            request,
-            "SMS dispatch is disabled. The guardian consent link was not sent.",
-        )
-        return redirect("core:exeat_detail", pk=pk)
-
+    """Issue a fresh guardian consent link on an unanswered pending pass and queue delivery."""
     exeat = get_object_or_404(
         filter_exeats_for_user(
             request.user,
@@ -10663,6 +10697,19 @@ def exeat_reissue_guardian_link_view(request, pk):
         )
         return redirect("core:exeat_detail", pk=pk)
 
+    if not has_online_consent_channel(exeat):
+        if WhatsAppConfiguration.is_enabled():
+            messages.warning(
+                request,
+                "SMS dispatch is disabled and no guardian has opted in to WhatsApp for this student. The guardian consent link was not sent.",
+            )
+        else:
+            messages.warning(
+                request,
+                "SMS dispatch is disabled and WhatsApp is not enabled. The guardian consent link was not sent.",
+            )
+        return redirect("core:exeat_detail", pk=pk)
+
     try:
         _link, deliveries = reissue_guardian_decision_link(
             exeat,
@@ -10670,15 +10717,16 @@ def exeat_reissue_guardian_link_view(request, pk):
             actor=request.user,
         )
         invalidate_header_context_cache(request.user, request=request)
-        if deliveries:
+        channel_label = _delivery_channel_label(deliveries)
+        if channel_label:
             messages.success(
                 request,
-                "New guardian consent link issued and queued via SMS. Any previous link is no longer valid.",
+                f"New guardian consent link issued and queued via {channel_label}. Any previous link is no longer valid.",
             )
         else:
             messages.info(
                 request,
-                "A new guardian consent link was generated, though SMS dispatch is disabled or blocked by quota.",
+                "A new guardian consent link was generated, though dispatch was skipped or blocked by quota.",
             )
     except GuardianDecisionError as err:
         messages.error(request, str(err))

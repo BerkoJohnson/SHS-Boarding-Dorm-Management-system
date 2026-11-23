@@ -309,6 +309,10 @@
             <div class="mt-1.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
               Guardian consent required before ordinary approval.
             </div>
+            {% elif exeat.policy_evaluation.guardian_consent_waived_channels_disabled %}
+            <div class="mt-1.5 text-[10px] text-slate-600 dark:text-slate-400">
+              Online consent unavailable (SMS/WhatsApp off) — approval not blocked; phone consent optional.
+            </div>
             {% endif %}
           </div>
           {% endif %}

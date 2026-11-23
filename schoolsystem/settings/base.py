@@ -540,6 +540,9 @@ WHATSAPP_TENANT_SCHEMA = os.getenv("WHATSAPP_TENANT_SCHEMA", "").strip()
 WHATSAPP_EXEAT_TEMPLATE = os.getenv(
     "WHATSAPP_EXEAT_TEMPLATE", "school_exeat_update"
 ).strip()
+WHATSAPP_EXEAT_CONSENT_TEMPLATE = os.getenv(
+    "WHATSAPP_EXEAT_CONSENT_TEMPLATE", "school_exeat_consent"
+).strip()
 WHATSAPP_NOTICE_TEMPLATE = os.getenv(
     "WHATSAPP_NOTICE_TEMPLATE", "school_notice"
 ).strip()

@@ -331,7 +331,14 @@ def bulk_approve_exeats(request):
                 exeat = (
                     get_approvable_pending_for_user(request.api_user)
                     .select_for_update(of=("self",))
-                    .select_related("category", "student", "student__house", "approved_by")
+                    .select_related(
+                        "category",
+                        "student",
+                        "student__house",
+                        "student__guardian",
+                        "student__secondary_guardian",
+                        "approved_by",
+                    )
                     .filter(pk=exeat_id)
                     .first()
                 )

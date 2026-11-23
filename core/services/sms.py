@@ -306,6 +306,7 @@ def enqueue_exeat_event_sms(
         exeat,
         event_type,
         occurrence_key=occurrence_key,
+        decision_link=decision_link,
     )
     if not SMSConfiguration.is_enabled():
         return []

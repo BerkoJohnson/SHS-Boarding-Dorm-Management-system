@@ -119,6 +119,7 @@ def whatsapp_configuration_errors() -> list[str]:
         "WHATSAPP_VERIFY_TOKEN",
         "WHATSAPP_GRAPH_API_VERSION",
         "WHATSAPP_EXEAT_TEMPLATE",
+        "WHATSAPP_EXEAT_CONSENT_TEMPLATE",
         "WHATSAPP_NOTICE_TEMPLATE",
         "WHATSAPP_TEMPLATE_LANGUAGE",
     )
@@ -210,11 +211,40 @@ def _exeat_parameters(exeat: Exeat, name: str, event_type: str) -> list[str]:
     ]
 
 
+def _exeat_consent_parameters(
+    exeat: Exeat,
+    name: str,
+    event_type: str,
+    decision_link: str,
+) -> list[str]:
+    return [*_exeat_parameters(exeat, name, event_type), decision_link]
+
+
+def whatsapp_consent_guardian(exeat: Exeat) -> Guardian | None:
+    """Return the opted-in guardian eligible to receive a WhatsApp consent link."""
+    if not WhatsAppConfiguration.is_enabled():
+        return None
+    if not getattr(exeat, "student_id", None):
+        return None
+    student = exeat.student
+    if student is None:
+        return None
+    for guardian in (student.guardian, student.secondary_guardian):
+        if (
+            guardian is not None
+            and guardian.whatsapp_opt_in
+            and normalize_phone_number(guardian.phone_number)
+        ):
+            return guardian
+    return None
+
+
 def enqueue_exeat_event_whatsapp(
     exeat: Exeat,
     event_type: str,
     *,
     occurrence_key: str = "",
+    decision_link: str = "",
 ) -> list[WhatsAppDelivery]:
     if event_type not in _EXEAT_EVENT_LABELS:
         raise ValueError(f"Unsupported WhatsApp exeat event: {event_type}")
@@ -223,6 +253,7 @@ def enqueue_exeat_event_whatsapp(
 
     _pilot_tenant_schema()
     recipients: dict[str, str] = {}
+    consent_phone = ""
     if exeat.student_id:
         student = (
             Student.objects.select_related(
@@ -239,6 +270,12 @@ def enqueue_exeat_event_whatsapp(
                 phone = normalize_phone_number(guardian.phone_number)
                 if phone:
                     recipients.setdefault(phone, guardian.full_name)
+                    if (
+                        not consent_phone
+                        and event_type == WhatsAppDelivery.EventType.REQUESTED
+                        and decision_link
+                    ):
+                        consent_phone = phone
             if student.house_id:
                 housemasters = HouseMaster.objects.filter(
                     house_id=student.house_id,
@@ -257,15 +294,28 @@ def enqueue_exeat_event_whatsapp(
                         )
 
     deliveries = []
-    template_name = getattr(settings, "WHATSAPP_EXEAT_TEMPLATE", "school_exeat_update")
+    update_template = getattr(
+        settings, "WHATSAPP_EXEAT_TEMPLATE", "school_exeat_update"
+    )
+    consent_template = getattr(
+        settings, "WHATSAPP_EXEAT_CONSENT_TEMPLATE", "school_exeat_consent"
+    )
     for phone, name in recipients.items():
+        if consent_phone and phone == consent_phone:
+            template_name = consent_template
+            parameters = _exeat_consent_parameters(
+                exeat, name, event_type, decision_link
+            )
+        else:
+            template_name = update_template
+            parameters = _exeat_parameters(exeat, name, event_type)
         delivery, _created = _enqueue_delivery(
             exeat=exeat,
             event_type=event_type,
             recipient_name=name,
             phone_number=phone,
             template_name=template_name,
-            parameters=_exeat_parameters(exeat, name, event_type),
+            parameters=parameters,
             dedupe_key=(
                 f"whatsapp:exeat:{event_type}:{exeat.pk}:{phone}:{occurrence_key}"
             ),

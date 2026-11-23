@@ -3,7 +3,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.cache import cache
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from core.api.tests.factories import (
@@ -21,7 +21,11 @@ from core.models import (
     ExeatMovement,
     ExeatReconciliation,
     ExeatReview,
+    Guardian,
+    SMSConfiguration,
     StaffRole,
+    WhatsAppConfiguration,
+    WhatsAppDelivery,
 )
 
 
@@ -208,6 +212,7 @@ class ExeatLifecycleTests(TestCase):
         )
 
     def test_approval_blocked_when_category_requires_guardian_consent(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
         category, _ = ExeatCategory.objects.get_or_create(
             code="medical",
             defaults={
@@ -231,6 +236,7 @@ class ExeatLifecycleTests(TestCase):
         self.assertEqual(response.json()["error"]["code"], "missing_guardian_consent")
 
     def test_bulk_approval_skips_missing_guardian_consent(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
         category, _ = ExeatCategory.objects.get_or_create(
             code="medical",
             defaults={
@@ -256,6 +262,125 @@ class ExeatLifecycleTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()["data"]["counts"]["missing_guardian_consent"], 1)
+
+    @override_settings(SMS_ENABLED=False)
+    def test_approval_and_bulk_approval_succeed_when_sms_and_whatsapp_disabled(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        WhatsAppConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        category, _ = ExeatCategory.objects.get_or_create(
+            code="medical",
+            defaults={
+                "name": "Medical",
+                "legacy_exeat_type": "Medical",
+                "allows_restricted_override": True,
+                "guardian_consent_required": True,
+                "is_active": True,
+            },
+        )
+        if not category.guardian_consent_required:
+            category.guardian_consent_required = True
+            category.save(update_fields=["guardian_consent_required"])
+
+        medical = self._create_exeat(
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            category_id=str(category.pk),
+        )
+        self.assertEqual(
+            Exeat.objects.get(pk=medical["id"]).guardian_decision_token_hash, ""
+        )
+        single = self._post("hm", f"/api/v1/exeats/{medical['id']}/approve/")
+        self.assertEqual(single.status_code, 200, single.content)
+        self.assertEqual(single.json()["data"]["status"], Exeat.Status.APPROVED)
+
+        other_student = create_student(
+            "EX-002", full_name="Kofi Mensah", house=self.house, gender="male"
+        )
+        second = self._create_exeat(
+            student_id=str(other_student.pk),
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            category_id=str(category.pk),
+        )
+        bulk = self._post(
+            "admin",
+            "/api/v1/exeats/bulk-approve/",
+            {"exeat_ids": [second["id"]]},
+        )
+        self.assertEqual(bulk.status_code, 200, bulk.content)
+        self.assertEqual(bulk.json()["data"]["counts"]["approved"], 1)
+        self.assertEqual(bulk.json()["data"]["counts"]["missing_guardian_consent"], 0)
+
+    @override_settings(
+        TENANCY_ENABLED=False,
+        SMS_ENABLED=False,
+        ALLOWED_HOSTS=["unity.example.gh", "testserver", "localhost"],
+        WHATSAPP_ACCESS_TOKEN="test-token",
+        WHATSAPP_PHONE_NUMBER_ID="123456789",
+        WHATSAPP_APP_SECRET="test-app-secret",
+        WHATSAPP_VERIFY_TOKEN="test-verify-token",
+        WHATSAPP_GRAPH_API_VERSION="v21.0",
+        WHATSAPP_TEMPLATE_LANGUAGE="en_US",
+    )
+    def test_whatsapp_only_opted_in_guardian_queues_consent_template_and_blocks_until_answered(self):
+        SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
+        WhatsAppConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
+        guardian = Guardian.objects.create(
+            full_name="WA Parent",
+            phone_number="+233240009999",
+            whatsapp_opt_in=True,
+        )
+        self.student.guardian = guardian
+        self.student.save(update_fields=["guardian"])
+
+        category, _ = ExeatCategory.objects.get_or_create(
+            code="medical",
+            defaults={
+                "name": "Medical",
+                "legacy_exeat_type": "Medical",
+                "allows_restricted_override": True,
+                "guardian_consent_required": True,
+                "is_active": True,
+            },
+        )
+        if not category.guardian_consent_required:
+            category.guardian_consent_required = True
+            category.save(update_fields=["guardian_consent_required"])
+
+        token = self._token("hm")
+        create_response = self.client.post(
+            "/api/v1/exeats/",
+            data=json.dumps(
+                self._create_payload(
+                    exeat_type=Exeat.ExeatType.MEDICAL,
+                    category_id=str(category.pk),
+                )
+            ),
+            content_type="application/json",
+            secure=True,
+            HTTP_HOST="unity.example.gh",
+            **auth(token),
+        )
+        self.assertEqual(create_response.status_code, 201, create_response.content)
+        exeat_id = create_response.json()["data"]["id"]
+
+        wa_delivery = WhatsAppDelivery.objects.get(
+            exeat_id=exeat_id,
+            event_type=WhatsAppDelivery.EventType.REQUESTED,
+        )
+        self.assertEqual(wa_delivery.template_name, "school_exeat_consent")
+        self.assertEqual(len(wa_delivery.template_parameters), 6)
+        self.assertIn("https://unity.example.gh/gd/", wa_delivery.template_parameters[5])
+
+        single = self._post("hm", f"/api/v1/exeats/{exeat_id}/approve/")
+        self.assertEqual(single.status_code, 409)
+        self.assertEqual(single.json()["error"]["code"], "missing_guardian_consent")
+
+        bulk = self._post(
+            "admin",
+            "/api/v1/exeats/bulk-approve/",
+            {"exeat_ids": [exeat_id]},
+        )
+        self.assertEqual(bulk.status_code, 200)
+        self.assertEqual(bulk.json()["data"]["counts"]["missing_guardian_consent"], 1)
 
     def test_bulk_approval_validates_ids_and_batch_size(self):
         invalid_id = self._post(

@@ -4,6 +4,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from core.models import AcademicPeriod, Exeat, ExeatConfirmation
+from core.services.guardian_decisions import has_online_consent_channel
 
 
 def ensure_required_confirmations(exeat):
@@ -177,9 +178,18 @@ def evaluate_exeat_policy(exeat):
         reason = "The restricted-period exception is authorized with a recorded reason."
 
     guardian_consent_required = bool(category and category.guardian_consent_required)
+    online_consent_available = (
+        has_online_consent_channel(exeat) if guardian_consent_required else False
+    )
     missing_guardian_consent = bool(
         guardian_consent_required
+        and online_consent_available
         and exeat.guardian_decision != Exeat.GuardianDecision.APPROVED
+    )
+    guardian_consent_waived_channels_disabled = bool(
+        guardian_consent_required
+        and not online_consent_available
+        and not exeat.guardian_decision
     )
 
     result = {
@@ -191,6 +201,8 @@ def evaluate_exeat_policy(exeat):
         "missing_confirmations": missing_confirmations,
         "category": category.code if category else None,
         "guardian_consent_required": guardian_consent_required,
+        "online_consent_channel_available": online_consent_available,
         "missing_guardian_consent": missing_guardian_consent,
+        "guardian_consent_waived_channels_disabled": guardian_consent_waived_channels_disabled,
     }
     return result
