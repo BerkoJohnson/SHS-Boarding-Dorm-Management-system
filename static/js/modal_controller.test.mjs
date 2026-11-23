@@ -158,4 +158,21 @@ describe("shared modal controller", () => {
 
     assert.equal(dialog.open, true);
   });
+
+  it("opens a dynamic dialog on htmx 4 htmx:after:swap with string ctx.target", () => {
+    const dialog = createDialog("incident-dialog", {
+      modalOpenOnSwap: "#incident-modal-content",
+    });
+    const { dispatch } = loadController([dialog]);
+
+    dispatch("htmx:after:swap", {
+      detail: { ctx: { target: "#other-target" } },
+    });
+    assert.equal(dialog.open, false);
+
+    dispatch("htmx:after:swap", {
+      detail: { ctx: { target: "#incident-modal-content" } },
+    });
+    assert.equal(dialog.open, true);
+  });
 });

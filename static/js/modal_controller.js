@@ -50,11 +50,31 @@
     return dialog;
   }
 
+  function resolveSwapTarget(event) {
+    const rawTarget =
+      event.detail?.target ??
+      event.detail?.ctx?.target ??
+      event.target;
+    if (typeof rawTarget === "string") {
+      const selector = rawTarget.trim();
+      if (!selector) return null;
+      return (
+        (typeof document.querySelector === "function" &&
+          document.querySelector(selector)) ||
+        selector
+      );
+    }
+    return rawTarget || null;
+  }
+
   function matchesTarget(target, selector) {
+    if (!target || !selector) return false;
+    if (typeof target === "string") {
+      return target.trim() === selector.trim();
+    }
     return Boolean(
-      target
-      && selector
-      && (target.matches(selector) || target.closest(selector)),
+      (typeof target.matches === "function" && target.matches(selector)) ||
+      (typeof target.closest === "function" && target.closest(selector)),
     );
   }
 
@@ -90,8 +110,9 @@
   }
 
   function handleSwap(event) {
+    const swapTarget = resolveSwapTarget(event);
     document.querySelectorAll("dialog[data-modal-open-on-swap]").forEach((dialog) => {
-      if (matchesTarget(event.detail && event.detail.target, dialog.dataset.modalOpenOnSwap)) {
+      if (matchesTarget(swapTarget, dialog.dataset.modalOpenOnSwap)) {
         open(dialog);
       }
     });

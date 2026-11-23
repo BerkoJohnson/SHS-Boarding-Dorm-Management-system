@@ -189,7 +189,14 @@
     }));
   });
 
-  document.body.addEventListener("htmx:error", () => {
+  document.body.addEventListener("htmx:error", (event) => {
+    const error = event.detail?.error;
+    if (
+      error?.name === "AbortError" ||
+      event.detail?.ctx?.request?.signal?.aborted === true
+    ) {
+      return;
+    }
     document.body.dispatchEvent(new CustomEvent("showToast", {
       detail: {
         level: "error",
