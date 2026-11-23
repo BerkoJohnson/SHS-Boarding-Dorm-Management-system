@@ -83,6 +83,9 @@ from .models import (
     SMSDelivery,
     SMSOptOut,
     WhatsAppConfiguration,
+    WhatsAppConversation,
+    WhatsAppHelpTopic,
+    WhatsAppMessage,
     GroupSMSCampaign,
     GateVisitorLog,
     Guardian,
@@ -156,6 +159,8 @@ from .forms import (
     EmergencySMSForm,
     SMSOptOutForm,
     ScheduledReportEmailForm,
+    WhatsAppHelpTopicForm,
+    WhatsAppStaffReplyForm,
     DisciplinaryRecordForm,
     DisciplinaryCodeForm,
     ReportFilterForm,
@@ -8181,9 +8186,27 @@ def configuration_hub_view(request):
     )
     student_id_cards_enabled = feature_enabled("student_id_cards")
     sms_dispatch_enabled = feature_enabled("sms_dispatch")
-    from core.services.whatsapp import whatsapp_configuration_errors
+    from core.services.whatsapp import (
+        is_whatsapp_available_for_current_tenant,
+        whatsapp_configuration_errors,
+    )
 
-    whatsapp_errors = whatsapp_configuration_errors()
+    whatsapp_available = is_whatsapp_available_for_current_tenant()
+    whatsapp_errors = whatsapp_configuration_errors() if whatsapp_available else []
+    whatsapp_two_way_enabled = (
+        WhatsAppConfiguration.objects.filter(pk=1)
+        .values_list("two_way_help_enabled", flat=True)
+        .first()
+        if whatsapp_available
+        else False
+    )
+    if whatsapp_two_way_enabled is None:
+        whatsapp_two_way_enabled = True
+    whatsapp_help_topics = (
+        list(WhatsAppHelpTopic.objects.order_by("display_order", "title"))
+        if whatsapp_available
+        else []
+    )
 
     staff_accounts = (
         get_user_model()
@@ -8364,6 +8387,7 @@ def configuration_hub_view(request):
         "config_exeat_category_form": ExeatCategoryForm(),
         "config_gate_assignment_form": GateDutyAssignmentForm(),
         "config_disciplinary_code_form": DisciplinaryCodeForm(),
+        "config_whatsapp_help_topic_form": WhatsAppHelpTopicForm(),
         "config_programme_form": ProgrammeForm(),
         "config_house_form": HouseForm(),
         "config_dormitory_form": config_dormitory_form,
@@ -8382,9 +8406,12 @@ def configuration_hub_view(request):
         "active_academic_year": active_academic_year,
         "sms_enabled": sms_dispatch_enabled and SMSConfiguration.is_enabled(),
         "sms_dispatch_enabled": sms_dispatch_enabled,
-        "whatsapp_enabled": WhatsAppConfiguration.is_enabled(),
-        "whatsapp_ready": not whatsapp_errors,
+        "whatsapp_available": whatsapp_available,
+        "whatsapp_enabled": WhatsAppConfiguration.is_enabled() if whatsapp_available else False,
+        "whatsapp_two_way_enabled": bool(whatsapp_two_way_enabled),
+        "whatsapp_ready": whatsapp_available and not whatsapp_errors,
         "whatsapp_configuration_errors": whatsapp_errors,
+        "whatsapp_help_topics": whatsapp_help_topics,
         "student_id_cards_enabled": student_id_cards_enabled,
         "export_jobs": export_jobs,
         "configuration_audit": configuration_audit,
@@ -8711,7 +8738,13 @@ def delete_configuration_entity_view(request, entity, entity_id):
         "classgroup": ClassGroup,
         "exeat_category": ExeatCategory,
         "disciplinary_code": DisciplinaryCode,
+        "whatsapp_help_topic": WhatsAppHelpTopic,
     }
+    if entity == "whatsapp_help_topic":
+        from core.services.whatsapp import is_whatsapp_available_for_current_tenant
+
+        if not is_whatsapp_available_for_current_tenant():
+            raise PermissionDenied("WhatsApp Help is not available for this school.")
     if entity == "staff":
         user_model = get_user_model()
         user = get_object_or_404(user_model, pk=entity_id)
@@ -8837,7 +8870,13 @@ def save_configuration_entity_view(request, entity, entity_id=None):
         "classgroup": (ClassGroup, ClassGroupForm),
         "exeat_category": (ExeatCategory, ExeatCategoryForm),
         "disciplinary_code": (DisciplinaryCode, DisciplinaryCodeForm),
+        "whatsapp_help_topic": (WhatsAppHelpTopic, WhatsAppHelpTopicForm),
     }
+    if entity == "whatsapp_help_topic":
+        from core.services.whatsapp import is_whatsapp_available_for_current_tenant
+
+        if not is_whatsapp_available_for_current_tenant():
+            raise PermissionDenied("WhatsApp Help is not available for this school.")
 
     if entity == "staff":
         is_edit = bool(entity_id)
@@ -9162,6 +9201,7 @@ def whatsapp_webhook_view(request):
         return HttpResponseForbidden("Webhook verification failed.")
 
     from core.services.whatsapp import (
+        process_webhook_messages,
         process_webhook_statuses,
         verify_webhook_signature,
     )
@@ -9178,7 +9218,225 @@ def whatsapp_webhook_view(request):
     if not isinstance(payload, dict):
         return HttpResponseBadRequest("Invalid webhook payload.")
     process_webhook_statuses(payload)
+    process_webhook_messages(payload)
     return HttpResponse("EVENT_RECEIVED", content_type="text/plain")
+
+
+@login_required
+@role_required(StaffRole.ADMIN)
+@require_POST
+def set_whatsapp_two_way_view(request):
+    """Toggle automated two-way pre-defined parent help responses."""
+    from core.services.whatsapp import is_whatsapp_available_for_current_tenant
+
+    if not is_whatsapp_available_for_current_tenant():
+        raise PermissionDenied("WhatsApp is not available for this school.")
+
+    enabled_value = request.POST.get("two_way_enabled")
+    if enabled_value not in {"true", "false"}:
+        messages.error(
+            request,
+            "Choose whether two-way WhatsApp parent help should be enabled or disabled.",
+        )
+        return redirect("core:configuration")
+
+    with transaction.atomic():
+        configuration, _created = (
+            WhatsAppConfiguration.objects.select_for_update().get_or_create(pk=1)
+        )
+        previous_value = configuration.two_way_help_enabled
+        configuration.two_way_help_enabled = enabled_value == "true"
+        configuration.save(update_fields=["two_way_help_enabled", "updated_at"])
+        if previous_value != configuration.two_way_help_enabled:
+            state_label = "enabled" if configuration.two_way_help_enabled else "disabled"
+            ConfigurationAuditLog.objects.create(
+                actor=request.user,
+                event=ConfigurationAuditLog.Event.CONFIGURATION_ENTITY_CHANGED,
+                description=f"Two-way WhatsApp automated help {state_label}.",
+                details={
+                    "entity": "whatsapp_two_way_help",
+                    "previous_enabled": previous_value,
+                    "enabled": configuration.two_way_help_enabled,
+                },
+            )
+    state_label = "enabled" if configuration.two_way_help_enabled else "disabled"
+    messages.success(request, f"Two-way WhatsApp parent help is now {state_label}.")
+    return redirect("core:configuration")
+
+
+def _whatsapp_thread_context(conversation: WhatsAppConversation | None) -> dict:
+    from core.services.whatsapp import match_guardian_and_active_students
+
+    if conversation is None:
+        return {
+            "selected_conversation": None,
+            "thread_messages": [],
+            "linked_students": [],
+            "reply_form": WhatsAppStaffReplyForm(),
+            "quick_topics": [],
+            "whatsapp_enabled": WhatsAppConfiguration.is_enabled(),
+        }
+
+    thread_messages = list(
+        conversation.messages.select_related("sent_by").order_by("created_at", "id")
+    )
+    _guardian, linked_students = match_guardian_and_active_students(
+        conversation.phone_number
+    )
+    quick_topics = list(
+        WhatsAppHelpTopic.objects.filter(is_active=True).order_by(
+            "display_order", "title"
+        )
+    )
+    return {
+        "selected_conversation": conversation,
+        "thread_messages": thread_messages,
+        "linked_students": linked_students,
+        "reply_form": WhatsAppStaffReplyForm(),
+        "quick_topics": quick_topics,
+        "whatsapp_enabled": WhatsAppConfiguration.is_enabled(),
+    }
+
+
+@login_required
+@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+def whatsapp_inbox_view(request):
+    """Lightweight built-in WhatsApp parent help log and staff reply inbox."""
+    from core.services.whatsapp import is_whatsapp_available_for_current_tenant
+
+    if not is_whatsapp_available_for_current_tenant():
+        raise PermissionDenied("WhatsApp Help is not available for this school.")
+
+    active_filter = (request.GET.get("filter") or "all").strip()
+    search_query = (request.GET.get("q") or "").strip()
+    selected_id = (request.GET.get("conversation") or "").strip()
+
+    counts = WhatsAppConversation.objects.aggregate(
+        total=Count("id"),
+        needs_reply=Count("id", filter=Q(needs_staff_reply=True, is_resolved=False)),
+        verified=Count("id", filter=Q(guardian__isnull=False)),
+        unrecognized=Count("id", filter=Q(guardian__isnull=True)),
+        resolved=Count("id", filter=Q(is_resolved=True)),
+    )
+
+    conversations_qs = WhatsAppConversation.objects.select_related(
+        "guardian", "resolved_by"
+    )
+    if active_filter == "needs_reply":
+        conversations_qs = conversations_qs.filter(
+            needs_staff_reply=True, is_resolved=False
+        )
+    elif active_filter == "verified":
+        conversations_qs = conversations_qs.filter(guardian__isnull=False)
+    elif active_filter == "unrecognized":
+        conversations_qs = conversations_qs.filter(guardian__isnull=True)
+    elif active_filter == "resolved":
+        conversations_qs = conversations_qs.filter(is_resolved=True)
+
+    if search_query:
+        conversations_qs = conversations_qs.filter(
+            Q(phone_number__icontains=search_query)
+            | Q(display_name__icontains=search_query)
+            | Q(guardian__full_name__icontains=search_query)
+            | Q(guardian__students__full_name__icontains=search_query)
+        ).distinct()
+
+    conversations_page, _ = paginate_queryset(
+        conversations_qs.order_by("-needs_staff_reply", "-last_inbound_at", "-updated_at"),
+        request,
+        page_parameter="page",
+        per_page=25,
+    )
+
+    selected_conversation = None
+    if selected_id:
+        try:
+            selected_conversation = WhatsAppConversation.objects.select_related(
+                "guardian", "resolved_by"
+            ).filter(pk=selected_id).first()
+        except ValidationError:
+            selected_conversation = None
+    if selected_conversation is None and conversations_page.object_list:
+        selected_conversation = conversations_page.object_list[0]
+
+    thread_ctx = _whatsapp_thread_context(selected_conversation)
+    if (
+        request.headers.get("HX-Request") == "true"
+        and request.GET.get("partial") == "thread"
+    ):
+        return render(
+            request,
+            "core/whatsapp/partials/thread_detail.html",
+            thread_ctx,
+        )
+
+    context = {
+        "conversations": conversations_page,
+        "counts": counts,
+        "active_filter": active_filter,
+        "search_query": search_query,
+        "active_tab": "whatsapp_inbox",
+        **thread_ctx,
+    }
+    return render(request, "core/whatsapp/inbox.html", context)
+
+
+@login_required
+@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@require_POST
+def whatsapp_reply_view(request, pk):
+    """Send a manual staff reply to a parent inside Meta's 24-hour service window."""
+    from core.services.whatsapp import (
+        is_whatsapp_available_for_current_tenant,
+        send_staff_whatsapp_reply,
+    )
+
+    if not is_whatsapp_available_for_current_tenant():
+        raise PermissionDenied("WhatsApp Help is not available for this school.")
+
+    conversation = get_object_or_404(WhatsAppConversation, pk=pk)
+    form = WhatsAppStaffReplyForm(request.POST)
+    if not form.is_valid():
+        messages.error(request, "Enter a valid reply message (max 2,000 characters).")
+        return redirect(f"{reverse('core:whatsapp_inbox')}?conversation={conversation.pk}")
+
+    try:
+        send_staff_whatsapp_reply(
+            conversation,
+            request.user,
+            form.cleaned_data["message"],
+        )
+    except ValidationError as error:
+        messages.error(request, " ".join(error.messages))
+    else:
+        messages.success(
+            request,
+            f"Reply queued for {conversation.contact_label}.",
+        )
+    return redirect(f"{reverse('core:whatsapp_inbox')}?conversation={conversation.pk}")
+
+
+@login_required
+@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@require_POST
+def whatsapp_resolve_conversation_view(request, pk):
+    """Mark a WhatsApp parent help conversation as resolved or reopen it."""
+    from core.services.whatsapp import (
+        is_whatsapp_available_for_current_tenant,
+        resolve_whatsapp_conversation,
+    )
+
+    if not is_whatsapp_available_for_current_tenant():
+        raise PermissionDenied("WhatsApp Help is not available for this school.")
+
+    conversation = get_object_or_404(WhatsAppConversation, pk=pk)
+    reopen = request.POST.get("action") == "reopen"
+    resolve_whatsapp_conversation(conversation, request.user, reopen=reopen)
+    if reopen:
+        messages.info(request, f"Reopened conversation with {conversation.contact_label}.")
+    else:
+        messages.success(request, f"Marked conversation with {conversation.contact_label} as resolved.")
+    return redirect(f"{reverse('core:whatsapp_inbox')}?conversation={conversation.pk}")
 
 
 @login_required

@@ -3411,6 +3411,7 @@ class SMSDelivery(BaseModel):
 
 
 WHATSAPP_CONFIGURATION_CACHE_KEY = "whatsapp_configuration:local_enabled"
+WHATSAPP_TWO_WAY_CACHE_KEY = "whatsapp_configuration:two_way_enabled"
 SMS_CONFIGURATION_CACHE_KEY = "sms_configuration:local_enabled"
 SCHOOL_CONFIGURATION_CACHE_KEY = "school_configuration:solo"
 OPERATIONAL_SETTINGS_CACHE_KEY = "operational_settings:solo"
@@ -3418,23 +3419,37 @@ CONFIGURATION_CACHE_TTL_SECONDS = 300
 _MISSING_SINGLETON = "__missing__"
 
 
+def _invalidate_whatsapp_configuration_cache() -> None:
+    cache_delete_now_and_on_commit(WHATSAPP_CONFIGURATION_CACHE_KEY)
+    cache_delete_now_and_on_commit(WHATSAPP_TWO_WAY_CACHE_KEY)
+
+
 class _WhatsAppConfigurationQuerySet(models.QuerySet):
     def update(self, **kwargs):
         rows = super().update(**kwargs)
-        cache_delete_now_and_on_commit(WHATSAPP_CONFIGURATION_CACHE_KEY)
+        _invalidate_whatsapp_configuration_cache()
         return rows
 
     def delete(self):
         result = super().delete()
-        cache_delete_now_and_on_commit(WHATSAPP_CONFIGURATION_CACHE_KEY)
+        _invalidate_whatsapp_configuration_cache()
         return result
 
 
 class WhatsAppConfiguration(models.Model):
-    """Per-school switch for WhatsApp Cloud API notifications."""
+    """Per-school switch for WhatsApp Cloud API notifications and two-way help."""
 
     id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
     enabled = models.BooleanField(default=False)
+    two_way_help_enabled = models.BooleanField(
+        default=True,
+        help_text="Automatically reply to parent WhatsApp messages with the school's pre-defined help menu.",
+    )
+    welcome_message = models.TextField(
+        blank=True,
+        default="",
+        help_text="Optional custom greeting shown at the top of the WhatsApp help menu.",
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     objects = models.Manager.from_queryset(_WhatsAppConfigurationQuerySet)()
@@ -3446,24 +3461,29 @@ class WhatsAppConfiguration(models.Model):
     def save(self, *args, **kwargs):
         self.pk = 1
         super().save(*args, **kwargs)
-        cache_delete_now_and_on_commit(WHATSAPP_CONFIGURATION_CACHE_KEY)
+        _invalidate_whatsapp_configuration_cache()
 
     def delete(self, *args, **kwargs):
         result = super().delete(*args, **kwargs)
-        cache_delete_now_and_on_commit(WHATSAPP_CONFIGURATION_CACHE_KEY)
+        _invalidate_whatsapp_configuration_cache()
         return result
 
     @classmethod
+    def _is_pilot_tenant(cls) -> bool:
+        if not settings.TENANCY_ENABLED:
+            return True
+        schema = get_current_schema()
+        schema_name = getattr(schema, "schema_name", None) if schema else None
+        return bool(
+            schema_name
+            and schema_name != "public"
+            and schema_name == getattr(settings, "WHATSAPP_TENANT_SCHEMA", "")
+        )
+
+    @classmethod
     def is_enabled(cls) -> bool:
-        if settings.TENANCY_ENABLED:
-            schema = get_current_schema()
-            schema_name = getattr(schema, "schema_name", None) if schema else None
-            if not (
-                schema_name
-                and schema_name != "public"
-                and schema_name == getattr(settings, "WHATSAPP_TENANT_SCHEMA", "")
-            ):
-                return False
+        if not cls._is_pilot_tenant():
+            return False
         cached = cache.get(WHATSAPP_CONFIGURATION_CACHE_KEY)
         if cached == _MISSING_SINGLETON:
             return False
@@ -3485,8 +3505,196 @@ class WhatsAppConfiguration(models.Model):
         )
         return local_enabled
 
+    @classmethod
+    def is_two_way_enabled(cls) -> bool:
+        if not cls.is_enabled():
+            return False
+        cached = cache.get(WHATSAPP_TWO_WAY_CACHE_KEY)
+        if cached == _MISSING_SINGLETON:
+            return False
+        if isinstance(cached, bool):
+            return cached
+        configuration = (
+            cls.objects.filter(pk=1).only("enabled", "two_way_help_enabled").first()
+        )
+        if configuration is None:
+            cache_set_on_commit(
+                WHATSAPP_TWO_WAY_CACHE_KEY,
+                _MISSING_SINGLETON,
+                timeout=CONFIGURATION_CACHE_TTL_SECONDS,
+            )
+            return False
+        two_way = bool(configuration.enabled and configuration.two_way_help_enabled)
+        cache_set_on_commit(
+            WHATSAPP_TWO_WAY_CACHE_KEY,
+            two_way,
+            timeout=CONFIGURATION_CACHE_TTL_SECONDS,
+        )
+        return two_way
+
     def __str__(self):
         return "WhatsApp Notifications"
+
+
+class WhatsAppHelpTopic(BaseModel):
+    """School-configured pre-defined question and answer for the WhatsApp help menu."""
+
+    title = models.CharField(
+        max_length=24,
+        help_text="Short question/topic title shown in the WhatsApp menu (max 24 chars for Meta list rows).",
+    )
+    short_description = models.CharField(
+        max_length=72,
+        blank=True,
+        default="",
+        help_text="Optional subtitle shown under the menu item (max 72 chars for Meta list rows).",
+    )
+    answer_text = models.TextField(
+        help_text="Pre-defined answer sent to parents when they select this topic.",
+    )
+    display_order = models.PositiveSmallIntegerField(default=10)
+    is_active = models.BooleanField(default=True)
+    requires_verified_guardian = models.BooleanField(
+        default=False,
+        help_text="If checked, only guardians matched to an active student can view this topic.",
+    )
+
+    class Meta:
+        ordering = ["display_order", "title"]
+        verbose_name = "WhatsApp Help Topic"
+        verbose_name_plural = "WhatsApp Help Topics"
+
+    def __str__(self):
+        return self.title
+
+
+class WhatsAppConversation(BaseModel):
+    """Parent/guardian two-way WhatsApp help thread tracked inside the school tenant."""
+
+    phone_number = models.CharField(max_length=17, unique=True, db_index=True)
+    guardian = models.ForeignKey(
+        Guardian,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="whatsapp_conversations",
+    )
+    display_name = models.CharField(max_length=150, blank=True, default="")
+    last_inbound_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    last_outbound_at = models.DateTimeField(null=True, blank=True)
+    last_message_preview = models.CharField(max_length=200, blank=True, default="")
+    needs_staff_reply = models.BooleanField(default=False, db_index=True)
+    is_resolved = models.BooleanField(default=False)
+    resolved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="resolved_whatsapp_conversations",
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-needs_staff_reply", "-last_inbound_at", "-updated_at"]
+        verbose_name = "WhatsApp Conversation"
+        verbose_name_plural = "WhatsApp Conversations"
+
+    @property
+    def is_reply_window_open(self) -> bool:
+        """Return True while Meta's 24-hour customer service reply window is active."""
+        if not self.last_inbound_at:
+            return False
+        return timezone.now() - self.last_inbound_at < timedelta(hours=24)
+
+    @property
+    def reply_window_expires_at(self):
+        if not self.last_inbound_at:
+            return None
+        return self.last_inbound_at + timedelta(hours=24)
+
+    @property
+    def contact_label(self) -> str:
+        if self.guardian_id and self.guardian:
+            return self.guardian.full_name
+        return self.display_name or self.phone_number
+
+    def __str__(self):
+        return f"{self.contact_label} ({self.phone_number})"
+
+
+class WhatsAppMessage(BaseModel):
+    """Inbound or outbound message within a WhatsAppConversation."""
+
+    class Direction(models.TextChoices):
+        INBOUND = "inbound", "Inbound"
+        OUTBOUND = "outbound", "Outbound"
+
+    class SenderType(models.TextChoices):
+        PARENT = "parent", "Parent / Guardian"
+        BOT = "bot", "Automated Help"
+        STAFF = "staff", "School Staff"
+
+    class MessageType(models.TextChoices):
+        TEXT = "text", "Text"
+        INTERACTIVE = "interactive", "Interactive menu"
+
+    class DeliveryStatus(models.TextChoices):
+        RECEIVED = "received", "Received"
+        QUEUED = "queued", "Queued"
+        SENT = "sent", "Sent"
+        DELIVERED = "delivered", "Delivered"
+        READ = "read", "Read"
+        FAILED = "failed", "Failed"
+
+    conversation = models.ForeignKey(
+        WhatsAppConversation,
+        on_delete=models.CASCADE,
+        related_name="messages",
+    )
+    direction = models.CharField(max_length=10, choices=Direction.choices)
+    sender_type = models.CharField(max_length=10, choices=SenderType.choices)
+    sent_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sent_whatsapp_messages",
+    )
+    message_type = models.CharField(
+        max_length=20,
+        choices=MessageType.choices,
+        default=MessageType.TEXT,
+    )
+    body = models.TextField()
+    interactive_payload = models.JSONField(default=dict, blank=True)
+    selected_key = models.CharField(max_length=64, blank=True, default="")
+    provider_message_id = models.CharField(
+        max_length=200,
+        null=True,
+        blank=True,
+        unique=True,
+        db_index=True,
+    )
+    delivery_status = models.CharField(
+        max_length=15,
+        choices=DeliveryStatus.choices,
+        default=DeliveryStatus.RECEIVED,
+    )
+    last_error = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["created_at", "id"]
+        verbose_name = "WhatsApp Message"
+        verbose_name_plural = "WhatsApp Messages"
+        indexes = [
+            models.Index(
+                fields=["conversation", "created_at"],
+                name="core_wamsg_conv_created",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.get_direction_display()} ({self.get_sender_type_display()}) - {self.conversation.phone_number}"
 
 
 class WhatsAppDelivery(BaseModel):

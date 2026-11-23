@@ -392,6 +392,81 @@ def send_whatsapp_delivery_task(
     return True
 
 
+@shared_task(bind=True, max_retries=3)
+@_with_tenant_schema
+def send_whatsapp_session_message_task(
+    self,
+    message_id: str,
+    tenant_schema: str | None = None,
+) -> bool:
+    """Dispatch a queued two-way bot or staff WhatsApp reply inside the 24h window."""
+    from django.conf import settings as django_settings
+    from core.models import WhatsAppConfiguration, WhatsAppMessage
+    from core.services.whatsapp import WhatsAppAPIError, dispatch_whatsapp_message
+
+    message_pk = _as_uuid(message_id)
+    if message_pk is None:
+        logger.error("WhatsApp session message %r has an invalid identifier", message_id)
+        return False
+    message = (
+        WhatsAppMessage.objects.select_related("conversation")
+        .filter(pk=message_pk)
+        .first()
+    )
+    if message is None:
+        logger.error("WhatsApp session message %s does not exist", message_id)
+        return False
+    if message.delivery_status in (
+        WhatsAppMessage.DeliveryStatus.SENT,
+        WhatsAppMessage.DeliveryStatus.DELIVERED,
+        WhatsAppMessage.DeliveryStatus.READ,
+    ):
+        return True
+    if not WhatsAppConfiguration.is_enabled():
+        logger.warning(
+            "WhatsApp session message %s skipped because WhatsApp is disabled",
+            message_id,
+        )
+        return False
+    if message.delivery_status != WhatsAppMessage.DeliveryStatus.QUEUED:
+        return False
+
+    try:
+        provider_reference = dispatch_whatsapp_message(message)
+    except WhatsAppAPIError as error:
+        message.last_error = str(error)[:4000]
+        is_eager = bool(getattr(django_settings, "CELERY_TASK_ALWAYS_EAGER", False))
+        called_directly = bool(getattr(self.request, "called_directly", False))
+        if not is_eager and not called_directly and self.request.retries < self.max_retries:
+            delay = min(2 ** (self.request.retries + 1), 60)
+            message.save(update_fields=["last_error", "updated_at"])
+            raise self.retry(exc=error, countdown=delay)
+        message.delivery_status = WhatsAppMessage.DeliveryStatus.FAILED
+        message.save(update_fields=["delivery_status", "last_error", "updated_at"])
+        logger.error(
+            "WhatsApp session message %s failed: %s",
+            message_id,
+            error,
+        )
+        return False
+
+    now = timezone.now()
+    message.delivery_status = WhatsAppMessage.DeliveryStatus.SENT
+    message.provider_message_id = provider_reference
+    message.last_error = ""
+    message.save(
+        update_fields=[
+            "delivery_status",
+            "provider_message_id",
+            "last_error",
+            "updated_at",
+        ]
+    )
+    message.conversation.last_outbound_at = now
+    message.conversation.save(update_fields=["last_outbound_at", "updated_at"])
+    return True
+
+
 @shared_task
 def dispatch_queued_whatsapp_deliveries(
     tenant_schema: str | None = None,

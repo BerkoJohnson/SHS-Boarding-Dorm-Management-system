@@ -415,6 +415,22 @@ urlpatterns = [
         name="set_whatsapp_enabled",
     ),
     path(
+        "configuration/whatsapp/set-two-way/",
+        views.set_whatsapp_two_way_view,
+        name="set_whatsapp_two_way",
+    ),
+    path("whatsapp/inbox/", views.whatsapp_inbox_view, name="whatsapp_inbox"),
+    path(
+        "whatsapp/inbox/<uuid:pk>/reply/",
+        views.whatsapp_reply_view,
+        name="whatsapp_reply",
+    ),
+    path(
+        "whatsapp/inbox/<uuid:pk>/resolve/",
+        views.whatsapp_resolve_conversation_view,
+        name="whatsapp_resolve_conversation",
+    ),
+    path(
         "configuration/student-id/export/",
         views.create_student_id_export_view,
         name="student_id_export_create",

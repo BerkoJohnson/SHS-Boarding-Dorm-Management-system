@@ -13,7 +13,12 @@ from tenancy.entitlements import feature_enabled
 from core.models import (
     Exeat, ExeatReconciliation, DisciplinaryRecord, SchoolConfiguration,
     SMSConfiguration, StaffNotification, StaffRole, House, Student,
+    WhatsAppConfiguration, WhatsAppConversation,
     get_user_profile, get_approvable_pending_for_user,
+)
+from core.services.whatsapp import (
+    WHATSAPP_NEEDS_REPLY_CACHE_KEY,
+    is_whatsapp_available_for_current_tenant,
 )
 from core.services.occupancy import ACTIVE_ENROLLMENT_STATUSES, active_boarders
 from core.permissions import (
@@ -136,6 +141,38 @@ def sms_dispatch_entitled_safe() -> bool:
         return False
 
 
+def whatsapp_available_safe() -> bool:
+    """Whether WhatsApp add-on is configured for the current school tenant."""
+    try:
+        return is_whatsapp_available_for_current_tenant()
+    except DatabaseError:
+        return False
+
+
+def whatsapp_enabled_safe() -> bool:
+    """Whether WhatsApp notifications are enabled for the active school."""
+    try:
+        return WhatsAppConfiguration.is_enabled()
+    except DatabaseError:
+        return False
+
+
+def whatsapp_needs_reply_count_safe() -> int:
+    """Return cached count of parent WhatsApp conversations needing staff attention."""
+    try:
+        cached = cache.get(WHATSAPP_NEEDS_REPLY_CACHE_KEY)
+        if isinstance(cached, int):
+            return cached
+        count = WhatsAppConversation.objects.filter(
+            needs_staff_reply=True,
+            is_resolved=False,
+        ).count()
+        cache_set_on_commit(WHATSAPP_NEEDS_REPLY_CACHE_KEY, count, timeout=30)
+        return count
+    except DatabaseError:
+        return 0
+
+
 def _guest_context(school_configuration: SchoolConfiguration) -> Dict[str, Any]:
     """Return the context shape used for a visitor with no staff session."""
     return {
@@ -166,6 +203,9 @@ def _guest_context(school_configuration: SchoolConfiguration) -> Dict[str, Any]:
         "can_view_reports": False,
         "can_send_guardian_sms": False,
         "sms_enabled": False,
+        "can_view_whatsapp_inbox": False,
+        "whatsapp_enabled": False,
+        "whatsapp_needs_reply_count": 0,
         "can_view_config": False,
         "can_view_config_audit": False,
         "can_manage_students": False,
@@ -661,6 +701,15 @@ def header_context(request) -> Dict[str, Any]:
         else ((is_super or role in ADMIN_ROLES) and sms_dispatch_entitled_safe())
     )
     sms_enabled = False if is_partial else sms_dispatch_enabled_safe()
+    can_view_whatsapp_inbox = (
+        False
+        if is_partial
+        else ((is_super or role in ADMIN_ROLES) and whatsapp_available_safe())
+    )
+    whatsapp_enabled = whatsapp_enabled_safe() if can_view_whatsapp_inbox else False
+    whatsapp_needs_reply_count = (
+        whatsapp_needs_reply_count_safe() if can_view_whatsapp_inbox else 0
+    )
     can_view_config = is_super or role == StaffRole.ADMIN
     can_view_config_audit = is_super or role in ADMIN_ROLES
     can_manage_students = is_super or role in STUDENT_MANAGEMENT_ROLES
@@ -733,6 +782,9 @@ def header_context(request) -> Dict[str, Any]:
         "can_view_reports": can_view_reports,
         "can_send_guardian_sms": can_send_guardian_sms,
         "sms_enabled": sms_enabled,
+        "can_view_whatsapp_inbox": can_view_whatsapp_inbox,
+        "whatsapp_enabled": whatsapp_enabled,
+        "whatsapp_needs_reply_count": whatsapp_needs_reply_count,
         "can_view_config": can_view_config,
         "can_view_config_audit": can_view_config_audit,
         "can_manage_students": can_manage_students,

@@ -1,8 +1,10 @@
-# WhatsApp Cloud API pilot
+# WhatsApp Cloud API integration
 
-The pilot sends approved exeat updates and copies of approved school group
-notices through Meta's WhatsApp Cloud API. It is an optional channel, separate
-from SMS. It does not read or reply to incoming parent messages.
+The school WhatsApp channel sends approved exeat updates and copies of approved
+school group notices through Meta's WhatsApp Cloud API, and provides a built-in
+two-way parent help menu and staff inbox (`/whatsapp/inbox/`) for the configured
+WhatsApp tenant (`WHATSAPP_TENANT_SCHEMA`). It is an optional channel, separate
+from SMS.
 
 ## Meta setup
 
@@ -24,8 +26,9 @@ from SMS. It does not read or reply to incoming parent messages.
 4. Configure the Meta app's webhook callback as
    `https://<pilot-school-host>/webhooks/whatsapp/`, enter the same secret
    verification token configured below, and subscribe the WhatsApp account to
-   the `messages` webhook field. The endpoint acknowledges inbound-message
-   events but only stores delivery-status updates.
+   the `messages` webhook field. The endpoint verifies `X-Hub-Signature-256`,
+   updates delivery statuses (`sent`, `delivered`, `read`, `failed`), and
+   processes inbound parent messages.
 5. Ensure the application host is HTTPS-reachable and the Celery worker and
    Beat scheduler are running.
 
@@ -64,9 +67,27 @@ Production delivery requires the account's business setup, approved templates,
 and any required billing configuration. Check Meta's WhatsApp Manager for
 current pricing and delivery status.
 
-This pilot supports outbound exeat updates, approved group-notice copies, and
-signed sent/delivered/read/failed status callbacks. Incoming parent questions,
-automated answers, and chat handoff are intentionally not enabled.
-Group-notice composition and approval use the existing group-message workflow;
-that workflow currently requires SMS to be enabled even when WhatsApp is
-selected as an additional delivery channel.
+This integration supports:
+- **Outbound templates:** exeat lifecycle updates (`school_exeat_update`) and
+  approved group-notice copies (`school_notice`) for opted-in contacts.
+- **Two-way pre-defined parent help menu:** When a parent messages first
+  (`Hi`, `MENU`, `HELP`, or an interactive list tap), Meta opens a free 24-hour
+  customer service window. No extra Meta templates are needed for replies inside
+  that window.
+  - Verified parent numbers (matched to an active student's primary or
+    secondary guardian) can look up **Child Campus & Exeat Status** (`1`) and
+    **House & Housemaster Contact** (`2`). Unrecognized numbers never receive
+    student-specific records.
+  - All callers can browse school-configured **Pre-Defined Help Questions**
+    (`WhatsAppHelpTopic`, managed in **Configuration → System → Pre-Defined
+    WhatsApp Help Questions**; titles max 24 chars per Meta list limits).
+  - Replying `0` (`staff`) or sending a free-form question flags the thread for
+    staff attention in **WhatsApp Help (`/whatsapp/inbox/`)**.
+  - Replying `STOP` opts a matched guardian out of outbound WhatsApp alerts.
+- **Staff Help Inbox (`/whatsapp/inbox/`):** `Admin` and `Senior Housemaster`
+  staff can inspect conversations, filter threads needing reply, insert
+  pre-defined FAQ answers, mark conversations resolved, and send free-form
+  manual replies while the 24-hour Meta service window is open.
+
+Group-notice composition and approval still use the existing group-message
+workflow, which requires SMS to be enabled when composing group campaigns.

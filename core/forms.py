@@ -43,6 +43,7 @@ from .models import (
     AcademicPeriod,
     DisciplinaryRecord,
     TeacherIncidentReport,
+    WhatsAppHelpTopic,
     get_user_profile,
 )
 from .widgets import PrivateStudentPhotoInput
@@ -2850,3 +2851,74 @@ class ScheduledReportEmailForm(forms.Form):
         if cleaned.get("frequency") == ScheduledReportEmail.Frequency.DAILY:
             cleaned["weekday"] = ScheduledReportEmail.Weekday.MONDAY
         return cleaned
+
+
+class WhatsAppHelpTopicForm(forms.ModelForm):
+    """Configuration Hub form for school pre-defined WhatsApp help topics."""
+
+    class Meta:
+        model = WhatsAppHelpTopic
+        fields = (
+            "title",
+            "short_description",
+            "answer_text",
+            "display_order",
+            "requires_verified_guardian",
+            "is_active",
+        )
+        widgets = {
+            "title": forms.TextInput(
+                attrs={
+                    "class": _INPUT_CLASS,
+                    "maxlength": 24,
+                    "placeholder": "e.g. Visiting Days & Hours",
+                }
+            ),
+            "short_description": forms.TextInput(
+                attrs={
+                    "class": _INPUT_CLASS,
+                    "maxlength": 72,
+                    "placeholder": "Short subtitle shown in WhatsApp list",
+                }
+            ),
+            "answer_text": forms.Textarea(
+                attrs={
+                    "class": _TEXTAREA_CLASS,
+                    "rows": 4,
+                    "placeholder": "Pre-defined answer sent to parents when selected.",
+                }
+            ),
+            "display_order": forms.NumberInput(
+                attrs={"class": _INPUT_CLASS, "min": 1, "max": 999}
+            ),
+            "requires_verified_guardian": forms.CheckboxInput(
+                attrs={"class": "h-4 w-4 rounded border-slate-300"}
+            ),
+            "is_active": forms.CheckboxInput(
+                attrs={"class": "h-4 w-4 rounded border-slate-300"}
+            ),
+        }
+        labels = {
+            "title": "Question / menu title",
+            "short_description": "Short subtitle",
+            "answer_text": "Pre-defined answer",
+            "display_order": "Menu order",
+            "requires_verified_guardian": "Verified parents only",
+            "is_active": "Active in WhatsApp menu",
+        }
+
+
+class WhatsAppStaffReplyForm(forms.Form):
+    """Manual staff reply form used in the WhatsApp Help Inbox."""
+
+    message = forms.CharField(
+        max_length=2000,
+        label="Reply message",
+        widget=forms.Textarea(
+            attrs={
+                "rows": 3,
+                "class": _TEXTAREA_CLASS,
+                "placeholder": "Type your reply to the parent or guardian...",
+            }
+        ),
+    )

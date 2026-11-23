@@ -24,11 +24,16 @@ from core.models import (
     Student,
     UserProfile,
     WhatsAppConfiguration,
+    WhatsAppConversation,
     WhatsAppDelivery,
+    WhatsAppHelpTopic,
+    WhatsAppMessage,
 )
 from core.services.whatsapp import (
     enqueue_exeat_event_whatsapp,
     enqueue_group_campaign_whatsapp,
+    is_whatsapp_available_for_current_tenant,
+    process_webhook_messages,
     send_whatsapp_template,
     whatsapp_configuration_errors,
 )
@@ -440,3 +445,399 @@ class WhatsAppCloudAPITests(SimpleTestCase):
                 {"type": "text", "text": "Notice text"},
             ],
         )
+
+
+@override_settings(
+    TENANCY_ENABLED=False,
+    CELERY_TASK_ALWAYS_EAGER=True,
+    CELERY_TASK_EAGER_PROPAGATES=True,
+    WHATSAPP_ACCESS_TOKEN="test-token",
+    WHATSAPP_PHONE_NUMBER_ID="123456789",
+    WHATSAPP_APP_SECRET="test-app-secret",
+    WHATSAPP_VERIFY_TOKEN="test-verify-token",
+    WHATSAPP_GRAPH_API_VERSION="v21.0",
+    WHATSAPP_TEMPLATE_LANGUAGE="en_US",
+)
+class WhatsAppTwoWayHelpAndInboxTests(TestCase):
+    def setUp(self):
+        create_active_calendar()
+        self.house = House.objects.create(name="Pioneer House")
+        self.dormitory = Dormitory.objects.create(
+            house=self.house,
+            name="Block A",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=20,
+        )
+        self.programme = Programme.objects.create(name="Science", code="SCI")
+        self.class_group = ClassGroup.objects.create(
+            name="2A",
+            programme=self.programme,
+        )
+        self.guardian = Guardian.objects.create(
+            full_name="Akosua Mensah",
+            phone_number="0241112222",
+            whatsapp_opt_in=True,
+        )
+        self.student = Student.objects.create(
+            admission_no="WA-201",
+            index_number="WA-I201",
+            full_name="Kwame Mensah",
+            gender=Student.Gender.MALE,
+            programme=self.programme,
+            class_group=self.class_group,
+            house=self.house,
+            dormitory=self.dormitory,
+            guardian=self.guardian,
+        )
+        self.housemaster = HouseMaster.objects.create(
+            full_name="Mr. Boateng",
+            staff_id="HM-WA-1",
+            phone_number="0249998888",
+            house=self.house,
+        )
+        self.exeat = Exeat.objects.create(
+            student=self.student,
+            exeat_type=Exeat.ExeatType.TOWN,
+            reason="Medical review",
+            destination="Kumasi",
+            expected_departure=timezone.now(),
+            expected_return=timezone.now() + timezone.timedelta(hours=6),
+            status=Exeat.Status.APPROVED,
+            approved_by=self.housemaster,
+        )
+        WhatsAppConfiguration.objects.update_or_create(
+            pk=1,
+            defaults={"enabled": True, "two_way_help_enabled": True},
+        )
+        self.admin = User.objects.create_user(
+            username="wa-inbox-admin",
+            password="test-password",
+        )
+        UserProfile.objects.update_or_create(
+            user=self.admin,
+            defaults={"role": StaffRole.ADMIN},
+        )
+        self.senior_hm = User.objects.create_user(
+            username="wa-inbox-senior",
+            password="test-password",
+        )
+        UserProfile.objects.update_or_create(
+            user=self.senior_hm,
+            defaults={"role": StaffRole.SENIOR_HOUSEMASTER},
+        )
+        self.teacher = User.objects.create_user(
+            username="wa-inbox-teacher",
+            password="test-password",
+        )
+        UserProfile.objects.update_or_create(
+            user=self.teacher,
+            defaults={"role": StaffRole.TEACHER},
+        )
+
+    def _signed_webhook_post(self, payload: dict):
+        body = json.dumps(payload).encode()
+        signature = "sha256=" + hmac.new(
+            b"test-app-secret",
+            body,
+            hashlib.sha256,
+        ).hexdigest()
+        return self.client.post(
+            reverse("core:whatsapp_webhook"),
+            data=body,
+            content_type="application/json",
+            HTTP_X_HUB_SIGNATURE_256=signature,
+        )
+
+    def _text_payload(self, wamid: str, wa_from: str, text: str, profile_name: str = "Parent"):
+        return {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "contacts": [
+                                    {
+                                        "wa_id": wa_from,
+                                        "profile": {"name": profile_name},
+                                    }
+                                ],
+                                "messages": [
+                                    {
+                                        "from": wa_from,
+                                        "id": wamid,
+                                        "timestamp": str(int(timezone.now().timestamp())),
+                                        "type": "text",
+                                        "text": {"body": text},
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+
+    def _interactive_payload(self, wamid: str, wa_from: str, list_id: str, title: str):
+        return {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "messages": [
+                                    {
+                                        "from": wa_from,
+                                        "id": wamid,
+                                        "timestamp": str(int(timezone.now().timestamp())),
+                                        "type": "interactive",
+                                        "interactive": {
+                                            "type": "list_reply",
+                                            "list_reply": {"id": list_id, "title": title},
+                                        },
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+
+    @patch("core.services.whatsapp.requests.post")
+    def test_inbound_greeting_sends_interactive_menu_and_deduplicates_wamid(self, post):
+        api_resp = Mock(ok=True, status_code=200)
+        api_resp.json.return_value = {"messages": [{"id": "wamid.out.menu1"}]}
+        post.return_value = api_resp
+
+        payload = self._text_payload("wamid.in.1", "233241112222", "Hi", "Akosua")
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self._signed_webhook_post(payload)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(post.call_count, 1)
+        sent_json = post.call_args.kwargs["json"]
+        self.assertEqual(sent_json["type"], "interactive")
+        self.assertEqual(sent_json["interactive"]["type"], "list")
+        rows = sent_json["interactive"]["action"]["sections"][0]["rows"]
+        self.assertLessEqual(len(rows), 10)
+        self.assertIn("status", [r["id"] for r in rows])
+        self.assertIn("housemaster", [r["id"] for r in rows])
+
+        # Duplicate retry from Meta with the same wamid must not send a second reply
+        with self.captureOnCommitCallbacks(execute=True):
+            retry_response = self._signed_webhook_post(payload)
+        self.assertEqual(retry_response.status_code, 200)
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(WhatsAppMessage.objects.count(), 2)
+
+        # Delivery receipt callback updates WhatsAppMessage status
+        receipt_payload = {
+            "entry": [
+                {
+                    "changes": [
+                        {
+                            "value": {
+                                "statuses": [
+                                    {
+                                        "id": "wamid.out.menu1",
+                                        "status": "read",
+                                        "timestamp": str(int(timezone.now().timestamp())),
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            ]
+        }
+        receipt_resp = self._signed_webhook_post(receipt_payload)
+        self.assertEqual(receipt_resp.status_code, 200)
+        outbound = WhatsAppMessage.objects.get(provider_message_id="wamid.out.menu1")
+        self.assertEqual(outbound.delivery_status, WhatsAppMessage.DeliveryStatus.READ)
+
+    @patch("core.services.whatsapp.requests.post")
+    def test_verified_guardian_receives_live_exeat_status_and_housemaster(self, post):
+        api_resp = Mock(ok=True, status_code=200)
+        api_resp.json.side_effect = [
+            {"messages": [{"id": "wamid.out.status"}]},
+            {"messages": [{"id": "wamid.out.hm"}]},
+        ]
+        post.return_value = api_resp
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self._signed_webhook_post(
+                self._interactive_payload("wamid.in.s1", "233241112222", "status", "Child Exeat Status")
+            )
+            self._signed_webhook_post(
+                self._interactive_payload("wamid.in.h1", "233241112222", "housemaster", "Housemaster Contact")
+            )
+
+        status_msg = WhatsAppMessage.objects.get(provider_message_id="wamid.out.status")
+        hm_msg = WhatsAppMessage.objects.get(provider_message_id="wamid.out.hm")
+        self.assertIn(self.student.full_name, status_msg.body)
+        self.assertIn(self.exeat.exeat_number, status_msg.body)
+        self.assertIn("Mr. Boateng", hm_msg.body)
+        self.assertIn("0249998888", hm_msg.body)
+
+    @patch("core.services.whatsapp.requests.post")
+    def test_unrecognized_caller_cannot_access_student_status(self, post):
+        api_resp = Mock(ok=True, status_code=200)
+        api_resp.json.return_value = {"messages": [{"id": "wamid.out.anon"}]}
+        post.return_value = api_resp
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self._signed_webhook_post(
+                self._text_payload("wamid.in.anon1", "233550009999", "status", "Stranger")
+            )
+
+        reply = WhatsAppMessage.objects.get(provider_message_id="wamid.out.anon")
+        self.assertNotIn(self.student.full_name, reply.body)
+        self.assertNotIn(self.exeat.exeat_number, reply.body)
+        self.assertIn("could not match", reply.body.lower())
+
+    @patch("core.services.whatsapp.requests.post")
+    def test_custom_help_topic_selection_and_staff_escalation(self, post):
+        topic = WhatsAppHelpTopic.objects.create(
+            title="Fee Payments",
+            short_description="School account details",
+            answer_text="Pay fees at GCB Bank Account 123456.",
+            display_order=5,
+            is_active=True,
+        )
+        api_resp = Mock(ok=True, status_code=200)
+        api_resp.json.side_effect = [
+            {"messages": [{"id": "wamid.out.topic"}]},
+            {"messages": [{"id": "wamid.out.esc"}]},
+        ]
+        post.return_value = api_resp
+
+        with self.captureOnCommitCallbacks(execute=True):
+            self._signed_webhook_post(
+                self._interactive_payload(
+                    "wamid.in.topic", "233241112222", f"topic:{topic.pk}", topic.title
+                )
+            )
+            self._signed_webhook_post(
+                self._text_payload("wamid.in.esc", "233241112222", "Please call me about fees")
+            )
+
+        topic_reply = WhatsAppMessage.objects.get(provider_message_id="wamid.out.topic")
+        self.assertIn("GCB Bank Account 123456", topic_reply.body)
+        conversation = WhatsAppConversation.objects.get(phone_number="+233241112222")
+        self.assertTrue(conversation.needs_staff_reply)
+
+    def test_admin_can_manage_help_topics_and_non_pilot_tenant_hides_whatsapp(self):
+        self.client.force_login(self.admin)
+        create_resp = self.client.post(
+            reverse("core:configuration_entity_create", args=["whatsapp_help_topic"]),
+            {
+                "title": "Term Resumption",
+                "short_description": "Next term opening date",
+                "answer_text": "Boarders report on 10 January by 16:00.",
+                "display_order": 15,
+                "is_active": "on",
+            },
+        )
+        self.assertEqual(create_resp.status_code, 302)
+        topic = WhatsAppHelpTopic.objects.get(title="Term Resumption")
+
+        update_resp = self.client.post(
+            reverse("core:configuration_entity_update", args=["whatsapp_help_topic", topic.pk]),
+            {
+                "title": "Term Reopening",
+                "short_description": "Updated opening date",
+                "answer_text": "Boarders report on 12 January.",
+                "display_order": 15,
+                "is_active": "on",
+            },
+        )
+        self.assertEqual(update_resp.status_code, 302)
+        topic.refresh_from_db()
+        self.assertEqual(topic.title, "Term Reopening")
+
+        delete_resp = self.client.post(
+            reverse("core:configuration_entity_delete", args=["whatsapp_help_topic", topic.pk])
+        )
+        self.assertEqual(delete_resp.status_code, 302)
+        self.assertFalse(WhatsAppHelpTopic.objects.filter(pk=topic.pk).exists())
+
+        with override_settings(TENANCY_ENABLED=True, WHATSAPP_TENANT_SCHEMA="atebubu_shs"):
+            with patch(
+                "core.services.whatsapp.get_current_schema",
+                return_value=SimpleNamespace(schema_name="other_shs"),
+            ):
+                self.assertFalse(is_whatsapp_available_for_current_tenant())
+
+        with patch(
+            "core.services.whatsapp.is_whatsapp_available_for_current_tenant",
+            return_value=False,
+        ):
+            hub_resp = self.client.get(reverse("core:configuration"))
+            self.assertEqual(hub_resp.status_code, 200)
+            self.assertNotContains(hub_resp, "Pre-Defined WhatsApp Help Questions")
+
+    @patch("core.services.whatsapp.requests.post")
+    def test_inbox_permissions_and_24h_reply_window_enforcement(self, post):
+        api_resp = Mock(ok=True, status_code=200)
+        api_resp.json.return_value = {"messages": [{"id": "wamid.out.staff1"}]}
+        post.return_value = api_resp
+
+        conversation = WhatsAppConversation.objects.create(
+            phone_number="+233241112222",
+            guardian=self.guardian,
+            last_inbound_at=timezone.now() - timezone.timedelta(hours=1),
+            last_message_preview="Can I visit on Friday?",
+            needs_staff_reply=True,
+        )
+
+        # Teachers cannot access WhatsApp inbox
+        self.client.force_login(self.teacher)
+        denied = self.client.get(reverse("core:whatsapp_inbox"))
+        self.assertRedirects(
+            denied,
+            reverse("core:dashboard"),
+            fetch_redirect_response=False,
+        )
+
+        # Senior Housemaster can open inbox and send a reply within 24h
+        self.client.force_login(self.senior_hm)
+        inbox_resp = self.client.get(reverse("core:whatsapp_inbox"))
+        self.assertEqual(inbox_resp.status_code, 200)
+        self.assertContains(inbox_resp, "Akosua Mensah")
+        self.assertContains(inbox_resp, "24h Reply Window Open")
+
+        with self.captureOnCommitCallbacks(execute=True):
+            reply_resp = self.client.post(
+                reverse("core:whatsapp_reply", args=[conversation.pk]),
+                {"message": "Visiting is open on Saturday from 10:00 to 16:00."},
+            )
+        self.assertEqual(reply_resp.status_code, 302)
+        conversation.refresh_from_db()
+        self.assertFalse(conversation.needs_staff_reply)
+        self.assertTrue(
+            WhatsAppMessage.objects.filter(
+                conversation=conversation,
+                sender_type=WhatsAppMessage.SenderType.STAFF,
+                provider_message_id="wamid.out.staff1",
+            ).exists()
+        )
+
+        # Expired 24h window blocks manual staff reply cleanly without sending HTTP POST
+        conversation.last_inbound_at = timezone.now() - timezone.timedelta(hours=25)
+        conversation.save(update_fields=["last_inbound_at"])
+        expired_resp = self.client.post(
+            reverse("core:whatsapp_reply", args=[conversation.pk]),
+            {"message": "Too late"},
+            follow=True,
+        )
+        self.assertEqual(expired_resp.status_code, 200)
+        self.assertContains(expired_resp, "24-hour customer service reply window has expired")
+        self.assertEqual(post.call_count, 1)
+
+        # Resolve and reopen
+        resolve_resp = self.client.post(
+            reverse("core:whatsapp_resolve_conversation", args=[conversation.pk])
+        )
+        self.assertEqual(resolve_resp.status_code, 302)
+        conversation.refresh_from_db()
+        self.assertTrue(conversation.is_resolved)
