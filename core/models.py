@@ -2,7 +2,8 @@ import hashlib
 import posixpath
 import secrets
 import uuid
-from datetime import date, time as datetime_time, timedelta
+from datetime import date, datetime, time as datetime_time, timedelta
+from decimal import Decimal
 from django.db import models, transaction
 from django.db.models import Q
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
@@ -820,6 +821,8 @@ class StaffRole(models.TextChoices):
 
     UNASSIGNED = "UNASSIGNED", "Unassigned"
     ADMIN = "ADMIN", "System Administrator"
+    ACADEMIC_HEAD = "ACADEMIC_HEAD", "Academic Head"
+    HOD = "HOD", "Head of Department"
     TEACHER = "TEACHER", "Teacher"
     SENIOR_HOUSEMASTER = "SENIOR_HOUSEMASTER", "Senior Housemaster"
     HOUSEMASTER = "HOUSEMASTER", "Housemaster / Housemistress"
@@ -845,6 +848,14 @@ class UserProfile(BaseModel):
         choices=StaffRole.choices,
         default=StaffRole.UNASSIGNED,
         help_text="Institutional operational role governing permissions.",
+    )
+    department = models.ForeignKey(
+        "Department",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="staff_members",
+        help_text="Academic department this staff member belongs to.",
     )
     roll_call_dormitories = models.ManyToManyField(
         "Dormitory",
@@ -912,6 +923,22 @@ class UserProfile(BaseModel):
     @property
     def is_medical(self) -> bool:
         return self.role == StaffRole.MEDICAL
+
+    @property
+    def is_academic_head(self) -> bool:
+        return self.is_admin or self.role == StaffRole.ACADEMIC_HEAD
+
+    @property
+    def is_hod(self) -> bool:
+        if self.role == StaffRole.HOD:
+            return True
+        if self.pk and hasattr(self, "headed_departments"):
+            return self.headed_departments.exists()
+        return False
+
+    @property
+    def can_oversee_teaching_learning(self) -> bool:
+        return self.is_admin or self.role == StaffRole.ACADEMIC_HEAD
 
     def can_approve_exeat(self, exeat) -> bool:
         """
@@ -1080,7 +1107,7 @@ class HouseMaster(BaseModel):
 
 
 class ClassGroup(BaseModel):
-    """Student Form and Class allocation (e.g., 1AS1, 1B1, 1A3)."""
+    """Student Form and Class allocation (e.g., 1AS1, 2AS, 1B1, 1A3)."""
 
     name = models.CharField(max_length=20, unique=True)
     programme = models.ForeignKey(
@@ -1090,9 +1117,31 @@ class ClassGroup(BaseModel):
         blank=True,
         related_name="classes",
     )
+    form_master = models.ForeignKey(
+        UserProfile,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="managed_classes",
+        help_text="Teacher currently assigned as Form Master for this class group.",
+    )
 
     class Meta:
         ordering = ["name"]
+
+    @property
+    def form_level(self):
+        cleaned = (self.name or "").strip()
+        if cleaned and cleaned[0] in {"1", "2", "3"}:
+            return int(cleaned[0])
+        return None
+
+    @property
+    def level_choice(self) -> str:
+        lvl = self.form_level
+        if lvl in {1, 2, 3}:
+            return f"SHS{lvl}"
+        return ""
 
     def __str__(self):
         return self.name
@@ -3184,6 +3233,8 @@ class StaffNotification(BaseModel):
         EMERGENCY_BROADCAST = "emergency_broadcast", "Emergency guardian broadcast"
         DAILY_DIGEST = "daily_digest", "Daily boarding digest"
         SYSTEM_ALERT = "system_alert", "System alert"
+        TEACHING_ASSIGNMENT = "teaching_assignment", "Teaching assignment"
+        FORM_MASTER_ASSIGNMENT = "form_master_assignment", "Form master assignment"
         GENERAL = "general", "General"
 
     user = models.ForeignKey(
@@ -5914,3 +5965,1269 @@ def get_exeat_queue_stats(scoped_pending_qs, user):
         )
 
     return stats
+
+
+# ==============================================================================
+# CURRICULUM, ACADEMIC GOVERNANCE, TIMETABLE & TEACHING/LEARNING MODELS
+# ==============================================================================
+
+
+class Department(BaseModel):
+    """Academic department (e.g., Mathematics, Science, Languages, Visual Arts)."""
+
+    name = models.CharField(max_length=120, unique=True)
+    code = models.CharField(max_length=24, unique=True)
+    head = models.ForeignKey(
+        UserProfile,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="headed_departments",
+        help_text="Head of Department (HOD) responsible for teacher subject and class allocations.",
+    )
+    programmes = models.ManyToManyField(
+        Programme,
+        blank=True,
+        related_name="departments",
+        help_text="Programmes served by this academic department.",
+    )
+    description = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["name"]
+        verbose_name = "Academic Department"
+        verbose_name_plural = "Academic Departments"
+
+    def save(self, *args, **kwargs):
+        self.code = (self.code or "").strip().upper()
+        super().save(*args, **kwargs)
+        if self.head_id:
+            updates = []
+            if self.head.department_id != self.pk:
+                self.head.department = self
+                updates.append("department")
+            if self.head.role in (StaffRole.UNASSIGNED, StaffRole.TEACHER):
+                self.head.role = StaffRole.HOD
+                updates.append("role")
+            if updates:
+                self.head.save(update_fields=updates)
+
+    def __str__(self):
+        return f"{self.name} ({self.code})"
+
+
+class Subject(BaseModel):
+    """Curriculum subject taught across one or more programmes and forms."""
+
+    class Category(models.TextChoices):
+        CORE = "CORE", "Core Subject"
+        ELECTIVE = "ELECTIVE", "Elective Subject"
+        ACTIVITY = "ACTIVITY", "Non-Examinable / Co-Curricular"
+
+    class SplitStrategy(models.TextChoices):
+        AUTO = "AUTO", "Automatic (4->[2,2] or [2,1,1]*, 3->[2,1]*, 2->[2], 1->[1])"
+        TWO_TWO = "2+2", "Two Doubles (4 slots)"
+        TWO_ONE_ONE = "2+1+1", "One Double + Two Singles (4 slots, randomized*)"
+        TWO_ONE = "2+1", "One Double + One Single (3 slots, randomized*)"
+        DOUBLE_ONLY = "2", "Single Double Period (2 slots)"
+        ONE_ONE = "1+1", "Two Single Periods (2 slots)"
+        SINGLE_ONLY = "SINGLE_ONLY", "Single Periods Only"
+
+    name = models.CharField(max_length=120)
+    short_name = models.CharField(
+        max_length=30,
+        blank=True,
+        help_text="Compact code displayed on timetable cells (e.g., C-MATHS, E-MATHS, BIO, GKA).",
+    )
+    code = models.CharField(max_length=24, unique=True)
+    category = models.CharField(
+        max_length=16,
+        choices=Category.choices,
+        default=Category.ELECTIVE,
+    )
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.CASCADE,
+        related_name="subjects",
+    )
+    programmes = models.ManyToManyField(
+        Programme,
+        blank=True,
+        related_name="subjects",
+    )
+    default_weekly_slots = models.PositiveSmallIntegerField(
+        default=4,
+        validators=[MinValueValidator(1), MaxValueValidator(12)],
+        help_text="Default weekly periods when no form-specific SubjectAllocation override exists.",
+    )
+    is_double_period_preferred = models.BooleanField(default=True)
+    split_strategy = models.CharField(
+        max_length=20,
+        choices=SplitStrategy.choices,
+        default=SplitStrategy.AUTO,
+    )
+    alternative_group = models.CharField(
+        max_length=50,
+        blank=True,
+        help_text="Optional group tag for subjects that may be co-scheduled as parallel electives.",
+    )
+    is_examinable = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["category", "name"]
+        verbose_name = "Subject"
+        verbose_name_plural = "Subjects"
+
+    @property
+    def display_label(self) -> str:
+        return (self.short_name or self.code or self.name).strip()
+
+    @property
+    def is_core(self) -> bool:
+        return self.category == self.Category.CORE
+
+    @property
+    def is_elective(self) -> bool:
+        return self.category == self.Category.ELECTIVE
+
+    def save(self, *args, **kwargs):
+        self.code = (self.code or "").strip().upper()
+        if not self.short_name:
+            self.short_name = self.code
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.name} ({self.display_label})"
+
+
+class FormMasterAssignment(BaseModel):
+    """Yearly assignment of a Form Master to a ClassGroup by the Academic Head."""
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="form_master_assignments",
+    )
+    class_group = models.ForeignKey(
+        ClassGroup,
+        on_delete=models.CASCADE,
+        related_name="form_master_assignments",
+    )
+    teacher = models.ForeignKey(
+        UserProfile,
+        on_delete=models.CASCADE,
+        related_name="form_master_assignments",
+    )
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_form_master_assignments",
+    )
+    notified_at = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=True)
+    notes = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["academic_year", "class_group__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["academic_year", "class_group"],
+                name="unique_form_master_per_year_class",
+            )
+        ]
+        verbose_name = "Form Master Assignment"
+        verbose_name_plural = "Form Master Assignments"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        target_master = self.teacher if self.is_active else None
+        if self.class_group.form_master_id != (
+            target_master.pk if target_master else None
+        ):
+            self.class_group.form_master = target_master
+            self.class_group.save(update_fields=["form_master", "updated_at"])
+
+    def __str__(self):
+        return f"{self.class_group.name} -> {self.teacher} ({self.academic_year.name})"
+
+
+class TimeTable(BaseModel):
+    """Master timetable configuration and pre-generation governance window for an AcademicYear."""
+
+    class Status(models.TextChoices):
+        DRAFT = "DRAFT", "Draft / Allocation Open"
+        GENERATING = "GENERATING", "Generating"
+        PUBLISHED = "PUBLISHED", "Published"
+        ARCHIVED = "ARCHIVED", "Archived"
+
+    academic_year = models.OneToOneField(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="timetable",
+    )
+    academic_term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="timetables",
+    )
+    title = models.CharField(
+        max_length=150,
+        default="Provisional Teaching Timetable",
+    )
+    subtitle = models.CharField(
+        max_length=150,
+        blank=True,
+        help_text="Optional print subtitle (e.g., Semester/Term or Form header).",
+    )
+    footer_note = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Optional footer announcement printed on timetable sheets (e.g., intervention credit hours notice).",
+    )
+    signatory_label = models.CharField(
+        max_length=120,
+        default="Timetable Committee",
+        help_text="Signatory/committee label printed on timetable sheets.",
+    )
+    lessons_start_time = models.TimeField(
+        default=datetime_time(7, 0),
+        help_text="Daily start time of the first teaching period for this academic year (e.g., 07:00).",
+    )
+    lessons_end_time = models.TimeField(
+        default=datetime_time(16, 0),
+        help_text="Daily closing time of the last teaching period for this academic year (e.g., 15:00 last year vs 16:00 this year).",
+    )
+    period_duration_minutes = models.PositiveSmallIntegerField(
+        default=60,
+        validators=[MinValueValidator(20), MaxValueValidator(180)],
+        help_text="Duration in minutes of a single teaching period for this academic year (e.g., 60, 50, or 45).",
+    )
+    breaks_config = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Configurable break windows for this academic year, e.g. [{'label': 'BREAK FAST', 'start': '09:00', 'end': '09:30'}, {'label': 'LUNCH', 'start': '12:30', 'end': '13:00'}].",
+    )
+    include_bookends = models.BooleanField(
+        default=False,
+        help_text="Include morning prep before lessons_start_time and closing activity after lessons_end_time.",
+    )
+    morning_prep_start = models.TimeField(
+        default=datetime_time(6, 0),
+        help_text="Start time for morning prep / cleaning bookend slot when bookends are enabled.",
+    )
+    morning_prep_label = models.CharField(
+        max_length=40,
+        default="CLEANING/MORNING PREP",
+    )
+    closing_duration_minutes = models.PositiveSmallIntegerField(
+        default=60,
+        validators=[MinValueValidator(10), MaxValueValidator(180)],
+        help_text="Duration in minutes for the closing bookend column after lessons_end_time.",
+    )
+    closing_label = models.CharField(
+        max_length=40,
+        default="CLOSING",
+    )
+    planned_generation_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Target date when the admin/academic head will generate the timetable (HOD allocations open ~14 days prior).",
+    )
+    allocation_lead_days = models.PositiveSmallIntegerField(
+        default=14,
+        validators=[MinValueValidator(1), MaxValueValidator(60)],
+        help_text="Number of days before timetable generation when HODs allocate classes and teachers are notified (default 14 days / 2 weeks).",
+    )
+    preference_window_open = models.BooleanField(
+        default=True,
+        help_text="Whether assigned teachers can currently submit advisory day/period preferences.",
+    )
+    preference_deadline = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Deadline for teachers to submit advisory teaching slot preferences before generation.",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.DRAFT,
+    )
+    last_generated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-academic_year__start_date"]
+        verbose_name = "Timetable"
+        verbose_name_plural = "Timetables"
+
+    @property
+    def recommended_allocation_open_date(self):
+        if self.planned_generation_date:
+            return self.planned_generation_date - timedelta(
+                days=int(self.allocation_lead_days or 14)
+            )
+        return None
+
+    def is_preference_submission_open(self, on_date=None) -> bool:
+        if not self.preference_window_open:
+            return False
+        if self.status == self.Status.ARCHIVED:
+            return False
+        check_date = on_date or timezone.localdate()
+        if self.preference_deadline and check_date > self.preference_deadline:
+            return False
+        return True
+
+    def __str__(self):
+        return f"{self.title} ({self.academic_year.name})"
+
+
+class TimeSlot(BaseModel):
+    """Bell schedule time column (Lesson, Vertical Break Barrier, or Non-Teaching Bookend)."""
+
+    class SlotType(models.TextChoices):
+        LESSON = "LessonTime", "Lesson Period"
+        BREAK = "BreakTime", "Break Period (Vertical Barrier)"
+        PREP = "PrepTime", "Bookend / Non-Teaching Activity (Prep / Closing)"
+
+    timetable = models.ForeignKey(
+        TimeTable,
+        on_delete=models.CASCADE,
+        related_name="timeslots",
+    )
+    order = models.PositiveSmallIntegerField()
+    label = models.CharField(
+        max_length=40,
+        blank=True,
+        help_text="Column header label (e.g., 1ST, 2ND, BREAK FAST, LUNCH, CLEANING/MORNING PREP, CLOSING).",
+    )
+    start = models.TimeField()
+    end = models.TimeField()
+    type = models.CharField(
+        max_length=20,
+        choices=SlotType.choices,
+        default=SlotType.LESSON,
+    )
+    can_be_double_with = models.OneToOneField(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="double_previous_slot",
+    )
+
+    class Meta:
+        ordering = ["order", "start"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["timetable", "order"],
+                name="unique_timeslot_order_per_timetable",
+            )
+        ]
+        verbose_name = "Time Slot"
+        verbose_name_plural = "Time Slots"
+
+    def clean(self):
+        super().clean()
+        if self.start and self.end and self.end <= self.start:
+            raise ValidationError(
+                {"end": "Time slot end time must be after start time."}
+            )
+
+    @property
+    def duration_minutes(self) -> int:
+        if not (self.start and self.end):
+            return 0
+        dt_start = datetime.combine(date.today(), self.start)
+        dt_end = datetime.combine(date.today(), self.end)
+        return max(0, int((dt_end - dt_start).total_seconds() // 60))
+
+    @property
+    def duration_hours(self) -> float:
+        return round(self.duration_minutes / 60.0, 2)
+
+    @property
+    def time_range_label(self) -> str:
+        if not (self.start and self.end):
+            return ""
+        return f"{self.start.strftime('%H:%M')} - {self.end.strftime('%H:%M')}"
+
+    def __str__(self):
+        title = self.label or f"Slot {self.order}"
+        return f"{title} ({self.time_range_label})"
+
+
+class Period(BaseModel):
+    """Concrete weekday + time-slot cell in a school's weekly timetable."""
+
+    class Day(models.TextChoices):
+        MONDAY = "Mon", "Monday"
+        TUESDAY = "Tue", "Tuesday"
+        WEDNESDAY = "Wed", "Wednesday"
+        THURSDAY = "Thu", "Thursday"
+        FRIDAY = "Fri", "Friday"
+
+    DAY_ORDER = {
+        "Mon": 1,
+        "Tue": 2,
+        "Wed": 3,
+        "Thu": 4,
+        "Fri": 5,
+    }
+
+    timetable = models.ForeignKey(
+        TimeTable,
+        on_delete=models.CASCADE,
+        related_name="periods",
+    )
+    timeslot = models.ForeignKey(
+        TimeSlot,
+        on_delete=models.CASCADE,
+        related_name="periods",
+    )
+    day = models.CharField(max_length=10, choices=Day.choices)
+
+    class Meta:
+        ordering = ["day", "timeslot__order"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["timetable", "day", "timeslot"],
+                name="unique_period_per_timetable_day_slot",
+            )
+        ]
+        verbose_name = "Timetable Period"
+        verbose_name_plural = "Timetable Periods"
+
+    def __str__(self):
+        return f"{self.get_day_display()} - {self.timeslot}"
+
+
+class SubjectAllocation(BaseModel):
+    """Form-specific weekly credit-hour requirement for a Subject in an AcademicYear."""
+
+    class FormLevel(models.TextChoices):
+        FORM_1 = "1", "Form 1 (SHS 1)"
+        FORM_2 = "2", "Form 2 (SHS 2)"
+        FORM_3 = "3", "Form 3 (SHS 3)"
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="subject_allocations",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.CASCADE,
+        related_name="form_allocations",
+    )
+    form = models.CharField(max_length=5, choices=FormLevel.choices)
+    required_slots = models.PositiveSmallIntegerField(
+        default=4,
+        validators=[MinValueValidator(1), MaxValueValidator(12)],
+        help_text="Required weekly periods for this subject in this form (e.g., 4 in Form 2, 5 in Form 3 with intervention credit hour).",
+    )
+    split_strategy_override = models.CharField(
+        max_length=20,
+        choices=Subject.SplitStrategy.choices,
+        blank=True,
+        help_text="Optional form-specific block split override (e.g., 2+2+1 for 5 slots in Form 3).",
+    )
+
+    class Meta:
+        ordering = ["form", "subject__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["academic_year", "subject", "form"],
+                name="unique_subject_allocation_per_year_form",
+            )
+        ]
+        verbose_name = "Subject Allocation"
+        verbose_name_plural = "Subject Allocations"
+
+    @property
+    def effective_split_strategy(self) -> str:
+        return self.split_strategy_override or self.subject.split_strategy
+
+    def __str__(self):
+        return f"Form {self.form} - {self.subject.display_label}: {self.required_slots} slots"
+
+
+class ParallelSubjectGroup(BaseModel):
+    """Intra-class alternative electives taught concurrently in the same period (1/2 split cell)."""
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="parallel_subject_groups",
+    )
+    class_group = models.ForeignKey(
+        ClassGroup,
+        on_delete=models.CASCADE,
+        related_name="parallel_subject_groups",
+    )
+    name = models.CharField(
+        max_length=80,
+        help_text="Label for the parallel elective group (e.g., Elective Option A: French / History).",
+    )
+    subjects = models.ManyToManyField(
+        Subject,
+        related_name="parallel_groups",
+    )
+
+    class Meta:
+        ordering = ["class_group__name", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["academic_year", "class_group", "name"],
+                name="unique_parallel_group_per_class_year",
+            )
+        ]
+        verbose_name = "Parallel Subject Group"
+        verbose_name_plural = "Parallel Subject Groups"
+
+    def __str__(self):
+        return f"{self.class_group.name} - {self.name}"
+
+
+class TeacherClassification(BaseModel):
+    """HOD assignment of a teacher to a (Subject, ClassGroup) for an AcademicYear."""
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="teacher_classifications",
+    )
+    timetable = models.ForeignKey(
+        TimeTable,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="teacher_classifications",
+    )
+    teacher = models.ForeignKey(
+        UserProfile,
+        on_delete=models.CASCADE,
+        related_name="teaching_classifications",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.CASCADE,
+        related_name="teacher_classifications",
+    )
+    class_group = models.ForeignKey(
+        ClassGroup,
+        on_delete=models.CASCADE,
+        related_name="teacher_classifications",
+    )
+    joint_group = models.CharField(
+        max_length=60,
+        blank=True,
+        db_index=True,
+        help_text="Optional tag for combined/joint multi-class sessions taught together in the same period (e.g., 'ICT-3B-3A3').",
+    )
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assigned_teacher_classifications",
+    )
+    notified_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Timestamp when the teacher was notified of this assignment for the academic year.",
+    )
+
+    class Meta:
+        ordering = ["class_group__name", "subject__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["academic_year", "subject", "class_group"],
+                name="unique_subject_teacher_per_class_year",
+            )
+        ]
+        verbose_name = "Teacher Classification"
+        verbose_name_plural = "Teacher Classifications"
+
+    def save(self, *args, **kwargs):
+        if self.timetable_id is None and self.academic_year_id:
+            tt = TimeTable.objects.filter(academic_year_id=self.academic_year_id).first()
+            if tt:
+                self.timetable = tt
+        self.joint_group = (self.joint_group or "").strip()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        joint_suffix = f" [Joint: {self.joint_group}]" if self.joint_group else ""
+        return f"{self.teacher} -> {self.subject.display_label} ({self.class_group.name}){joint_suffix}"
+
+
+class TeacherPreference(BaseModel):
+    """Advisory teaching slot preferences submitted by an assigned teacher before timetable generation."""
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="teacher_preferences",
+    )
+    timetable = models.ForeignKey(
+        TimeTable,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="teacher_preferences",
+    )
+    teacher = models.ForeignKey(
+        UserProfile,
+        on_delete=models.CASCADE,
+        related_name="slot_preferences",
+    )
+    preferred_days = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="List of preferred teaching day codes (e.g., ['Mon', 'Tue', 'Thu']). Evaluated as an advisory soft constraint.",
+    )
+    preferred_timeslots = models.ManyToManyField(
+        TimeSlot,
+        blank=True,
+        related_name="preferred_by_teachers",
+        help_text="Preferred teaching time slots. Evaluated as an advisory soft constraint by the generator.",
+    )
+    preferred_periods = models.ManyToManyField(
+        Period,
+        blank=True,
+        related_name="preferred_by_teachers",
+        help_text="Optional specific day+slot periods preferred by the teacher. Evaluated as an advisory soft constraint.",
+    )
+    notes = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["academic_year", "teacher__user__username"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["academic_year", "teacher"],
+                name="unique_teacher_preference_per_year",
+            )
+        ]
+        verbose_name = "Teacher Slot Preference"
+        verbose_name_plural = "Teacher Slot Preferences"
+
+    def clean(self):
+        super().clean()
+        valid_days = {choice[0] for choice in Period.Day.choices}
+        if self.preferred_days:
+            if not isinstance(self.preferred_days, list) or any(
+                d not in valid_days for d in self.preferred_days
+            ):
+                raise ValidationError(
+                    {
+                        "preferred_days": f"Preferred days must be a list of valid day codes ({', '.join(sorted(valid_days))})."
+                    }
+                )
+
+    def save(self, *args, **kwargs):
+        if self.timetable_id is None and self.academic_year_id:
+            tt = TimeTable.objects.filter(academic_year_id=self.academic_year_id).first()
+            if tt:
+                self.timetable = tt
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"Preferences for {self.teacher} ({self.academic_year.name})"
+
+
+class ReservedPeriod(BaseModel):
+    """Fixed school-wide or form-scoped non-lesson event (e.g., WORSHIP, PLC/VLC, Form 3 RESEARCH)."""
+
+    class LevelScope(models.TextChoices):
+        ALL = "ALL", "All Forms (School-Wide)"
+        SHS1 = "SHS1", "SHS 1 (Form 1 Only)"
+        SHS2 = "SHS2", "SHS 2 (Form 2 Only)"
+        SHS3 = "SHS3", "SHS 3 (Form 3 Only)"
+
+    timetable = models.ForeignKey(
+        TimeTable,
+        on_delete=models.CASCADE,
+        related_name="reserved_periods",
+    )
+    name = models.CharField(
+        max_length=80,
+        help_text="Reserved event name (e.g., WORSHIP, PLC/VLC, RESEARCH).",
+    )
+    short_code = models.CharField(
+        max_length=20,
+        blank=True,
+        help_text="Compact code displayed on timetable cells (e.g., WORSHIP, PLC/VLC, R).",
+    )
+    day = models.CharField(max_length=10, choices=Period.Day.choices)
+    timeslot = models.ForeignKey(
+        TimeSlot,
+        on_delete=models.CASCADE,
+        related_name="reserved_periods",
+    )
+    applies_to_level = models.CharField(
+        max_length=10,
+        choices=LevelScope.choices,
+        default=LevelScope.ALL,
+        help_text="Whether this reserved period applies school-wide (ALL) or to a specific cohort (e.g., SHS3 for Form 3 Research).",
+    )
+    purpose = models.ForeignKey(
+        Subject,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="reserved_periods",
+    )
+
+    class Meta:
+        ordering = ["day", "timeslot__order", "applies_to_level"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["timetable", "day", "timeslot", "applies_to_level"],
+                name="unique_reserved_period_slot_level",
+            )
+        ]
+        verbose_name = "Reserved Period"
+        verbose_name_plural = "Reserved Periods"
+
+    @property
+    def display_label(self) -> str:
+        return (self.short_code or self.name).strip()
+
+    def matches_class_group(self, class_group: ClassGroup) -> bool:
+        if self.applies_to_level == self.LevelScope.ALL:
+            return True
+        return class_group.level_choice == self.applies_to_level
+
+    def save(self, *args, **kwargs):
+        if not self.short_code:
+            self.short_code = self.name[:20]
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.name} ({self.get_day_display()} - {self.timeslot} [{self.applies_to_level}])"
+
+
+class Schedule(BaseModel):
+    """Scheduled lesson or reserved event in a (TimeTable, ClassGroup, Period) slot."""
+
+    timetable = models.ForeignKey(
+        TimeTable,
+        on_delete=models.CASCADE,
+        related_name="schedules",
+    )
+    class_group = models.ForeignKey(
+        ClassGroup,
+        on_delete=models.CASCADE,
+        related_name="schedules",
+    )
+    period = models.ForeignKey(
+        Period,
+        on_delete=models.CASCADE,
+        related_name="schedules",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="schedules",
+    )
+    teacher = models.ForeignKey(
+        UserProfile,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="schedules",
+    )
+    reserved_label = models.CharField(
+        max_length=80,
+        blank=True,
+        help_text="Populated when a period is reserved by a school/form event (e.g., WORSHIP, PLC/VLC, RESEARCH).",
+    )
+    block_id = models.CharField(
+        max_length=64,
+        blank=True,
+        db_index=True,
+        help_text="Shared identifier linking consecutive periods of a double-period block or parallel/joint block.",
+    )
+    is_parallel = models.BooleanField(default=False)
+    joint_group = models.CharField(max_length=60, blank=True)
+
+    class Meta:
+        ordering = ["period__day", "period__timeslot__order", "class_group__name"]
+        indexes = [
+            models.Index(
+                fields=["timetable", "class_group", "period"],
+                name="idx_sched_tt_class_period",
+            ),
+            models.Index(
+                fields=["timetable", "teacher", "period"],
+                name="idx_sched_tt_teacher_period",
+            ),
+        ]
+        verbose_name = "Schedule Slot"
+        verbose_name_plural = "Schedule Slots"
+
+    @property
+    def display_title(self) -> str:
+        if self.reserved_label:
+            return self.reserved_label
+        if self.subject:
+            return self.subject.display_label
+        return ""
+
+    def __str__(self):
+        label = self.display_title or "Free"
+        return f"{self.class_group.name} | {self.period} | {label}"
+
+
+class TimetableGenerationReport(BaseModel):
+    """Audit and diagnostic report for a timetable generation run, including advisory preference metrics."""
+
+    class Status(models.TextChoices):
+        SUCCESS = "success", "Success"
+        PARTIAL = "partial", "Partial"
+        FAILED = "failed", "Failed"
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="timetable_reports",
+    )
+    timetable = models.ForeignKey(
+        TimeTable,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="generation_reports",
+    )
+    triggered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="triggered_timetable_reports",
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.SUCCESS,
+    )
+    fitness_score = models.FloatField(default=0.0)
+    critical_conflicts = models.PositiveIntegerField(default=0)
+    high_severity_issues = models.PositiveIntegerField(default=0)
+    repairs_applied = models.PositiveIntegerField(default=0)
+    generations_run = models.PositiveIntegerField(default=0)
+    preferences_evaluated = models.PositiveIntegerField(default=0)
+    preferences_satisfied = models.PositiveIntegerField(default=0)
+    preferences_overridden = models.PositiveIntegerField(default=0)
+    summary_json = models.JSONField(default=dict, blank=True)
+    conflicts_json = models.JSONField(default=list, blank=True)
+    preference_report_json = models.JSONField(default=dict, blank=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    duration_seconds = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Timetable Generation Report"
+        verbose_name_plural = "Timetable Generation Reports"
+
+    def __str__(self):
+        return f"Timetable Report ({self.academic_year.name}) - {self.status} ({self.fitness_score:.1f})"
+
+
+class LessonAttendance(BaseModel):
+    """Classroom lesson attendance session recorded by a subject teacher."""
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="lesson_attendances",
+    )
+    academic_term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="lesson_attendances",
+    )
+    schedule = models.ForeignKey(
+        Schedule,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="lesson_attendances",
+    )
+    class_group = models.ForeignKey(
+        ClassGroup,
+        on_delete=models.CASCADE,
+        related_name="lesson_attendances",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.CASCADE,
+        related_name="lesson_attendances",
+    )
+    teacher = models.ForeignKey(
+        UserProfile,
+        on_delete=models.CASCADE,
+        related_name="lesson_attendances",
+    )
+    period = models.ForeignKey(
+        Period,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="lesson_attendances",
+    )
+    date = models.DateField(default=timezone.localdate)
+    topic_taught = models.CharField(max_length=200, blank=True)
+    remarks = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-date", "-created_at"]
+        verbose_name = "Lesson Attendance"
+        verbose_name_plural = "Lesson Attendances"
+
+    def __str__(self):
+        return f"{self.class_group.name} - {self.subject.display_label} ({self.date})"
+
+
+class LessonAttendanceRecord(BaseModel):
+    """Per-student attendance mark within a LessonAttendance session."""
+
+    class Status(models.TextChoices):
+        PRESENT = "Present", "Present"
+        ABSENT = "Absent", "Absent"
+        LATE = "Late", "Late"
+        EXCUSED = "Excused", "Excused"
+
+    attendance = models.ForeignKey(
+        LessonAttendance,
+        on_delete=models.CASCADE,
+        related_name="records",
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        related_name="lesson_attendance_records",
+    )
+    status = models.CharField(
+        max_length=15,
+        choices=Status.choices,
+        default=Status.PRESENT,
+    )
+    remarks = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["student__full_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["attendance", "student"],
+                name="unique_student_per_lesson_attendance",
+            )
+        ]
+        verbose_name = "Lesson Attendance Record"
+        verbose_name_plural = "Lesson Attendance Records"
+
+    def __str__(self):
+        return f"{self.student.full_name}: {self.status} ({self.attendance})"
+
+
+class Assessment(BaseModel):
+    """Continuous Assessment (SBA) and Terminal Examination configuration for a class and subject."""
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="assessments",
+    )
+    academic_term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assessments",
+    )
+    class_group = models.ForeignKey(
+        ClassGroup,
+        on_delete=models.CASCADE,
+        related_name="assessments",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.CASCADE,
+        related_name="assessments",
+    )
+    teacher = models.ForeignKey(
+        UserProfile,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assessments",
+    )
+    classwork_percentage = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("30.00"),
+        help_text="Continuous Assessment (SBA) percentage weight (e.g., 30%).",
+    )
+    exam_percentage = models.DecimalField(
+        max_digits=5,
+        decimal_places=2,
+        default=Decimal("70.00"),
+        help_text="Terminal Examination percentage weight (e.g., 70%).",
+    )
+    is_locked = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["class_group__name", "subject__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["academic_year", "academic_term", "class_group", "subject"],
+                name="unique_assessment_per_term_class_subject",
+            )
+        ]
+        verbose_name = "Subject Assessment"
+        verbose_name_plural = "Subject Assessments"
+
+    def clean(self):
+        super().clean()
+        cw = self.classwork_percentage or Decimal("0.00")
+        ex = self.exam_percentage or Decimal("0.00")
+        if cw < Decimal("0.00") or ex < Decimal("0.00"):
+            raise ValidationError("Assessment percentage weights cannot be negative.")
+        if cw + ex != Decimal("100.00"):
+            raise ValidationError(
+                "Classwork percentage and Examination percentage must sum to 100%."
+            )
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.class_group.name} - {self.subject.display_label} ({self.academic_year.name})"
+
+
+class ClassWork(BaseModel):
+    """Individual SBA / Continuous Assessment exercise, quiz, project, or mid-term test."""
+
+    assessment = models.ForeignKey(
+        Assessment,
+        on_delete=models.CASCADE,
+        related_name="classworks",
+    )
+    title = models.CharField(max_length=120, default="Class Exercise")
+    max_score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("20.00"),
+        validators=[MinValueValidator(Decimal("1.00"))],
+    )
+    date_conducted = models.DateField(default=timezone.localdate)
+
+    class Meta:
+        ordering = ["date_conducted", "created_at"]
+        verbose_name = "ClassWork Exercise"
+        verbose_name_plural = "ClassWork Exercises"
+
+    def __str__(self):
+        return f"{self.title} (/{self.max_score}) - {self.assessment}"
+
+
+class ClassWorkMark(BaseModel):
+    """Per-student mark on a ClassWork exercise."""
+
+    classwork = models.ForeignKey(
+        ClassWork,
+        on_delete=models.CASCADE,
+        related_name="marks",
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        related_name="classwork_marks",
+    )
+    score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    remarks = models.CharField(max_length=150, blank=True)
+
+    class Meta:
+        ordering = ["student__full_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["classwork", "student"],
+                name="unique_student_per_classwork",
+            )
+        ]
+        verbose_name = "ClassWork Mark"
+        verbose_name_plural = "ClassWork Marks"
+
+    def clean(self):
+        super().clean()
+        if self.score is not None:
+            if self.score < Decimal("0.00"):
+                raise ValidationError({"score": "Score cannot be negative."})
+            if self.classwork_id and self.score > self.classwork.max_score:
+                raise ValidationError(
+                    {
+                        "score": f"Score ({self.score}) cannot exceed maximum score ({self.classwork.max_score})."
+                    }
+                )
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.student.full_name}: {self.score}/{self.classwork.max_score}"
+
+
+class Examination(BaseModel):
+    """Terminal examination component for an Assessment."""
+
+    assessment = models.OneToOneField(
+        Assessment,
+        on_delete=models.CASCADE,
+        related_name="examination",
+    )
+    title = models.CharField(max_length=120, default="End of Term Examination")
+    max_score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("100.00"),
+        validators=[MinValueValidator(Decimal("1.00"))],
+    )
+    date_conducted = models.DateField(default=timezone.localdate)
+
+    class Meta:
+        ordering = ["-date_conducted"]
+        verbose_name = "Examination"
+        verbose_name_plural = "Examinations"
+
+    def __str__(self):
+        return f"{self.title} (/{self.max_score}) - {self.assessment}"
+
+
+class ExamMark(BaseModel):
+    """Per-student terminal examination mark."""
+
+    examination = models.ForeignKey(
+        Examination,
+        on_delete=models.CASCADE,
+        related_name="marks",
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        related_name="exam_marks",
+    )
+    score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    remarks = models.CharField(max_length=150, blank=True)
+
+    class Meta:
+        ordering = ["student__full_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["examination", "student"],
+                name="unique_student_per_examination",
+            )
+        ]
+        verbose_name = "Examination Mark"
+        verbose_name_plural = "Examination Marks"
+
+    def clean(self):
+        super().clean()
+        if self.score is not None:
+            if self.score < Decimal("0.00"):
+                raise ValidationError({"score": "Score cannot be negative."})
+            if self.examination_id and self.score > self.examination.max_score:
+                raise ValidationError(
+                    {
+                        "score": f"Score ({self.score}) cannot exceed maximum score ({self.examination.max_score})."
+                    }
+                )
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.student.full_name}: {self.score}/{self.examination.max_score}"
+
+
+class TotalAssessment(BaseModel):
+    """Computed SBA + Examination weighted total, grade, and rank for a student in a subject."""
+
+    assessment = models.ForeignKey(
+        Assessment,
+        on_delete=models.CASCADE,
+        related_name="total_assessments",
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        related_name="total_assessments",
+    )
+    raw_classwork_score = models.DecimalField(
+        max_digits=7,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    raw_classwork_max = models.DecimalField(
+        max_digits=7,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    scaled_classwork_score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    raw_exam_score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    scaled_exam_score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    total_score = models.DecimalField(
+        max_digits=6,
+        decimal_places=2,
+        default=Decimal("0.00"),
+    )
+    grade = models.CharField(max_length=8, blank=True)
+    remarks = models.CharField(max_length=60, blank=True)
+    position = models.PositiveSmallIntegerField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-total_score", "student__full_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["assessment", "student"],
+                name="unique_student_per_total_assessment",
+            )
+        ]
+        verbose_name = "Total Assessment"
+        verbose_name_plural = "Total Assessments"
+
+    def __str__(self):
+        return f"{self.student.full_name} - {self.assessment.subject.display_label}: {self.total_score}% ({self.grade})"
+

@@ -44,6 +44,20 @@ from .models import (
     DisciplinaryRecord,
     TeacherIncidentReport,
     WhatsAppHelpTopic,
+    Department,
+    Subject,
+    FormMasterAssignment,
+    TimeTable,
+    TimeSlot,
+    Period,
+    SubjectAllocation,
+    ParallelSubjectGroup,
+    TeacherClassification,
+    TeacherPreference,
+    ReservedPeriod,
+    Assessment,
+    ClassWork,
+    Examination,
     get_user_profile,
 )
 from .widgets import PrivateStudentPhotoInput
@@ -2922,3 +2936,276 @@ class WhatsAppStaffReplyForm(forms.Form):
             }
         ),
     )
+
+
+# ==============================================================================
+# CURRICULUM, GOVERNANCE, TIMETABLE & TEACHING/LEARNING FORMS
+# ==============================================================================
+
+
+class DepartmentForm(forms.ModelForm):
+    class Meta:
+        model = Department
+        fields = ("name", "code", "head", "programmes", "description")
+        widgets = {
+            "name": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "code": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "head": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "programmes": forms.SelectMultiple(attrs={"class": _INPUT_CLASS, "size": "4"}),
+            "description": forms.Textarea(attrs={"class": _TEXTAREA_CLASS, "rows": 2}),
+        }
+
+
+class SubjectForm(forms.ModelForm):
+    class Meta:
+        model = Subject
+        fields = (
+            "name",
+            "short_name",
+            "code",
+            "category",
+            "department",
+            "programmes",
+            "default_weekly_slots",
+            "is_double_period_preferred",
+            "split_strategy",
+            "alternative_group",
+            "is_examinable",
+        )
+        widgets = {
+            "name": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "short_name": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "code": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "category": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "department": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "programmes": forms.SelectMultiple(attrs={"class": _INPUT_CLASS, "size": "4"}),
+            "default_weekly_slots": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 12}),
+            "split_strategy": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "alternative_group": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+        }
+
+
+class BulkClassGroupGeneratorForm(forms.Form):
+    """
+    Generate single-division (`2AS`, `3B`) or multi-division (`2A1`..`2A10`, `3Sc1`..`3Sc2`)
+    ClassGroups for a Programme across selected form levels.
+    """
+
+    FORM_LEVEL_CHOICES = (
+        ("1", "Form 1 (SHS 1)"),
+        ("2", "Form 2 (SHS 2)"),
+        ("3", "Form 3 (SHS 3)"),
+    )
+
+    programme = forms.ModelChoiceField(
+        queryset=Programme.objects.order_by("name"),
+        widget=forms.Select(attrs={"class": _INPUT_CLASS}),
+    )
+    form_levels = forms.MultipleChoiceField(
+        choices=FORM_LEVEL_CHOICES,
+        initial=["1", "2", "3"],
+        widget=forms.CheckboxSelectMultiple,
+    )
+    divisions_count = forms.IntegerField(
+        min_value=1,
+        max_value=30,
+        initial=1,
+        widget=forms.NumberInput(attrs={"class": _INPUT_CLASS}),
+        help_text="When set to 1, generates single-division names without a trailing 1 (e.g., 2AS, 3B). When > 1, generates numbered divisions (e.g., 2A1..2A10).",
+    )
+    short_code_override = forms.CharField(
+        max_length=12,
+        required=False,
+        widget=forms.TextInput(attrs={"class": _INPUT_CLASS}),
+        help_text="Optional short code override if different from Programme.code.",
+    )
+
+
+class FormMasterAssignmentForm(forms.ModelForm):
+    class Meta:
+        model = FormMasterAssignment
+        fields = ("academic_year", "class_group", "teacher", "is_active", "notes")
+        widgets = {
+            "academic_year": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "class_group": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "teacher": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "notes": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+        }
+
+
+class TimeTableForm(forms.ModelForm):
+    class Meta:
+        model = TimeTable
+        fields = (
+            "academic_year",
+            "academic_term",
+            "title",
+            "subtitle",
+            "footer_note",
+            "signatory_label",
+            "lessons_start_time",
+            "lessons_end_time",
+            "period_duration_minutes",
+            "breaks_config",
+            "include_bookends",
+            "morning_prep_start",
+            "morning_prep_label",
+            "closing_duration_minutes",
+            "closing_label",
+            "planned_generation_date",
+            "allocation_lead_days",
+            "preference_window_open",
+            "preference_deadline",
+            "status",
+        )
+        widgets = {
+            "academic_year": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "academic_term": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "title": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "subtitle": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "footer_note": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "signatory_label": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "lessons_start_time": forms.TimeInput(attrs={"class": _INPUT_CLASS, "type": "time"}),
+            "lessons_end_time": forms.TimeInput(attrs={"class": _INPUT_CLASS, "type": "time"}),
+            "period_duration_minutes": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 20, "max": 180}),
+            "morning_prep_start": forms.TimeInput(attrs={"class": _INPUT_CLASS, "type": "time"}),
+            "morning_prep_label": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "closing_duration_minutes": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 10, "max": 180}),
+            "closing_label": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "planned_generation_date": forms.DateInput(attrs={"class": _INPUT_CLASS, "type": "date"}),
+            "allocation_lead_days": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 60}),
+            "preference_deadline": forms.DateInput(attrs={"class": _INPUT_CLASS, "type": "date"}),
+            "status": forms.Select(attrs={"class": _INPUT_CLASS}),
+        }
+
+
+class TimeSlotForm(forms.ModelForm):
+    class Meta:
+        model = TimeSlot
+        fields = ("timetable", "order", "label", "start", "end", "type")
+        widgets = {
+            "timetable": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "order": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1}),
+            "label": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "start": forms.TimeInput(attrs={"class": _INPUT_CLASS, "type": "time"}),
+            "end": forms.TimeInput(attrs={"class": _INPUT_CLASS, "type": "time"}),
+            "type": forms.Select(attrs={"class": _INPUT_CLASS}),
+        }
+
+
+class SubjectAllocationForm(forms.ModelForm):
+    class Meta:
+        model = SubjectAllocation
+        fields = (
+            "academic_year",
+            "subject",
+            "form",
+            "required_slots",
+            "split_strategy_override",
+        )
+        widgets = {
+            "academic_year": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "subject": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "form": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "required_slots": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 12}),
+            "split_strategy_override": forms.Select(attrs={"class": _INPUT_CLASS}),
+        }
+
+
+class ParallelSubjectGroupForm(forms.ModelForm):
+    class Meta:
+        model = ParallelSubjectGroup
+        fields = ("academic_year", "class_group", "name", "subjects")
+        widgets = {
+            "academic_year": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "class_group": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "name": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "subjects": forms.SelectMultiple(attrs={"class": _INPUT_CLASS, "size": "4"}),
+        }
+
+
+class TeacherClassificationForm(forms.ModelForm):
+    class Meta:
+        model = TeacherClassification
+        fields = (
+            "academic_year",
+            "teacher",
+            "subject",
+            "class_group",
+            "joint_group",
+        )
+        widgets = {
+            "academic_year": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "teacher": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "subject": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "class_group": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "joint_group": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+        }
+
+
+class TeacherPreferenceForm(forms.ModelForm):
+    preferred_days = forms.MultipleChoiceField(
+        choices=Period.Day.choices,
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        help_text="Select preferred teaching days (advisory — system makes the final scheduling decision).",
+    )
+
+    class Meta:
+        model = TeacherPreference
+        fields = (
+            "preferred_days",
+            "preferred_timeslots",
+            "preferred_periods",
+            "notes",
+        )
+        widgets = {
+            "preferred_timeslots": forms.SelectMultiple(attrs={"class": _INPUT_CLASS, "size": "5"}),
+            "preferred_periods": forms.SelectMultiple(attrs={"class": _INPUT_CLASS, "size": "5"}),
+            "notes": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+        }
+
+
+class ReservedPeriodForm(forms.ModelForm):
+    class Meta:
+        model = ReservedPeriod
+        fields = (
+            "timetable",
+            "name",
+            "short_code",
+            "day",
+            "timeslot",
+            "applies_to_level",
+            "purpose",
+        )
+        widgets = {
+            "timetable": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "name": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "short_code": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "day": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "timeslot": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "applies_to_level": forms.Select(attrs={"class": _INPUT_CLASS}),
+            "purpose": forms.Select(attrs={"class": _INPUT_CLASS}),
+        }
+
+
+class AssessmentConfigForm(forms.ModelForm):
+    class Meta:
+        model = Assessment
+        fields = ("classwork_percentage", "exam_percentage", "is_locked")
+        widgets = {
+            "classwork_percentage": forms.NumberInput(attrs={"class": _INPUT_CLASS, "step": "0.01"}),
+            "exam_percentage": forms.NumberInput(attrs={"class": _INPUT_CLASS, "step": "0.01"}),
+        }
+
+
+class ClassWorkForm(forms.ModelForm):
+    class Meta:
+        model = ClassWork
+        fields = ("title", "max_score", "date_conducted")
+        widgets = {
+            "title": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "max_score": forms.NumberInput(attrs={"class": _INPUT_CLASS, "step": "0.01", "min": "1"}),
+            "date_conducted": forms.DateInput(attrs={"class": _INPUT_CLASS, "type": "date"}),
+        }
+

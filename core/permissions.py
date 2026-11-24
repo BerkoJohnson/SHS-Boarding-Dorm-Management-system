@@ -355,3 +355,80 @@ def can_log_gate_check(user) -> bool:
     if not gate_duty_enforcement_enabled():
         return True
     return active_gate_assignment(user) is not None
+
+
+# ---------------------------------------------------------------------------
+# Academic Governance, Timetable & Teaching/Learning Permissions
+# ---------------------------------------------------------------------------
+
+TIMETABLE_MANAGEMENT_ROLES = (
+    StaffRole.ADMIN,
+    StaffRole.ACADEMIC_HEAD,
+)
+
+DEPARTMENT_ALLOCATION_ROLES = (
+    StaffRole.ADMIN,
+    StaffRole.ACADEMIC_HEAD,
+    StaffRole.HOD,
+)
+
+TEACHING_WORKSPACE_ROLES = (
+    StaffRole.ADMIN,
+    StaffRole.ACADEMIC_HEAD,
+    StaffRole.HOD,
+    StaffRole.TEACHER,
+)
+
+
+def is_academic_head_or_admin(user) -> bool:
+    """
+    Return True if `user` is a System Administrator or the Academic Head
+    (authorized to oversee school-wide teaching/learning, timetable generation,
+    and yearly Form Master assignments).
+    """
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if user.is_superuser:
+        return True
+    profile = get_user_profile(user)
+    return bool(profile and profile.can_oversee_teaching_learning)
+
+
+def can_manage_timetable(user) -> bool:
+    """Return True if `user` can configure bell schedules and trigger timetable generation."""
+    return is_academic_head_or_admin(user)
+
+
+def is_hod_user(user) -> bool:
+    """
+    Return True if `user` is an HOD (or heads at least one Department),
+    an Academic Head, or a System Administrator.
+    """
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if is_academic_head_or_admin(user):
+        return True
+    profile = get_user_profile(user)
+    return bool(profile and profile.is_hod)
+
+
+def can_access_teaching_workspace(user) -> bool:
+    """
+    Return True if `user` can access the Teaching & Learning workspace
+    (Academic Head, HOD, Teacher, or any staff profile with active teaching or
+    Form Master assignments).
+    """
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if user.is_superuser:
+        return True
+    profile = get_user_profile(user)
+    if not profile:
+        return False
+    if profile.role in TEACHING_WORKSPACE_ROLES or profile.is_hod:
+        return True
+    return (
+        profile.teaching_classifications.exists()
+        or profile.form_master_assignments.filter(is_active=True).exists()
+    )
+

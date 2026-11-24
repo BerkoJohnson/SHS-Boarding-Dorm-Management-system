@@ -49,6 +49,27 @@ from .models import (
     StaffNotification,
     DormitoryCapacityException,
     DisputeCase,
+    Department,
+    Subject,
+    FormMasterAssignment,
+    TimeTable,
+    TimeSlot,
+    Period,
+    SubjectAllocation,
+    ParallelSubjectGroup,
+    TeacherClassification,
+    TeacherPreference,
+    ReservedPeriod,
+    Schedule,
+    TimetableGenerationReport,
+    LessonAttendance,
+    LessonAttendanceRecord,
+    Assessment,
+    ClassWork,
+    ClassWorkMark,
+    Examination,
+    ExamMark,
+    TotalAssessment,
 )
 from .widgets import PrivateStudentPhotoInput
 
@@ -1007,3 +1028,211 @@ class DisputeCaseAdmin(_ReadOnlyAdmin):
         "student__admission_no",
         "details",
     )
+
+
+@admin.register(Department)
+class DepartmentAdmin(admin.ModelAdmin):
+    list_display = ("name", "code", "head", "created_at")
+    search_fields = ("name", "code", "head__user__username")
+    filter_horizontal = ("programmes",)
+
+
+@admin.register(Subject)
+class SubjectAdmin(admin.ModelAdmin):
+    list_display = (
+        "name",
+        "short_name",
+        "code",
+        "category",
+        "department",
+        "default_weekly_slots",
+        "split_strategy",
+        "is_examinable",
+    )
+    list_filter = ("category", "department", "split_strategy", "is_examinable")
+    search_fields = ("name", "short_name", "code")
+    filter_horizontal = ("programmes",)
+
+
+@admin.register(FormMasterAssignment)
+class FormMasterAssignmentAdmin(admin.ModelAdmin):
+    list_display = (
+        "academic_year",
+        "class_group",
+        "teacher",
+        "is_active",
+        "notified_at",
+        "assigned_by",
+    )
+    list_filter = ("academic_year", "is_active")
+    search_fields = ("class_group__name", "teacher__user__username", "teacher__user__first_name", "teacher__user__last_name")
+
+
+@admin.register(TimeTable)
+class TimeTableAdmin(admin.ModelAdmin):
+    list_display = (
+        "academic_year",
+        "title",
+        "status",
+        "planned_generation_date",
+        "preference_window_open",
+        "preference_deadline",
+        "last_generated_at",
+    )
+    list_filter = ("status", "preference_window_open")
+
+
+@admin.register(TimeSlot)
+class TimeSlotAdmin(admin.ModelAdmin):
+    list_display = ("timetable", "order", "label", "start", "end", "type")
+    list_filter = ("timetable", "type")
+    ordering = ("timetable", "order")
+
+
+@admin.register(Period)
+class PeriodAdmin(admin.ModelAdmin):
+    list_display = ("timetable", "day", "timeslot")
+    list_filter = ("timetable", "day")
+
+
+@admin.register(SubjectAllocation)
+class SubjectAllocationAdmin(admin.ModelAdmin):
+    list_display = ("academic_year", "form", "subject", "required_slots", "split_strategy_override")
+    list_filter = ("academic_year", "form")
+    search_fields = ("subject__name", "subject__code")
+
+
+@admin.register(ParallelSubjectGroup)
+class ParallelSubjectGroupAdmin(admin.ModelAdmin):
+    list_display = ("academic_year", "class_group", "name")
+    list_filter = ("academic_year",)
+    filter_horizontal = ("subjects",)
+
+
+@admin.register(TeacherClassification)
+class TeacherClassificationAdmin(admin.ModelAdmin):
+    list_display = (
+        "academic_year",
+        "class_group",
+        "subject",
+        "teacher",
+        "joint_group",
+        "notified_at",
+    )
+    list_filter = ("academic_year", "subject__department")
+    search_fields = (
+        "class_group__name",
+        "subject__name",
+        "subject__code",
+        "teacher__user__username",
+        "joint_group",
+    )
+
+
+@admin.register(TeacherPreference)
+class TeacherPreferenceAdmin(admin.ModelAdmin):
+    list_display = ("academic_year", "teacher", "preferred_days", "updated_at")
+    list_filter = ("academic_year",)
+    filter_horizontal = ("preferred_timeslots", "preferred_periods")
+
+
+@admin.register(ReservedPeriod)
+class ReservedPeriodAdmin(admin.ModelAdmin):
+    list_display = ("timetable", "name", "short_code", "day", "timeslot", "applies_to_level")
+    list_filter = ("timetable", "day", "applies_to_level")
+
+
+@admin.register(Schedule)
+class ScheduleAdmin(admin.ModelAdmin):
+    list_display = (
+        "timetable",
+        "class_group",
+        "period",
+        "subject",
+        "teacher",
+        "reserved_label",
+        "is_parallel",
+        "joint_group",
+    )
+    list_filter = ("timetable", "period__day", "is_parallel")
+    search_fields = ("class_group__name", "subject__name", "teacher__user__username", "reserved_label")
+
+
+@admin.register(TimetableGenerationReport)
+class TimetableGenerationReportAdmin(_ReadOnlyAdmin):
+    list_display = (
+        "academic_year",
+        "status",
+        "fitness_score",
+        "critical_conflicts",
+        "high_severity_issues",
+        "preferences_satisfied",
+        "preferences_overridden",
+        "created_at",
+    )
+    list_filter = ("status", "academic_year")
+
+
+@admin.register(LessonAttendance)
+class LessonAttendanceAdmin(admin.ModelAdmin):
+    list_display = ("date", "class_group", "subject", "teacher", "period", "topic_taught")
+    list_filter = ("academic_year", "date", "class_group")
+    search_fields = ("class_group__name", "subject__name", "topic_taught")
+
+
+@admin.register(LessonAttendanceRecord)
+class LessonAttendanceRecordAdmin(admin.ModelAdmin):
+    list_display = ("attendance", "student", "status")
+    list_filter = ("status",)
+    search_fields = ("student__full_name", "student__admission_no")
+
+
+@admin.register(Assessment)
+class AssessmentAdmin(admin.ModelAdmin):
+    list_display = (
+        "academic_year",
+        "academic_term",
+        "class_group",
+        "subject",
+        "teacher",
+        "classwork_percentage",
+        "exam_percentage",
+        "is_locked",
+    )
+    list_filter = ("academic_year", "academic_term", "is_locked")
+
+
+@admin.register(ClassWork)
+class ClassWorkAdmin(admin.ModelAdmin):
+    list_display = ("title", "assessment", "max_score", "date_conducted")
+
+
+@admin.register(ClassWorkMark)
+class ClassWorkMarkAdmin(admin.ModelAdmin):
+    list_display = ("classwork", "student", "score")
+
+
+@admin.register(Examination)
+class ExaminationAdmin(admin.ModelAdmin):
+    list_display = ("title", "assessment", "max_score", "date_conducted")
+
+
+@admin.register(ExamMark)
+class ExamMarkAdmin(admin.ModelAdmin):
+    list_display = ("examination", "student", "score")
+
+
+@admin.register(TotalAssessment)
+class TotalAssessmentAdmin(admin.ModelAdmin):
+    list_display = (
+        "assessment",
+        "student",
+        "scaled_classwork_score",
+        "scaled_exam_score",
+        "total_score",
+        "grade",
+        "position",
+    )
+    list_filter = ("grade",)
+    search_fields = ("student__full_name", "student__admission_no")
+

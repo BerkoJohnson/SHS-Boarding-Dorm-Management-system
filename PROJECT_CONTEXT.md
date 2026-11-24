@@ -8,6 +8,23 @@ Do not use this as a second task plan or copy unrelated task details into it.
 
 **Last updated:** 2026-11-23
 
+## Timetable Generation (V2), Academic Governance & Teaching/Learning Backend — Phase 1 (2026-11-23)
+
+- **Branch:** `feature/timetable-teaching-learning`
+- **Roles & Academic Governance (`core/models.py`, `core/permissions.py`, `core/services/teaching_learning.py`):**
+  - Added `StaffRole.ACADEMIC_HEAD` ("Academic Head") and `StaffRole.HOD` ("Head of Department"), plus `StaffNotification.Kind.TEACHING_ASSIGNMENT` and `FORM_MASTER_ASSIGNMENT`.
+  - **Academic Head Oversight:** Oversees school-wide teaching/learning (`get_academic_head_overview`), timetable generation windows, and assigns or re-assigns **Form Masters** yearly per `(academic_year, class_group)` via `FormMasterAssignment` (`assign_or_reassign_form_master`, `carry_over_form_masters_to_year`), automatically syncing `ClassGroup.form_master` and sending `StaffNotification`.
+  - **HOD 2-Week Pre-Generation Allocation & Notification (`core/services/timetable.py`):** HODs assign department teachers to `(subject, class_group)` (`TeacherClassification` with optional `joint_group`) via `assign_teacher_to_subject_class`. `notify_assigned_teachers_for_year` notifies assigned teachers (~14 days before `TimeTable.planned_generation_date`) and stamps `notified_at`.
+  - **Teacher Advisory Slot Preferences (`TeacherPreference`, `submit_teacher_slot_preferences`):** Once assigned and notified, teachers can submit preferred teaching days/timeslots/periods while `TimeTable.is_preference_submission_open()` is active.
+- **Single-Division vs. Multi-Division ClassGroup Naming (`core/services/timetable.py`):**
+  - `build_class_group_names_for_programme` and `generate_programme_class_groups` omit the trailing `1` when `divisions_count == 1` (e.g., `2AS`, `3AS`, `2B`, `3B`) and append `1..N` when `divisions_count > 1` (e.g., `2A1`..`2A10`, `3Sc1`..`3Sc2`).
+- **Upgraded Timetable Engine (`GeneticTimetableGeneratorV2` in `core/services/timetable.py`):**
+  - Enforces hard constraints aligned with real SHS timetables: form-specific weekly credit hours (`SubjectAllocation`, supporting Form 3 +1 intervention credit hour), deterministic/configurable block splitting (`resolve_block_durations`: `5 -> 2+2+1`, `4 -> 2+2` or `2+1+1`, `3 -> 2+1`, `2 -> 2`, `1 -> 1`), strict double-period block integrity (`block_id`) across mutation/local-search/relocation, vertical break barriers (`BreakTime` / `PrepTime`), at most 1 contiguous session per subject per day, level-scoped reserved periods (`ReservedPeriod.applies_to_level`: `ALL`, `SHS1`, `SHS2`, `SHS3`), intra-class parallel electives (`ParallelSubjectGroup`), and inter-class combined/joint sessions (`TeacherClassification.joint_group`, e.g., `3B/3A3`).
+  - Evaluates `TeacherPreference` as **advisory soft constraints**: satisfies teacher preferences whenever feasible and overrides them when required by hard constraints, recording satisfaction breakdowns in `TimetableGenerationReport`.
+- **Teaching & Learning Execution (`core/services/teaching_learning.py` — No Lesson Notes):**
+  - `LessonAttendance` & `LessonAttendanceRecord` (`record_lesson_attendance`), Continuous Assessment (`Assessment`, `ClassWork`, `ClassWorkMark`, `Examination`, `ExamMark`, `TotalAssessment` via `recalculate_total_assessments` with WASSCE grading `A1`–`F9`), and Form Master class oversight (`get_form_master_class_overview`).
+- **Verification:** `python manage.py check` (0 issues), `python manage.py makemigrations --check --dry-run core` (no changes), `python manage.py test core.test_timetable_teaching_learning --settings=schoolsystem.settings.test -v 2` (6/6 passed).
+
 ## Performance Optimization Batch 6 (2026-11-23)
 
 - **Tenant & DB round-trip elimination (`schoolsystem/settings/base.py`, `core/auth_backends.py`, `core/models.py`):**
