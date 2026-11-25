@@ -33,6 +33,14 @@ from core.permissions import (
     CONDUCT_ROLES,
     REPORT_ROLES,
     can_log_gate_check,
+    can_manage_timetable,
+    is_academic_head_or_admin,
+    is_hod_user,
+    is_form_master_user,
+    can_submit_classroom_conduct,
+    can_access_teaching_workspace,
+    get_available_workspaces,
+    resolve_active_workspace,
 )
 
 
@@ -228,6 +236,15 @@ def _guest_context(school_configuration: SchoolConfiguration) -> Dict[str, Any]:
         "can_view_disputes": False,
         "can_manage_gate_duty": False,
         "can_manage_capacity_exceptions": False,
+        "can_manage_timetable": False,
+        "is_academic_head_or_admin": False,
+        "is_hod_user": False,
+        "is_form_master_user": False,
+        "can_access_teaching_workspace": False,
+        "available_workspaces": [],
+        "active_workspace": "",
+        "active_workspace_label": "",
+        "active_workspace_url": "",
     }
 
 
@@ -255,7 +272,7 @@ def header_context(request) -> Dict[str, Any]:
     profile = get_user_profile(user)
     role = profile.role if profile else None
     housemaster = getattr(user, 'housemaster', None)
-    is_school_wide = user.is_superuser or role in ADMIN_ROLES
+    is_school_wide = user.is_superuser or bool(profile and profile.has_role(*ADMIN_ROLES))
     house_scope_id = (
         None if is_school_wide else housemaster.house_id if housemaster else None
     )
@@ -263,12 +280,13 @@ def header_context(request) -> Dict[str, Any]:
     is_super = user.is_superuser
     can_manage_placement = (
         is_school_wide
-        or role in (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
-        or (has_house_scope and role == StaffRole.HOUSEMASTER)
+        or bool(profile and profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER))
+        or (has_house_scope and bool(profile and profile.has_role(StaffRole.HOUSEMASTER)))
     )
-    can_view_house_overview = is_super or role in ADMIN_ROLES
+    can_view_house_overview = is_super or bool(profile and profile.has_role(*ADMIN_ROLES))
     can_view_houses = can_view_house_overview or (
-        has_house_scope and role in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR)
+        has_house_scope
+        and bool(profile and profile.has_role(StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR))
     )
 
     if is_partial:
@@ -640,12 +658,20 @@ def header_context(request) -> Dict[str, Any]:
     user_initials = get_user_initials(user)
     if user.is_superuser or role == StaffRole.ADMIN:
         role_display = "System Administrator"
+    elif role == StaffRole.ACADEMIC_HEAD:
+        role_display = "Assistant Headmaster (Academics)"
+    elif role == StaffRole.HOD:
+        role_display = "Head of Department"
+    elif role == StaffRole.FORM_MASTER:
+        role_display = "Form Master"
     elif role == StaffRole.SENIOR_HOUSEMASTER:
         role_display = "Senior Housemaster"
     elif role == StaffRole.GATE_OFFICER:
         role_display = "Security / Gate Officer"
     elif role == StaffRole.MEDICAL:
         role_display = "Medical / Infirmary Lead"
+    elif role == StaffRole.COUNSELLOR:
+        role_display = "School Counsellor"
     elif role == StaffRole.HOUSE_TUTOR:
         role_display = "House Tutor"
     elif role == StaffRole.TEACHER:
@@ -670,8 +696,16 @@ def header_context(request) -> Dict[str, Any]:
         jurisdiction_scope = "Full Institutional Authority"
     elif role == StaffRole.SENIOR_HOUSEMASTER:
         jurisdiction_scope = "School-Wide Boarding Oversight"
+    elif role == StaffRole.ACADEMIC_HEAD:
+        jurisdiction_scope = "School-Wide Academic Oversight"
+    elif role == StaffRole.HOD:
+        jurisdiction_scope = "Departmental Academic Oversight"
+    elif role == StaffRole.FORM_MASTER:
+        jurisdiction_scope = "Form Class Oversight & Conduct"
+    elif role == StaffRole.COUNSELLOR:
+        jurisdiction_scope = "Guidance & Student Counselling"
     elif role == StaffRole.TEACHER:
-        jurisdiction_scope = "Read-only Student Lookup & Own Incident Reports"
+        jurisdiction_scope = "Teaching, Classroom Attendance & Conduct"
     elif assigned_house:
         jurisdiction_scope = f"{assigned_house.name} Oversight"
     elif role == StaffRole.GATE_OFFICER:
@@ -681,18 +715,25 @@ def header_context(request) -> Dict[str, Any]:
     else:
         jurisdiction_scope = "Standard Staff Jurisdiction"
 
-    can_view_conduct = is_super or (has_house_scope and role in CONDUCT_ROLES)
+    can_view_conduct = is_super or (
+        has_house_scope and bool(profile and profile.has_role(*CONDUCT_ROLES))
+    )
     can_view_exeats = (
         is_super
-        or role in (
-            StaffRole.ADMIN,
-            StaffRole.SENIOR_HOUSEMASTER,
-            StaffRole.MEDICAL,
-            StaffRole.TEACHER,
+        or bool(
+            profile
+            and profile.has_role(
+                StaffRole.ADMIN,
+                StaffRole.SENIOR_HOUSEMASTER,
+                StaffRole.MEDICAL,
+                StaffRole.TEACHER,
+            )
         )
-        or (has_house_scope and role in EXEAT_ROLES)
+        or (has_house_scope and bool(profile and profile.has_role(*EXEAT_ROLES)))
     )
-    can_view_reports = is_super or (has_house_scope and role in REPORT_ROLES)
+    can_view_reports = is_super or (
+        has_house_scope and bool(profile and profile.has_role(*REPORT_ROLES))
+    )
     # Mirrors role_required on the guardian SMS page, so the sidebar never offers
     # a link that bounces the account back to its dashboard.
     can_send_guardian_sms = (
@@ -710,43 +751,86 @@ def header_context(request) -> Dict[str, Any]:
     whatsapp_needs_reply_count = (
         whatsapp_needs_reply_count_safe() if can_view_whatsapp_inbox else 0
     )
-    can_view_config = is_super or role == StaffRole.ADMIN
-    can_view_config_audit = is_super or role in ADMIN_ROLES
-    can_manage_students = is_super or role in STUDENT_MANAGEMENT_ROLES
+    can_view_config = is_super or bool(profile and profile.has_role(StaffRole.ADMIN))
+    can_view_config_audit = is_super or bool(profile and profile.has_role(*ADMIN_ROLES))
+    can_manage_students = is_super or bool(profile and profile.has_role(*STUDENT_MANAGEMENT_ROLES))
     can_view_student_records = is_super or (
-        has_house_scope and role in STUDENT_RECORD_ROLES
+        has_house_scope and bool(profile and profile.has_role(*STUDENT_RECORD_ROLES))
     )
-    can_lookup_teacher_students = role == StaffRole.TEACHER and not is_super
-    can_submit_teacher_incident = role == StaffRole.TEACHER and not is_super
-    can_review_teacher_incidents = is_super or role in ADMIN_ROLES or (
-        has_house_scope and role == StaffRole.HOUSEMASTER
+    can_review_teacher_incidents = (
+        is_super
+        or bool(profile and profile.has_role(*ADMIN_ROLES, StaffRole.ACADEMIC_HEAD))
+        or (has_house_scope and bool(profile and profile.has_role(StaffRole.HOUSEMASTER)))
     )
-    can_create_exeat = is_super or (has_house_scope and role in EXEAT_CREATE_ROLES)
-    can_approve_exeat = is_super or role == StaffRole.MEDICAL or (
-        has_house_scope and role in EXEAT_APPROVAL_ROLES
+    can_create_exeat = is_super or (
+        has_house_scope and bool(profile and profile.has_role(*EXEAT_CREATE_ROLES))
+    )
+    can_approve_exeat = (
+        is_super
+        or bool(profile and profile.has_role(StaffRole.MEDICAL))
+        or (has_house_scope and bool(profile and profile.has_role(*EXEAT_APPROVAL_ROLES)))
     )
     can_access_gate = is_super or role in GATE_ROLES
     can_log_gate = can_log_gate_check(user)
-    can_access_roll_call = is_super or (has_house_scope and role in ROLL_CALL_ROLES)
-    can_view_exeat_reviews = is_super or role in (
-        StaffRole.ADMIN,
-        StaffRole.SENIOR_HOUSEMASTER,
+    can_access_roll_call = is_super or (
+        has_house_scope and bool(profile and profile.has_role(*ROLL_CALL_ROLES))
     )
-    can_view_late_returns = is_super or role in (
-        StaffRole.ADMIN,
-        StaffRole.SENIOR_HOUSEMASTER,
-    ) or (has_house_scope and role == StaffRole.HOUSEMASTER)
-    can_view_roll_call_corrections = is_super or role in (
-        StaffRole.ADMIN,
-        StaffRole.SENIOR_HOUSEMASTER,
-    ) or (has_house_scope and role == StaffRole.HOUSEMASTER)
-    can_manage_roll_call_corrections = is_super or role in (
-        StaffRole.ADMIN,
-        StaffRole.SENIOR_HOUSEMASTER,
+    can_view_exeat_reviews = is_super or bool(
+        profile and profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+    )
+    can_view_late_returns = (
+        is_super
+        or bool(profile and profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER))
+        or (has_house_scope and bool(profile and profile.has_role(StaffRole.HOUSEMASTER)))
+    )
+    can_view_roll_call_corrections = (
+        is_super
+        or bool(profile and profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER))
+        or (has_house_scope and bool(profile and profile.has_role(StaffRole.HOUSEMASTER)))
+    )
+    can_manage_roll_call_corrections = is_super or bool(
+        profile and profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
     )
     can_view_disputes = can_view_roll_call_corrections
     can_manage_gate_duty = can_view_exeat_reviews
     can_manage_capacity_exceptions = can_view_exeat_reviews
+    try:
+        can_manage_timetable_flag = can_manage_timetable(user)
+        is_academic_head_or_admin_flag = is_academic_head_or_admin(user)
+        is_hod_user_flag = is_hod_user(user)
+        is_form_master_flag = is_form_master_user(user)
+        can_access_teaching_workspace_flag = can_access_teaching_workspace(user)
+        can_submit_conduct_flag = can_submit_classroom_conduct(user)
+        can_lookup_teacher_students = can_submit_conduct_flag
+        can_submit_teacher_incident = can_submit_conduct_flag
+        available_workspaces = [] if is_partial else get_available_workspaces(user)
+        active_workspace = "" if is_partial else (resolve_active_workspace(request) or "")
+    except DatabaseError:
+        can_manage_timetable_flag = False
+        is_academic_head_or_admin_flag = False
+        is_hod_user_flag = False
+        is_form_master_flag = False
+        can_access_teaching_workspace_flag = False
+        can_lookup_teacher_students = False
+        can_submit_teacher_incident = False
+        available_workspaces = []
+        active_workspace = ""
+
+    active_ws_obj = next(
+        (w for w in available_workspaces if w["key"] == active_workspace),
+        None,
+    )
+    active_workspace_label = active_ws_obj["label"] if active_ws_obj else role_display
+    try:
+        active_workspace_url = (
+            reverse(active_ws_obj["url_name"])
+            if active_ws_obj
+            else reverse("core:dashboard")
+        )
+    except Exception:
+        active_workspace_url = "/"
+    if len(available_workspaces) > 1 and active_ws_obj:
+        role_display = active_ws_obj["label"]
 
     return {
         "school_configuration": school_configuration,
@@ -768,7 +852,7 @@ def header_context(request) -> Dict[str, Any]:
         "is_senior_housemaster": bool(
             profile
             and (
-                profile.role == StaffRole.SENIOR_HOUSEMASTER
+                profile.has_role(StaffRole.SENIOR_HOUSEMASTER)
                 or (housemaster and housemaster.is_senior_housemaster)
             )
         ),
@@ -804,6 +888,15 @@ def header_context(request) -> Dict[str, Any]:
         "can_view_disputes": can_view_disputes,
         "can_manage_gate_duty": can_manage_gate_duty,
         "can_manage_capacity_exceptions": can_manage_capacity_exceptions,
+        "can_manage_timetable": can_manage_timetable_flag,
+        "is_academic_head_or_admin": is_academic_head_or_admin_flag,
+        "is_hod_user": is_hod_user_flag,
+        "is_form_master_user": is_form_master_flag,
+        "can_access_teaching_workspace": can_access_teaching_workspace_flag,
+        "available_workspaces": available_workspaces,
+        "active_workspace": active_workspace,
+        "active_workspace_label": active_workspace_label,
+        "active_workspace_url": active_workspace_url,
         "can_manage_placement": can_manage_placement,
         "unassigned_room_count": unassigned_room_count,
         "unassigned_bed_count": unassigned_bed_count,

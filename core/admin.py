@@ -70,6 +70,10 @@ from .models import (
     Examination,
     ExamMark,
     TotalAssessment,
+    TeacherAttendance,
+    ClassAttendance,
+    ClassAttendanceRecord,
+    AssessmentReminder,
 )
 from .widgets import PrivateStudentPhotoInput
 
@@ -131,10 +135,12 @@ class UserProfileAdmin(admin.ModelAdmin):
     list_display = (
         "user",
         "role",
+        "is_teacher",
+        "department",
         "phone_number",
         "created_at",
     )
-    list_filter = ("role", "roll_call_dormitories")
+    list_filter = ("role", "is_teacher", "roll_call_dormitories")
     filter_horizontal = ("roll_call_dormitories",)
     search_fields = (
         "user__username",
@@ -1235,4 +1241,32 @@ class TotalAssessmentAdmin(admin.ModelAdmin):
     )
     list_filter = ("grade",)
     search_fields = ("student__full_name", "student__admission_no")
+
+
+@admin.register(TeacherAttendance)
+class TeacherAttendanceAdmin(admin.ModelAdmin):
+    list_display = ("date", "teacher", "department", "status", "check_in_time", "recorded_by")
+    list_filter = ("academic_year", "status", "date", "department")
+    search_fields = ("teacher__user__username", "teacher__user__first_name", "teacher__user__last_name")
+
+
+@admin.register(ClassAttendance)
+class ClassAttendanceAdmin(admin.ModelAdmin):
+    list_display = ("date", "class_group", "academic_year", "marked_by")
+    list_filter = ("academic_year", "date", "class_group")
+
+
+@admin.register(ClassAttendanceRecord)
+class ClassAttendanceRecordAdmin(admin.ModelAdmin):
+    list_display = ("attendance", "student", "status")
+    list_filter = ("status",)
+    search_fields = ("student__full_name", "student__admission_no")
+
+
+@admin.register(AssessmentReminder)
+class AssessmentReminderAdmin(admin.ModelAdmin):
+    list_display = ("title", "teacher", "class_group", "subject", "due_date", "is_completed")
+    list_filter = ("academic_year", "is_completed", "due_date")
+    search_fields = ("title", "teacher__user__username", "class_group__name", "subject__name")
+
 

@@ -1,40 +1,52 @@
 from datetime import date, time, timedelta
 from decimal import Decimal
+import json
 import random
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from core.forms import (
     AssessmentConfigForm,
     BulkClassGroupGeneratorForm,
+    StaffAccountForm,
     TeacherPreferenceForm,
 )
 from core.models import (
     AcademicTerm,
     AcademicYear,
     Assessment,
+    AssessmentReminder,
+    ClassAttendance,
+    ClassAttendanceRecord,
     ClassGroup,
     ClassWork,
     Department,
+    DisciplinaryCode,
+    Dormitory,
     Examination,
     FormMasterAssignment,
     Guardian,
     House,
+    HouseMaster,
     LessonAttendanceRecord,
     ParallelSubjectGroup,
     Period,
     Programme,
     ReservedPeriod,
     Schedule,
+    SickBayVisit,
     StaffNotification,
     StaffRole,
     Student,
     Subject,
     SubjectAllocation,
+    TeacherAttendance,
     TeacherClassification,
+    TeacherIncidentReport,
     TeacherPreference,
     TimeSlot,
     TimeTable,
@@ -45,9 +57,14 @@ from core.models import (
 from core.permissions import (
     can_access_teaching_workspace,
     can_manage_timetable,
+    can_submit_classroom_conduct,
+    get_available_workspaces,
+    get_teaching_eligible_profiles_queryset,
     is_academic_head_or_admin,
+    is_form_master_user,
     is_hod_user,
 )
+from core.views import _save_staff_account
 from core.services.teaching_learning import (
     assign_or_reassign_form_master,
     carry_over_form_masters_to_year,
@@ -328,7 +345,8 @@ class TimetableAndTeachingLearningBackendTests(TestCase):
         )
 
         self.assertTrue(is_hod_user(self.hod_maths_user))
-        self.assertTrue(can_access_teaching_workspace(self.hod_maths_user))
+        self.assertFalse(can_access_teaching_workspace(self.hod_maths_user))
+        self.assertTrue(can_access_teaching_workspace(self.teacher1_user))
 
         # HOD of Maths cannot assign Languages subject
         with self.assertRaises(PermissionDenied):
@@ -1200,4 +1218,1741 @@ class TimetableAndTeachingLearningBackendTests(TestCase):
         self.assertTrue(result["success"], f"Unexpected conflicts: {result['conflicts']}")
         self.assertEqual(result["stats"]["remaining_conflicts"], 0)
         self.assertEqual(result["stats"]["high_severity_issues"], 0)
+
+
+class TimetableAndTeachingViewsTests(TestCase):
+    def setUp(self):
+        self.academic_year = AcademicYear.objects.create(
+            name="2026/2027",
+            start_date=date(2026, 9, 1),
+            end_date=date(2027, 7, 31),
+            is_current=True,
+        )
+        self.term = AcademicTerm.objects.create(
+            academic_year=self.academic_year,
+            term=AcademicTerm.TermChoice.SEM_1,
+            level=AcademicTerm.LevelChoice.ALL,
+            start_date=date(2026, 9, 1),
+            end_date=date(2026, 12, 18),
+            is_current=True,
+        )
+        self.programme = Programme.objects.create(name="Agriculture", code="AS")
+        self.cg_2as = ClassGroup.objects.create(name="2AS", programme=self.programme)
+        self.house = House.objects.create(name="Guggisberg House")
+        self.guardian = Guardian.objects.create(
+            full_name="Mrs. Mensah",
+            phone_number="+233240000101",
+        )
+        self.student = Student.objects.create(
+            admission_no="SHS-VIEW-001",
+            index_number="2026000001",
+            full_name="Kofi Boateng",
+            gender=Student.Gender.MALE,
+            programme=self.programme,
+            class_group=self.cg_2as,
+            house=self.house,
+            residency=Student.ResidencyStatus.DAY,
+            guardian=self.guardian,
+        )
+
+        self.acad_head_user = User.objects.create_user(
+            username="view_acad_head",
+            password="password123",
+            first_name="Akua",
+            last_name="Mensah",
+            is_staff=True,
+        )
+        self.acad_head_profile, _ = UserProfile.objects.update_or_create(
+            user=self.acad_head_user,
+            defaults={"role": StaffRole.ACADEMIC_HEAD},
+        )
+
+        self.hod_user = User.objects.create_user(
+            username="view_hod",
+            password="password123",
+            first_name="Yaw",
+            last_name="Owusu",
+            is_staff=True,
+        )
+        self.hod_profile, _ = UserProfile.objects.update_or_create(
+            user=self.hod_user,
+            defaults={"role": StaffRole.HOD},
+        )
+
+        self.teacher_user = User.objects.create_user(
+            username="view_teacher",
+            password="password123",
+            first_name="Esi",
+            last_name="Tetteh",
+            is_staff=True,
+        )
+        self.teacher_profile, _ = UserProfile.objects.update_or_create(
+            user=self.teacher_user,
+            defaults={"role": StaffRole.TEACHER},
+        )
+
+        self.dept = Department.objects.create(
+            name="Mathematics",
+            code="MATH",
+            head=self.hod_profile,
+        )
+        self.subject = Subject.objects.create(
+            name="Core Mathematics",
+            short_name="C-MATHS",
+            code="CMATH",
+            category=Subject.Category.CORE,
+            department=self.dept,
+            default_weekly_slots=4,
+        )
+
+    def _assert_clean_html(self, response, expected_status=200):
+        self.assertEqual(response.status_code, expected_status)
+        body = response.content.decode("utf-8")
+        self.assertNotIn("{{", body, "Unrendered Django variable tag found in template output.")
+        self.assertNotIn("{%", body, "Unrendered Django block tag found in template output.")
+        return body
+
+    def test_academic_head_and_timetable_studio_ui_workflow(self):
+        # Plain teacher cannot access Academic Head or Timetable Studio
+        self.client.force_login(self.teacher_user)
+        resp_denied_tt = self.client.get(reverse("core:timetable_dashboard"))
+        self.assertEqual(resp_denied_tt.status_code, 302)
+        resp_denied_ah = self.client.get(reverse("core:academic_head_dashboard"))
+        self.assertEqual(resp_denied_ah.status_code, 302)
+
+        # Academic Head lands on academic_head_dashboard from core:dashboard
+        self.client.force_login(self.acad_head_user)
+        home_resp = self.client.get(reverse("core:dashboard"))
+        self.assertRedirects(home_resp, reverse("core:academic_head_dashboard"))
+
+        ah_resp = self.client.get(reverse("core:academic_head_dashboard"))
+        self._assert_clean_html(ah_resp)
+
+        # Assign Form Master yearly via UI POST
+        fm_post = self.client.post(
+            reverse("core:academic_head_dashboard"),
+            {
+                "action": "assign_form_master",
+                "class_group": str(self.cg_2as.pk),
+                "teacher": str(self.teacher_profile.pk),
+                "notes": "2AS Oversight",
+            },
+            follow=True,
+        )
+        self._assert_clean_html(fm_post)
+        self.cg_2as.refresh_from_db()
+        self.assertEqual(self.cg_2as.form_master, self.teacher_profile)
+
+        # Open Curriculum Setup & generate 2 divisions for Business (`2B1`, `2B2`)
+        prog_bus = Programme.objects.create(name="Business", code="B")
+        curr_get = self.client.get(reverse("core:timetable_curriculum"))
+        self._assert_clean_html(curr_get)
+        curr_post = self.client.post(
+            reverse("core:timetable_curriculum"),
+            {
+                "action": "bulk_generate_classes",
+                "programme": str(prog_bus.pk),
+                "form_levels": ["2"],
+                "divisions_count": "2",
+            },
+            follow=True,
+        )
+        self._assert_clean_html(curr_post)
+        self.assertTrue(ClassGroup.objects.filter(name="2B1").exists())
+        self.assertTrue(ClassGroup.objects.filter(name="2B2").exists())
+
+        # Open Bell Settings & configure 3:00 PM (15:00) vs 4:00 PM (16:00)
+        settings_get = self.client.get(reverse("core:timetable_settings"))
+        self._assert_clean_html(settings_get)
+        settings_post = self.client.post(
+            reverse("core:timetable_settings"),
+            {
+                "action": "save_timetable_settings",
+                "lessons_start_time": "07:00",
+                "lessons_end_time": "16:00",
+                "period_duration_minutes": "60",
+                "breakfast_label": "BREAK FAST",
+                "breakfast_start": "09:00",
+                "breakfast_end": "09:30",
+                "lunch_label": "LUNCH",
+                "lunch_start": "12:30",
+                "lunch_end": "13:00",
+                "include_bookends": "1",
+                "morning_prep_start": "06:00",
+                "closing_duration_minutes": "60",
+                "preference_window_open": "1",
+                "title": "Provisional Teaching Timetable",
+                "signatory_label": "Timetable Committee",
+            },
+            follow=True,
+        )
+        self._assert_clean_html(settings_post)
+        tt = TimeTable.objects.get(academic_year=self.academic_year)
+        self.assertEqual(tt.timeslots.filter(type=TimeSlot.SlotType.LESSON).count(), 8)
+
+        # Assign teacher via HOD dashboard and generate timetable via UI
+        self.client.force_login(self.hod_user)
+        hod_home = self.client.get(reverse("core:dashboard"))
+        self.assertRedirects(hod_home, reverse("core:hod_dashboard"))
+        hod_get = self.client.get(reverse("core:hod_dashboard"))
+        self._assert_clean_html(hod_get)
+        hod_post = self.client.post(
+            reverse("core:hod_dashboard"),
+            {
+                "action": "assign_teacher",
+                "subject": str(self.subject.pk),
+                "class_group": str(self.cg_2as.pk),
+                "teacher": str(self.teacher_profile.pk),
+                "notify_now": "1",
+            },
+            follow=True,
+        )
+        self._assert_clean_html(hod_post)
+
+        self.client.force_login(self.acad_head_user)
+        tt_dash = self.client.get(reverse("core:timetable_dashboard"))
+        self._assert_clean_html(tt_dash)
+        gen_post = self.client.post(
+            reverse("core:timetable_generate"),
+            follow=True,
+        )
+        body = self._assert_clean_html(gen_post)
+        self.assertIn("2AS", body)
+
+        # Render Class, Teacher, and Print Sheets
+        self._assert_clean_html(
+            self.client.get(reverse("core:classroom_timetable", args=[self.cg_2as.pk]))
+        )
+        self._assert_clean_html(
+            self.client.get(reverse("core:teacher_timetable", args=[self.teacher_profile.pk]))
+        )
+        print_class = self._assert_clean_html(
+            self.client.get(reverse("core:print_classroom_timetable", args=[self.cg_2as.pk]))
+        )
+        self.assertIn("C-MATHS", print_class)
+        self._assert_clean_html(
+            self.client.get(reverse("core:print_teacher_timetable", args=[self.teacher_profile.pk]))
+        )
+        self._assert_clean_html(
+            self.client.get(reverse("core:print_all_timetables"))
+        )
+
+    def test_teacher_preferences_attendance_assessment_and_form_master_views(self):
+        timetable = TimeTable.objects.create(
+            academic_year=self.academic_year,
+            preference_window_open=True,
+        )
+        slots = initialize_standard_bell_schedule(timetable, include_bookends=True)
+        morning_slot = next(s for s in slots if s.label == "1ST")
+
+        assign_teacher_to_subject_class(
+            academic_year=self.academic_year,
+            teacher=self.teacher_profile,
+            subject=self.subject,
+            class_group=self.cg_2as,
+            assigned_by=self.hod_user,
+            notify=True,
+        )
+        assign_or_reassign_form_master(
+            academic_year=self.academic_year,
+            class_group=self.cg_2as,
+            teacher=self.teacher_profile,
+            actor=self.acad_head_user,
+        )
+
+        self.client.force_login(self.teacher_user)
+
+        # 1. Teacher dashboard & Teaching Hub
+        staff_dash = self._assert_clean_html(self.client.get(reverse("core:dashboard")))
+        self.assertIn("Teaching", staff_dash)
+        hub_body = self._assert_clean_html(self.client.get(reverse("core:teaching_hub")))
+        self.assertIn("2AS", hub_body)
+        self.assertIn("Core Mathematics", hub_body)
+
+        # 2. Submit Advisory Slot Preferences
+        pref_get = self._assert_clean_html(self.client.get(reverse("core:teacher_preferences")))
+        self.assertIn("Advisory Decision Notice", pref_get)
+        pref_post = self.client.post(
+            reverse("core:teacher_preferences"),
+            {
+                "preferred_days": ["Mon", "Thu"],
+                "preferred_timeslots": [str(morning_slot.pk)],
+                "notes": "Morning preference",
+            },
+            follow=True,
+        )
+        self._assert_clean_html(pref_post)
+        self.assertEqual(
+            TeacherPreference.objects.get(
+                academic_year=self.academic_year, teacher=self.teacher_profile
+            ).preferred_days,
+            ["Mon", "Thu"],
+        )
+
+        # 3. Record Lesson Attendance via UI POST
+        att_url = reverse("core:lesson_attendance", args=[self.cg_2as.pk, self.subject.pk])
+        self._assert_clean_html(self.client.get(att_url))
+        att_post = self.client.post(
+            att_url,
+            {
+                "attendance_date": "2026-10-12",
+                "topic_taught": "Indices & Logarithms",
+                f"status_{self.student.pk}": LessonAttendanceRecord.Status.PRESENT,
+            },
+            follow=True,
+        )
+        att_body = self._assert_clean_html(att_post)
+        self.assertIn("Indices &amp; Logarithms", att_body)
+
+        # 4. Add SBA ClassWork & Save Marks via UI POST
+        assess_url = reverse("core:subject_assessment", args=[self.cg_2as.pk, self.subject.pk])
+        self._assert_clean_html(self.client.get(assess_url))
+        self.client.post(
+            assess_url,
+            {
+                "action": "add_classwork",
+                "title": "Mid-Term Test",
+                "max_score": "20.00",
+                "date_conducted": "2026-10-15",
+            },
+            follow=True,
+        )
+        cw = ClassWork.objects.get(assessment__class_group=self.cg_2as, title="Mid-Term Test")
+        marks_post = self.client.post(
+            assess_url,
+            {
+                "action": "save_marks",
+                f"cw_{cw.pk}_{self.student.pk}": "18.00",
+                f"exam_{self.student.pk}": "80.00",
+            },
+            follow=True,
+        )
+        marks_body = self._assert_clean_html(marks_post)
+        self.assertIn("83.00%", marks_body)
+        self.assertIn("A1", marks_body)
+
+        # 5. Form Master Class Affairs View
+        fm_url = reverse("core:form_master_detail", args=[self.cg_2as.pk])
+        fm_body = self._assert_clean_html(self.client.get(fm_url))
+        self.assertIn("Kofi Boateng", fm_body)
+        self.assertIn("83.00%", fm_body)
+
+    def test_phase2_ui_edge_cases_and_bug_regressions(self):
+        # Create second class and second year for multi-class clash + year-scoping checks
+        cg_3as = ClassGroup.objects.create(name="3AS", programme=self.programme)
+        prior_year = AcademicYear.objects.create(
+            name="2025/2026",
+            start_date=date(2025, 9, 1),
+            end_date=date(2026, 7, 31),
+            is_current=False,
+        )
+
+        # 1. Academic Head: Subject flags, Allocation update_or_create, Custom Breaks, Reserved update, Slot HTMX
+        self.client.force_login(self.acad_head_user)
+
+        subj_post = self.client.post(
+            reverse("core:timetable_curriculum"),
+            {
+                "action": "create_subject",
+                "name": "Elective Chemistry",
+                "short_name": "CHEM",
+                "code": "ECHEM",
+                "category": Subject.Category.ELECTIVE,
+                "department": str(self.dept.pk),
+                "default_weekly_slots": "4",
+                "split_strategy": Subject.SplitStrategy.AUTO,
+                "is_double_period_preferred": "1",
+                "is_examinable": "1",
+            },
+            follow=True,
+        )
+        self._assert_clean_html(subj_post)
+        chem = Subject.objects.get(code="ECHEM")
+        self.assertTrue(chem.is_double_period_preferred)
+        self.assertTrue(chem.is_examinable)
+
+        # Save allocation twice for the same (academic_year, subject, form) -> should update cleanly
+        for slots_count in ("3", "5"):
+            alloc_post = self.client.post(
+                reverse("core:timetable_curriculum"),
+                {
+                    "action": "save_allocation",
+                    "academic_year": str(self.academic_year.pk),
+                    "subject": str(chem.pk),
+                    "form": SubjectAllocation.FormLevel.FORM_2,
+                    "required_slots": slots_count,
+                },
+                follow=True,
+            )
+            alloc_body = self._assert_clean_html(alloc_post)
+            self.assertIn("Form 2", alloc_body)
+        self.assertEqual(
+            SubjectAllocation.objects.get(
+                academic_year=self.academic_year,
+                subject=chem,
+                form=SubjectAllocation.FormLevel.FORM_2,
+            ).required_slots,
+            5,
+        )
+
+        # Custom break labels persist cleanly on GET and ReservedPeriod update succeeds twice
+        settings_post = self.client.post(
+            reverse("core:timetable_settings"),
+            {
+                "action": "save_timetable_settings",
+                "lessons_start_time": "07:00",
+                "lessons_end_time": "15:00",
+                "period_duration_minutes": "60",
+                "breakfast_label": "MORNING RECESS",
+                "breakfast_start": "09:00",
+                "breakfast_end": "09:30",
+                "lunch_label": "MIDDAY REST",
+                "lunch_start": "12:30",
+                "lunch_end": "13:00",
+                "title": "Provisional Teaching Timetable",
+                "signatory_label": "Timetable Committee",
+            },
+            follow=True,
+        )
+        settings_body = self._assert_clean_html(settings_post)
+        self.assertIn("MORNING RECESS", settings_body)
+        self.assertIn("MIDDAY REST", settings_body)
+
+        tt = TimeTable.objects.get(academic_year=self.academic_year)
+        first_lesson_slot = tt.timeslots.filter(type=TimeSlot.SlotType.LESSON).order_by("order").first()
+        first_period = Period.objects.filter(
+            timetable=tt, day=Period.Day.MONDAY, timeslot=first_lesson_slot
+        ).first()
+        self.assertIsNotNone(first_period)
+
+        for event_name, event_code in (("General Assembly", "ASM"), ("Staff Assembly", "S-ASM")):
+            rp_post = self.client.post(
+                reverse("core:timetable_settings"),
+                {
+                    "action": "add_reserved_period",
+                    "name": event_name,
+                    "short_code": event_code,
+                    "day": Period.Day.MONDAY,
+                    "timeslot": str(first_lesson_slot.pk),
+                    "applies_to_level": ReservedPeriod.LevelScope.ALL,
+                },
+                follow=True,
+            )
+            self._assert_clean_html(rp_post)
+        rp = ReservedPeriod.objects.get(
+            timetable=tt,
+            day=Period.Day.MONDAY,
+            timeslot=first_lesson_slot,
+            applies_to_level=ReservedPeriod.LevelScope.ALL,
+        )
+        self.assertEqual(rp.name, "Staff Assembly")
+
+        # Classroom timetable GET renders non-empty Period UUID options; HTMX assigns & surfaces clash feedback
+        class_get = self._assert_clean_html(
+            self.client.get(reverse("core:classroom_timetable", args=[self.cg_2as.pk]))
+        )
+        self.assertIn(f'value="{first_period.pk}"', class_get)
+
+        second_period = (
+            Period.objects.filter(timetable=tt, timeslot__type=TimeSlot.SlotType.LESSON)
+            .exclude(pk=first_period.pk)
+            .first()
+        )
+        htmx_ok = self.client.post(
+            reverse("core:timetable_update_slot", args=[self.cg_2as.pk]),
+            {
+                "period_id": str(second_period.pk),
+                "subject_id": str(self.subject.pk),
+                "teacher_id": str(self.teacher_profile.pk),
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        htmx_ok_body = self._assert_clean_html(htmx_ok)
+        self.assertNotIn("Assigned C-MATHS to 2AS", htmx_ok_body)
+        ok_trigger = json.loads(htmx_ok["HX-Trigger"])
+        self.assertEqual(ok_trigger["showToast"]["level"], "success")
+        self.assertIn("Assigned C-MATHS to 2AS", ok_trigger["showToast"]["message"])
+
+        htmx_clash = self.client.post(
+            reverse("core:timetable_update_slot", args=[cg_3as.pk]),
+            {
+                "period_id": str(second_period.pk),
+                "subject_id": str(chem.pk),
+                "teacher_id": str(self.teacher_profile.pk),
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        htmx_clash_body = self._assert_clean_html(htmx_clash)
+        self.assertNotIn("Teacher clash:", htmx_clash_body)
+        clash_trigger = json.loads(htmx_clash["HX-Trigger"])
+        self.assertEqual(clash_trigger["showToast"]["level"], "error")
+        self.assertIn("Teacher clash:", clash_trigger["showToast"]["message"])
+        self.assertIn("2AS", clash_trigger["showToast"]["message"])
+
+        # Resolution log in summary_json renders on Timetable Studio dashboard
+        TimetableGenerationReport.objects.create(
+            academic_year=self.academic_year,
+            timetable=tt,
+            status=TimetableGenerationReport.Status.SUCCESS,
+            fitness_score=9950.0,
+            summary_json={
+                "resolution_log": [
+                    {
+                        "action": "advisory_preference_override",
+                        "block": "2AS C-MATHS (2p)",
+                        "teacher": "Esi Tetteh",
+                        "reason": "Preferred slot occupied by another class.",
+                    }
+                ]
+            },
+        )
+        dash_body = self._assert_clean_html(self.client.get(reverse("core:timetable_dashboard")))
+        self.assertIn("advisory_preference_override", dash_body)
+        self.assertIn("2AS C-MATHS (2p)", dash_body)
+
+        # 2. Year-scoped TeacherClassification check: prior-year assignment cannot access current year views
+        prior_only_user = User.objects.create_user(
+            username="prior_year_teacher",
+            password="password123",
+            first_name="Kwame",
+            last_name="Boadu",
+            is_staff=True,
+        )
+        prior_only_profile, _ = UserProfile.objects.update_or_create(
+            user=prior_only_user,
+            defaults={"role": StaffRole.TEACHER},
+        )
+        TeacherClassification.objects.create(
+            academic_year=prior_year,
+            teacher=prior_only_profile,
+            subject=self.subject,
+            class_group=self.cg_2as,
+        )
+        self.client.force_login(prior_only_user)
+        att_denied = self.client.get(
+            reverse("core:lesson_attendance", args=[self.cg_2as.pk, self.subject.pk])
+        )
+        self.assertEqual(att_denied.status_code, 403)
+        assess_denied = self.client.get(
+            reverse("core:subject_assessment", args=[self.cg_2as.pk, self.subject.pk])
+        )
+        self.assertEqual(assess_denied.status_code, 403)
+
+    def test_curriculum_modals_crud_and_timetable_hub_links(self):
+        self.client.force_login(self.acad_head_user)
+        arts = Programme.objects.create(name="General Arts", code="A")
+        cg_1a10 = ClassGroup.objects.create(name="1A10", programme=arts)
+        cg_1a2 = ClassGroup.objects.create(name="1A2", programme=arts)
+
+        # 1. Timetable Dashboard links all timetable views, omits teaching links for non-teacher Academic Head, and uses natural class sort (`1A2` before `1A10`)
+        dash_body = self._assert_clean_html(self.client.get(reverse("core:timetable_dashboard")))
+        for route_name in (
+            "core:timetable_curriculum",
+            "core:timetable_settings",
+            "core:hod_dashboard",
+            "core:academic_head_dashboard",
+            "core:print_all_timetables",
+        ):
+            self.assertIn(reverse(route_name), dash_body)
+        self.assertNotIn(reverse("core:teacher_preferences"), dash_body)
+        self.assertNotIn("Teaching &amp; Learning Hub", dash_body)
+        self.assertLess(dash_body.index("1A2"), dash_body.index("1A10"))
+
+        # 2. Curriculum Setup renders lists + all 7 <dialog> modals and edit/delete triggers
+        curr_url = reverse("core:timetable_curriculum")
+        curr_body = self._assert_clean_html(self.client.get(curr_url))
+        for modal_id in (
+            "modal-bulk-classes",
+            "modal-classgroup",
+            "modal-department",
+            "modal-subject",
+            "modal-allocation",
+            "modal-parallel-group",
+            "curriculum-delete-modal",
+        ):
+            self.assertIn(f'id="{modal_id}"', curr_body)
+        self.assertIn('data-edit-curriculum="classgroup"', curr_body)
+        self.assertIn('data-delete-curriculum="delete_class_group"', curr_body)
+        self.assertIn('data-edit-curriculum="department"', curr_body)
+        self.assertIn('data-edit-curriculum="subject"', curr_body)
+
+        # 3. ClassGroup modal Create -> Edit -> Validation -> Guarded Delete
+        # Creating with Form + Programme + Division builds `{form}{programme_code}{division}`
+        create_cg_resp = self._assert_clean_html(
+            self.client.post(
+                curr_url,
+                {
+                    "action": "save_class_group",
+                    "form_level": "1",
+                    "programme": str(arts.pk),
+                    "division": "3",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("1A3", create_cg_resp)
+        cg_1a3 = ClassGroup.objects.get(name="1A3")
+        self.assertEqual(cg_1a3.form_level, 1)
+        self.assertEqual(cg_1a3.division_number, 3)
+
+        # Edit prefill check on curriculum setup page + updating to 2A4
+        refreshed_curr = self._assert_clean_html(self.client.get(curr_url))
+        self.assertIn('data-form_level="1"', refreshed_curr)
+        self.assertIn('data-division="3"', refreshed_curr)
+        self.client.post(
+            curr_url,
+            {
+                "action": "save_class_group",
+                "record_id": str(cg_1a3.pk),
+                "form_level": "2",
+                "programme": str(arts.pk),
+                "division": "4",
+            },
+            follow=True,
+        )
+        cg_1a3.refresh_from_db()
+        self.assertEqual(cg_1a3.name, "2A4")
+        self.assertEqual(cg_1a3.form_level, 2)
+        self.assertEqual(cg_1a3.division_number, 4)
+
+        # Single-stream ClassGroup with blank division -> `{form}{programme_code}` (3AS)
+        single_resp = self._assert_clean_html(
+            self.client.post(
+                curr_url,
+                {
+                    "action": "save_class_group",
+                    "form_level": "3",
+                    "programme": str(self.programme.pk),
+                    "division": "",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("3AS", single_resp)
+        cg_3as_single = ClassGroup.objects.get(name="3AS")
+        self.assertIsNone(cg_3as_single.division_number)
+
+        # Validation rejects invalid division (0 / 35), duplicate name (2AS), and programme without code
+        bad_div = self._assert_clean_html(
+            self.client.post(
+                curr_url,
+                {
+                    "action": "save_class_group",
+                    "form_level": "1",
+                    "programme": str(arts.pk),
+                    "division": "0",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("Division must be between 1 and 30", bad_div)
+        self.assertFalse(ClassGroup.objects.filter(name="1A0").exists())
+
+        dup_resp = self._assert_clean_html(
+            self.client.post(
+                curr_url,
+                {
+                    "action": "save_class_group",
+                    "form_level": "2",
+                    "programme": str(self.programme.pk),
+                    "division": "",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("already exists", dup_resp)
+
+        no_code_prog = Programme.objects.create(name="Music", code="")
+        no_code_resp = self._assert_clean_html(
+            self.client.post(
+                curr_url,
+                {
+                    "action": "save_class_group",
+                    "form_level": "1",
+                    "programme": str(no_code_prog.pk),
+                    "division": "1",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("has no short code configured", no_code_resp)
+        self.assertFalse(ClassGroup.objects.filter(programme=no_code_prog).exists())
+
+        # Deleting self.cg_2as must fail because Kofi Boateng is enrolled there
+        blocked_cg = self.client.post(
+            curr_url,
+            {"action": "delete_class_group", "record_id": str(self.cg_2as.pk)},
+            follow=True,
+        )
+        blocked_cg_body = self._assert_clean_html(blocked_cg)
+        self.assertIn("Cannot delete class", blocked_cg_body)
+        self.assertTrue(ClassGroup.objects.filter(pk=self.cg_2as.pk).exists())
+
+        # Deleting empty class succeeds
+        self.client.post(
+            curr_url,
+            {"action": "delete_class_group", "record_id": str(cg_1a3.pk)},
+            follow=True,
+        )
+        self.assertFalse(ClassGroup.objects.filter(pk=cg_1a3.pk).exists())
+        ClassGroup.objects.filter(pk=cg_3as_single.pk).delete()
+
+        # 4. Department modal Create -> Edit -> Guarded Delete
+        self.client.post(
+            curr_url,
+            {
+                "action": "save_department",
+                "name": "Science",
+                "code": "SCI",
+                "head": str(self.hod_profile.pk),
+            },
+            follow=True,
+        )
+        sci_dept = Department.objects.get(code="SCI")
+        self.client.post(
+            curr_url,
+            {
+                "action": "save_department",
+                "record_id": str(sci_dept.pk),
+                "name": "Natural Science",
+                "code": "SCI",
+                "head": str(self.hod_profile.pk),
+            },
+            follow=True,
+        )
+        sci_dept.refresh_from_db()
+        self.assertEqual(sci_dept.name, "Natural Science")
+
+        # Department with subjects (self.dept -> Core Mathematics) cannot be deleted
+        blocked_dept = self.client.post(
+            curr_url,
+            {"action": "delete_department", "record_id": str(self.dept.pk)},
+            follow=True,
+        )
+        self.assertIn("Cannot delete department", self._assert_clean_html(blocked_dept))
+        self.assertTrue(Department.objects.filter(pk=self.dept.pk).exists())
+
+        # Empty department deletes cleanly
+        self.client.post(
+            curr_url,
+            {"action": "delete_department", "record_id": str(sci_dept.pk)},
+            follow=True,
+        )
+        self.assertFalse(Department.objects.filter(pk=sci_dept.pk).exists())
+
+        # 5. Subject modal Create -> Edit -> Delete
+        self.client.post(
+            curr_url,
+            {
+                "action": "save_subject",
+                "name": "Elective Physics",
+                "short_name": "PHY",
+                "code": "EPHY",
+                "category": Subject.Category.ELECTIVE,
+                "department": str(self.dept.pk),
+                "default_weekly_slots": "4",
+                "split_strategy": Subject.SplitStrategy.AUTO,
+                "is_double_period_preferred": "1",
+                "is_examinable": "1",
+            },
+            follow=True,
+        )
+        phy = Subject.objects.get(code="EPHY")
+        self.client.post(
+            curr_url,
+            {
+                "action": "save_subject",
+                "record_id": str(phy.pk),
+                "name": "Applied Physics",
+                "short_name": "APHY",
+                "code": "EPHY",
+                "category": Subject.Category.ELECTIVE,
+                "department": str(self.dept.pk),
+                "default_weekly_slots": "3",
+                "split_strategy": Subject.SplitStrategy.TWO_ONE,
+                "is_double_period_preferred": "1",
+                "is_examinable": "1",
+            },
+            follow=True,
+        )
+        phy.refresh_from_db()
+        self.assertEqual(phy.name, "Applied Physics")
+        self.assertEqual(phy.default_weekly_slots, 3)
+
+        # 6. Allocation modal Create -> Edit via record_id -> Delete
+        self.client.post(
+            curr_url,
+            {
+                "action": "save_allocation",
+                "academic_year": str(self.academic_year.pk),
+                "subject": str(phy.pk),
+                "form": SubjectAllocation.FormLevel.FORM_1,
+                "required_slots": "3",
+            },
+            follow=True,
+        )
+        alloc = SubjectAllocation.objects.get(
+            academic_year=self.academic_year,
+            subject=phy,
+            form=SubjectAllocation.FormLevel.FORM_1,
+        )
+        self.client.post(
+            curr_url,
+            {
+                "action": "save_allocation",
+                "record_id": str(alloc.pk),
+                "academic_year": str(self.academic_year.pk),
+                "subject": str(phy.pk),
+                "form": SubjectAllocation.FormLevel.FORM_1,
+                "required_slots": "4",
+            },
+            follow=True,
+        )
+        alloc.refresh_from_db()
+        self.assertEqual(alloc.required_slots, 4)
+        self.client.post(
+            curr_url,
+            {"action": "delete_allocation", "record_id": str(alloc.pk)},
+            follow=True,
+        )
+        self.assertFalse(SubjectAllocation.objects.filter(pk=alloc.pk).exists())
+
+        # 7. Parallel group modal Create -> Edit -> Delete, and delete empty Subject
+        self.client.post(
+            curr_url,
+            {
+                "action": "save_parallel_group",
+                "academic_year": str(self.academic_year.pk),
+                "class_group": str(cg_1a2.pk),
+                "name": "Science Option",
+                "subjects": [str(self.subject.pk), str(phy.pk)],
+            },
+            follow=True,
+        )
+        pg = ParallelSubjectGroup.objects.get(
+            academic_year=self.academic_year, class_group=cg_1a2
+        )
+        self.client.post(
+            curr_url,
+            {
+                "action": "save_parallel_group",
+                "record_id": str(pg.pk),
+                "academic_year": str(self.academic_year.pk),
+                "class_group": str(cg_1a2.pk),
+                "name": "Science Split A",
+                "subjects": [str(self.subject.pk), str(phy.pk)],
+            },
+            follow=True,
+        )
+        pg.refresh_from_db()
+        self.assertEqual(pg.name, "Science Split A")
+        self.client.post(
+            curr_url,
+            {"action": "delete_parallel_group", "record_id": str(pg.pk)},
+            follow=True,
+        )
+        self.assertFalse(ParallelSubjectGroup.objects.filter(pk=pg.pk).exists())
+
+        self.client.post(
+            curr_url,
+            {"action": "delete_subject", "record_id": str(phy.pk)},
+            follow=True,
+        )
+        self.assertFalse(Subject.objects.filter(pk=phy.pk).exists())
+
+        # 8. Invalid modal submission surfaces validation errors via floating toasts
+        invalid_resp = self._assert_clean_html(
+            self.client.post(
+                curr_url,
+                {"action": "save_department", "name": "", "code": ""},
+                follow=True,
+            )
+        )
+        self.assertIn('id="toast-container"', invalid_resp)
+        self.assertIn("Name: This field is required.", invalid_resp)
+        # Keep cg_1a10 / cg_1a2 variables exercised
+        self.assertIsNotNone(cg_1a10.pk)
+
+    def test_save_and_rebuild_bell_schedule_preserves_reserved_events(self):
+        tt = TimeTable.objects.create(academic_year=self.academic_year)
+        slots = configure_yearly_bell_schedule(
+            tt,
+            lessons_start_time=time(7, 0),
+            lessons_end_time=time(16, 0),
+            period_duration_minutes=60,
+            include_bookends=False,
+        )
+        by_label = {s.label: s for s in slots}
+        slot_1st = by_label["1ST"]
+        slot_7th = by_label["7TH"]
+        slot_8th = by_label["8TH"]
+        self.assertEqual(slot_1st.order, 1)
+
+        rp_worship = ReservedPeriod.objects.create(
+            timetable=tt,
+            name="Worship",
+            short_code="WORSHIP",
+            day=Period.Day.MONDAY,
+            timeslot=slot_1st,
+            applies_to_level=ReservedPeriod.LevelScope.ALL,
+        )
+        rp_plc = ReservedPeriod.objects.create(
+            timetable=tt,
+            name="PLC Session",
+            short_code="PLC",
+            day=Period.Day.WEDNESDAY,
+            timeslot=slot_7th,
+            applies_to_level=ReservedPeriod.LevelScope.ALL,
+        )
+        rp_research = ReservedPeriod.objects.create(
+            timetable=tt,
+            name="Form 3 Research",
+            short_code="RESEARCH",
+            day=Period.Day.FRIDAY,
+            timeslot=slot_8th,
+            applies_to_level=ReservedPeriod.LevelScope.SHS3,
+        )
+
+        pref = TeacherPreference.objects.create(
+            academic_year=self.academic_year,
+            timetable=tt,
+            teacher=self.teacher_profile,
+        )
+        pref.preferred_timeslots.add(slot_1st)
+        tue_1st = Period.objects.get(
+            timetable=tt, day=Period.Day.TUESDAY, timeslot=slot_1st
+        )
+        sched = Schedule.objects.create(
+            timetable=tt,
+            class_group=self.cg_2as,
+            period=tue_1st,
+            subject=self.subject,
+            teacher=self.teacher_profile,
+        )
+
+        self.client.force_login(self.acad_head_user)
+        settings_url = reverse("core:timetable_settings")
+
+        # 1. Enable bookends + update break/governance/print metadata -> all reserved events survive
+        resp1 = self._assert_clean_html(
+            self.client.post(
+                settings_url,
+                {
+                    "action": "save_timetable_settings",
+                    "lessons_start_time": "07:00",
+                    "lessons_end_time": "16:00",
+                    "period_duration_minutes": "60",
+                    "breakfast_label": "MORNING BREAK",
+                    "breakfast_start": "09:00",
+                    "breakfast_end": "09:30",
+                    "lunch_label": "LUNCH BREAK",
+                    "lunch_start": "12:30",
+                    "lunch_end": "13:00",
+                    "include_bookends": "1",
+                    "morning_prep_start": "06:00",
+                    "closing_duration_minutes": "60",
+                    "preference_window_open": "1",
+                    "title": "Updated Teaching Timetable",
+                    "signatory_label": "Academic Committee",
+                    "footer_note": "Term 1 Schedule",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("WORSHIP", resp1)
+        self.assertIn("PLC", resp1)
+        self.assertIn("RESEARCH", resp1)
+
+        self.assertEqual(ReservedPeriod.objects.filter(timetable=tt).count(), 3)
+        rp_worship.refresh_from_db()
+        rp_plc.refresh_from_db()
+        rp_research.refresh_from_db()
+        self.assertEqual(rp_worship.timeslot_id, slot_1st.pk)
+        self.assertEqual(rp_plc.timeslot_id, slot_7th.pk)
+        self.assertEqual(rp_research.timeslot_id, slot_8th.pk)
+
+        slot_1st.refresh_from_db()
+        self.assertEqual(slot_1st.order, 2)
+        self.assertEqual(
+            list(pref.preferred_timeslots.values_list("pk", flat=True)),
+            [slot_1st.pk],
+        )
+        self.assertTrue(Schedule.objects.filter(pk=sched.pk).exists())
+
+        # 2. Disable bookends + shift start/end times -> all 3 reserved events still survive
+        self._assert_clean_html(
+            self.client.post(
+                settings_url,
+                {
+                    "action": "save_timetable_settings",
+                    "lessons_start_time": "07:30",
+                    "lessons_end_time": "16:30",
+                    "period_duration_minutes": "60",
+                    "breakfast_label": "MORNING BREAK",
+                    "breakfast_start": "09:30",
+                    "breakfast_end": "10:00",
+                    "lunch_label": "LUNCH BREAK",
+                    "lunch_start": "13:00",
+                    "lunch_end": "13:30",
+                    "title": "Updated Teaching Timetable",
+                    "signatory_label": "Academic Committee",
+                },
+                follow=True,
+            )
+        )
+        self.assertEqual(ReservedPeriod.objects.filter(timetable=tt).count(), 3)
+        slot_1st.refresh_from_db()
+        self.assertEqual(slot_1st.order, 1)
+        self.assertEqual(slot_1st.start, time(7, 30))
+        self.assertEqual(slot_1st.end, time(8, 30))
+
+        # 3. Shorten closing time (16:30 -> 15:00, dropping 8TH) -> 1ST & 7TH survive, 8TH warns
+        resp3 = self._assert_clean_html(
+            self.client.post(
+                settings_url,
+                {
+                    "action": "save_timetable_settings",
+                    "lessons_start_time": "07:00",
+                    "lessons_end_time": "15:00",
+                    "period_duration_minutes": "60",
+                    "breakfast_label": "BREAK FAST",
+                    "breakfast_start": "09:00",
+                    "breakfast_end": "09:30",
+                    "lunch_label": "LUNCH",
+                    "lunch_start": "12:30",
+                    "lunch_end": "13:00",
+                    "title": "Updated Teaching Timetable",
+                    "signatory_label": "Academic Committee",
+                },
+                follow=True,
+            )
+        )
+        remaining_ids = set(
+            ReservedPeriod.objects.filter(timetable=tt).values_list("pk", flat=True)
+        )
+        self.assertEqual(remaining_ids, {rp_worship.pk, rp_plc.pk})
+        self.assertIn(
+            "Cleared 1 reserved event(s) on removed lesson slot(s): RESEARCH (Friday 8TH).",
+            resp3,
+        )
+
+    def test_multi_role_workspace_switching_and_role_dashboards(self):
+        from django.test import RequestFactory
+
+        # 1. Create a Counsellor (non-teaching) and a Senior Housemaster (teaching-eligible + department)
+        counsellor_user = User.objects.create_user(
+            username="school_counsellor",
+            password="password123",
+            first_name="Abena",
+            last_name="Serwaa",
+            is_staff=True,
+        )
+        counsellor_profile, _ = UserProfile.objects.update_or_create(
+            user=counsellor_user,
+            defaults={"role": StaffRole.COUNSELLOR},
+        )
+        self.assertFalse(counsellor_profile.is_teaching_staff)
+        self.assertNotIn(
+            counsellor_profile, list(get_teaching_eligible_profiles_queryset())
+        )
+
+        self.client.force_login(counsellor_user)
+        counsellor_dash = self._assert_clean_html(self.client.get(reverse("core:dashboard")))
+        self.assertIn("School Counsellor Dashboard", counsellor_dash)
+
+        admin_user = User.objects.create_superuser("multi_admin", "ma@school.com", "password123")
+        rf = RequestFactory()
+        staff_req = rf.post("/configuration/save/staff/")
+        staff_req.user = admin_user
+        senior_user = _save_staff_account(
+            staff_req,
+            {
+                "username": "senior_hm_teacher",
+                "first_name": "Kwabena",
+                "last_name": "Osei",
+                "email": "kosei@school.com",
+                "phone_number": "+233240009988",
+                "role": StaffRole.SENIOR_HOUSEMASTER,
+                "is_teacher": True,
+                "department": self.dept,
+                "house": self.house,
+                "roll_call_dormitories": [],
+                "password": "password123",
+                "is_active": True,
+            },
+        )
+        senior_profile = senior_user.profile
+        senior_profile.refresh_from_db()
+        self.assertEqual(senior_profile.department, self.dept)
+        self.assertTrue(senior_profile.is_teaching_staff)
+        self.assertIn(senior_profile, list(get_teaching_eligible_profiles_queryset()))
+
+        # Appoint Senior Housemaster as HOD (Department.head), Form Master, and Subject Teacher
+        self.dept.head = senior_profile
+        self.dept.save(update_fields=["head", "updated_at"])
+
+        assign_or_reassign_form_master(
+            academic_year=self.academic_year,
+            class_group=self.cg_2as,
+            teacher=senior_profile,
+            actor=self.acad_head_user,
+        )
+        tt = TimeTable.objects.create(
+            academic_year=self.academic_year,
+            preference_window_open=True,
+        )
+        slots = initialize_standard_bell_schedule(tt, include_bookends=False)
+        slot_1st = next(s for s in slots if s.label == "1ST")
+
+        # 2. HOD allocates Senior Housemaster to teach Core Maths in 2AS via UI POST, logs teacher attendance & reminder
+        self.client.force_login(self.hod_user)
+        hod_alloc_resp = self._assert_clean_html(
+            self.client.post(
+                reverse("core:hod_dashboard"),
+                {
+                    "action": "assign_teacher",
+                    "department": str(self.dept.pk),
+                    "subject": str(self.subject.pk),
+                    "class_group": str(self.cg_2as.pk),
+                    "teacher": str(senior_profile.pk),
+                    "notify_now": "1",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("Kwabena Osei", hod_alloc_resp)
+
+        today_iso = timezone.localdate().isoformat()
+        hod_att_resp = self._assert_clean_html(
+            self.client.post(
+                reverse("core:hod_dashboard"),
+                {
+                    "action": "record_teacher_attendance",
+                    "department": str(self.dept.pk),
+                    "attendance_date": today_iso,
+                    f"status_{senior_profile.pk}": TeacherAttendance.Status.PRESENT,
+                    f"remarks_{senior_profile.pk}": "On time for 1st lesson",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("Saved teacher attendance", hod_att_resp)
+        self.assertTrue(
+            TeacherAttendance.objects.filter(
+                academic_year=self.academic_year,
+                teacher=senior_profile,
+                status=TeacherAttendance.Status.PRESENT,
+            ).exists()
+        )
+
+        hod_rem_resp = self._assert_clean_html(
+            self.client.post(
+                reverse("core:hod_dashboard"),
+                {
+                    "action": "send_assessment_reminder",
+                    "department": str(self.dept.pk),
+                    "teacher": str(senior_profile.pk),
+                    "subject": str(self.subject.pk),
+                    "title": "Submit Term 1 SBA",
+                    "due_date": today_iso,
+                    "notes": "Upload classwork marks before Friday",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("Submit Term 1 SBA", hod_rem_resp)
+        self.assertTrue(
+            StaffNotification.objects.filter(
+                user=senior_user,
+                kind=StaffNotification.Kind.ASSESSMENT_REMINDER,
+            ).exists()
+        )
+
+        # 3. Single login as Senior Housemaster -> verify all 4 hats & smooth workspace switching without logout
+        self.assertEqual(
+            [w["key"] for w in get_available_workspaces(senior_user)],
+            ["boarding", "hod", "form_master", "teaching"],
+        )
+        self.client.force_login(senior_user)
+        boarding_home = self._assert_clean_html(self.client.get(reverse("core:dashboard")))
+        self.assertIn("Switch Active Role", boarding_home)
+
+        for target_ws, expected_url, expected_marker in (
+            ("hod", "core:hod_dashboard", "Department Allocations &amp; Teacher Oversight"),
+            ("form_master", "core:form_master_dashboard", "Daily Class Attendance Register"),
+            ("teaching", "core:teaching_hub", "My Assessment Reminders"),
+            ("boarding", "core:dashboard", "Switch Active Role"),
+        ):
+            sw = self.client.post(
+                reverse("core:switch_workspace"),
+                {"workspace": target_ws},
+                follow=True,
+            )
+            sw_body = self._assert_clean_html(sw)
+            self.assertIn(expected_marker, sw_body)
+            self.assertRedirects(sw, reverse(expected_url))
+
+        # Session remembers active workspace (`form_master`) when visiting core:dashboard
+        self.client.post(reverse("core:switch_workspace"), {"workspace": "form_master"})
+        dash_redirect = self.client.get(reverse("core:dashboard"))
+        self.assertRedirects(dash_redirect, reverse("core:form_master_dashboard"))
+
+        # Senior Housemaster can submit slot preferences on teaching_hub/preferences
+        pref_resp = self._assert_clean_html(
+            self.client.post(
+                reverse("core:teacher_preferences"),
+                {
+                    "preferred_days": ["Mon", "Wed"],
+                    "preferred_timeslots": [str(slot_1st.pk)],
+                    "notes": "Morning periods preferred",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("advisory teaching slot preferences have been saved", pref_resp)
+
+        # 4. Form Master daily class attendance (auto-flagging Sick Bay) & inline student conduct reporting
+        girls_dorm = Dormitory.objects.create(
+            house=self.house,
+            name="Girls Block A",
+            gender=Dormitory.GenderBlock.FEMALE,
+            capacity=60,
+        )
+        student2 = Student.objects.create(
+            admission_no="SHS-VIEW-002",
+            index_number="2026000002",
+            full_name="Ama Adjei",
+            gender=Student.Gender.FEMALE,
+            programme=self.programme,
+            class_group=self.cg_2as,
+            house=self.house,
+            dormitory=girls_dorm,
+            residency=Student.ResidencyStatus.BOARDING,
+            guardian=self.guardian,
+        )
+        SickBayVisit.objects.create(
+            student=student2,
+            checked_in_by=admin_user,
+            notes="Fever observation",
+        )
+        minor_code = DisciplinaryCode.objects.create(
+            name="Noise making in class",
+            code="noise",
+            severity=DisciplinaryCode.Severity.MINOR,
+            default_action="Verbal warning",
+            is_active=True,
+        )
+
+        fm_get = self._assert_clean_html(self.client.get(reverse("core:form_master_dashboard")))
+        self.assertIn("In Sick Bay", fm_get)
+
+        fm_att = self._assert_clean_html(
+            self.client.post(
+                reverse("core:form_master_dashboard"),
+                {
+                    "action": "save_class_attendance",
+                    "class_group": str(self.cg_2as.pk),
+                    "attendance_date": today_iso,
+                    f"status_{self.student.pk}": ClassAttendanceRecord.Status.PRESENT,
+                    f"status_{student2.pk}": ClassAttendanceRecord.Status.INFIRMARY,
+                    "notes": "Morning form check",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("Daily class attendance saved", fm_att)
+        self.assertEqual(
+            ClassAttendanceRecord.objects.get(
+                attendance__class_group=self.cg_2as,
+                student=student2,
+            ).status,
+            ClassAttendanceRecord.Status.INFIRMARY,
+        )
+
+        self.assertTrue(can_submit_classroom_conduct(senior_user))
+        fm_conduct = self._assert_clean_html(
+            self.client.post(
+                reverse("core:form_master_dashboard"),
+                {
+                    "action": "report_student_conduct",
+                    "class_group": str(self.cg_2as.pk),
+                    "attendance_date": today_iso,
+                    "student": str(self.student.pk),
+                    "code": str(minor_code.pk),
+                    "description": "Disrupted prep study",
+                    "immediate_action": "Counselled student",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("Conduct report for Kofi Boateng", fm_conduct)
+        self.assertTrue(
+            TeacherIncidentReport.objects.filter(
+                student=self.student,
+                reported_by=senior_user,
+            ).exists()
+        )
+
+        # 5. Teacher creates & toggles personal AssessmentReminder on teaching_hub
+        hub_add = self._assert_clean_html(
+            self.client.post(
+                reverse("core:teaching_hub"),
+                {
+                    "action": "add_reminder",
+                    "title": "Mark Quiz 2 Scripts",
+                    "due_date": today_iso,
+                    "class_group": str(self.cg_2as.pk),
+                    "subject": str(self.subject.pk),
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("Mark Quiz 2 Scripts", hub_add)
+        rem = AssessmentReminder.objects.get(
+            teacher=senior_profile, title="Mark Quiz 2 Scripts"
+        )
+        self._assert_clean_html(
+            self.client.post(
+                reverse("core:teaching_hub"),
+                {"action": "toggle_reminder", "reminder_id": str(rem.pk)},
+                follow=True,
+            )
+        )
+        rem.refresh_from_db()
+        self.assertTrue(rem.is_completed)
+
+        # 6. Academic Head sees teacher attendance, student class/lesson rates, and conduct reports
+        self.client.force_login(self.acad_head_user)
+        ah_body = self._assert_clean_html(
+            self.client.get(reverse("core:academic_head_dashboard"))
+        )
+        self.assertIn("School-Wide Teacher Attendance", ah_body)
+        self.assertIn("Student Attendance &amp; Class Academic Health", ah_body)
+        self.assertIn("Noise making in class", ah_body)
+
+        ah_att_post = self._assert_clean_html(
+            self.client.post(
+                reverse("core:academic_head_dashboard"),
+                {
+                    "action": "record_teacher_attendance",
+                    "attendance_date": today_iso,
+                    f"status_{self.teacher_profile.pk}": TeacherAttendance.Status.LATE,
+                    f"remarks_{self.teacher_profile.pk}": "Arrived 10 mins after bell",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("Saved attendance", ah_att_post)
+        self.assertTrue(
+            TeacherAttendance.objects.filter(
+                academic_year=self.academic_year,
+                teacher=self.teacher_profile,
+                status=TeacherAttendance.Status.LATE,
+            ).exists()
+        )
+
+    def test_create_multi_role_teacher_and_seamless_workspace_switching(self):
+        from core.permissions import (
+            get_form_master_eligible_profiles_queryset,
+            is_subject_teacher_user,
+        )
+
+        cfg_admin = User.objects.create_superuser(
+            "multi_cfg_admin", "mca@school.com", "password123"
+        )
+        boys_dorm = Dormitory.objects.create(
+            house=self.house,
+            name="Boys Block B",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=60,
+        )
+
+        # 1. Admin opens Configuration Hub -> single `is_teacher` checkbox + official `role`, spaced flex gap layout
+        self.client.force_login(cfg_admin)
+        cfg_get = self._assert_clean_html(self.client.get(reverse("core:configuration")))
+        self.assertIn('name="academic_duties_submitted"', cfg_get)
+        self.assertIn('name="is_teacher"', cfg_get)
+        self.assertNotIn('name="secondary_roles"', cfg_get)
+        self.assertIn('name="headed_departments"', cfg_get)
+        self.assertIn('name="form_master_classes"', cfg_get)
+        self.assertIn("flex flex-col gap-5", cfg_get)
+
+        # 2. All 6 dual-hat official positions can combine with Classroom Teacher (`is_teacher=True`) -> 2 workspaces each
+        for idx, (official_role, official_ws, extra_fields, expected_title) in enumerate(
+            (
+                (StaffRole.ACADEMIC_HEAD, "academic_head", {}, "Assistant Headmaster"),
+                (StaffRole.SENIOR_HOUSEMASTER, "boarding", {"house": str(self.house.pk)}, "Boarding &amp; House"),
+                (StaffRole.HOUSEMASTER, "boarding", {"house": str(self.house.pk), "roll_call_dormitories": [str(boys_dorm.pk)]}, "Boarding &amp; House"),
+                (StaffRole.HOD, "hod", {"department": str(self.dept.pk), "headed_departments": [str(self.dept.pk)]}, "HOD Department"),
+                (StaffRole.FORM_MASTER, "form_master", {"form_master_classes": [str(self.cg_2as.pk)]}, "Form Master"),
+                (StaffRole.HOUSE_TUTOR, "boarding", {"house": str(self.house.pk), "roll_call_dormitories": [str(boys_dorm.pk)]}, "Boarding &amp; House"),
+            ),
+            start=1,
+        ):
+            uname = f"dual_{official_role.lower()}_{idx}"
+            payload = {
+                "username": uname,
+                "first_name": "Kojo",
+                "last_name": f"Dual{idx}",
+                "email": f"{uname}@school.com",
+                "phone_number": f"+2332400077{idx:02d}",
+                "role": official_role,
+                "is_teacher": "true",
+                "department": str(self.dept.pk),
+                "academic_duties_submitted": "1",
+                "password": "password123",
+                "is_active": "true",
+                **extra_fields,
+            }
+            resp = self._assert_clean_html(
+                self.client.post(
+                    reverse("core:configuration_entity_create", args=["staff"]),
+                    payload,
+                    follow=True,
+                )
+            )
+            self.assertIn("Staff account saved.", resp)
+            dual_user = User.objects.get(username=uname)
+            dual_profile = dual_user.profile
+            self.assertEqual(dual_profile.role, official_role)
+            self.assertTrue(dual_profile.is_teacher)
+            self.assertTrue(is_subject_teacher_user(dual_user))
+            self.assertEqual(
+                [w["key"] for w in get_available_workspaces(dual_user)],
+                [official_ws, "teaching"],
+            )
+
+        # 3. Form Master created WITHOUT assigning classes upfront (optional!) -> Academic Head assigns later
+        self.client.force_login(cfg_admin)
+        fm_no_class_resp = self._assert_clean_html(
+            self.client.post(
+                reverse("core:configuration_entity_create", args=["staff"]),
+                {
+                    "username": "fm_later_only",
+                    "first_name": "Esi",
+                    "last_name": "FormOnly",
+                    "email": "fm_later@school.com",
+                    "role": StaffRole.FORM_MASTER,
+                    "academic_duties_submitted": "1",
+                    "password": "password123",
+                    "is_active": "true",
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("Staff account saved.", fm_no_class_resp)
+        fm_user = User.objects.get(username="fm_later_only")
+        fm_profile = fm_user.profile
+        self.assertEqual(fm_profile.role, StaffRole.FORM_MASTER)
+        self.assertFalse(fm_profile.is_teacher)
+        self.assertIn(fm_profile, list(get_form_master_eligible_profiles_queryset()))
+        self.assertNotIn(fm_profile, list(get_teaching_eligible_profiles_queryset()))
+        self.assertEqual(
+            [w["key"] for w in get_available_workspaces(fm_user)],
+            ["form_master"],
+        )
+
+        # Form Master lands cleanly on empty Form Master workspace before class assignment
+        self.client.force_login(fm_user)
+        fm_home = self.client.get(reverse("core:dashboard"))
+        self.assertRedirects(fm_home, reverse("core:form_master_dashboard"))
+        fm_empty = self._assert_clean_html(self.client.get(reverse("core:form_master_dashboard")))
+        self.assertIn("No Form Master class group is currently assigned", fm_empty)
+        self.assertNotIn(reverse("core:teaching_hub"), fm_empty)
+
+        # Academic Head assigns 2AS later via /teaching/academic-head/ -> Form Master manages 2AS only
+        self.client.force_login(self.acad_head_user)
+        ah_page = self._assert_clean_html(self.client.get(reverse("core:academic_head_dashboard")))
+        self.assertIn("Esi FormOnly", ah_page)
+        self.client.post(
+            reverse("core:academic_head_dashboard"),
+            {
+                "action": "assign_form_master",
+                "class_group": str(self.cg_2as.pk),
+                "teacher": str(fm_profile.pk),
+                "notes": "Assigned after onboarding",
+            },
+            follow=True,
+        )
+        self.client.force_login(fm_user)
+        fm_assigned = self._assert_clean_html(self.client.get(reverse("core:form_master_dashboard")))
+        self.assertIn("Daily Class Attendance Register (2AS)", fm_assigned)
+
+        # 4. Validation rejects invalid role combinations in StaffAccountForm
+        self.client.force_login(cfg_admin)
+        for bad_payload, expected_msg in (
+            (
+                {
+                    "username": "bad_medic_teacher",
+                    "first_name": "Nurse",
+                    "last_name": "Bad",
+                    "role": StaffRole.MEDICAL,
+                    "is_teacher": "true",
+                    "academic_duties_submitted": "1",
+                    "password": "password123",
+                    "is_active": "true",
+                },
+                "cannot be marked as classroom teachers",
+            ),
+            (
+                {
+                    "username": "bad_hm_with_fm_classes",
+                    "first_name": "House",
+                    "last_name": "Wrong",
+                    "role": StaffRole.HOUSEMASTER,
+                    "house": str(self.house.pk),
+                    "roll_call_dormitories": [str(boys_dorm.pk)],
+                    "form_master_classes": [str(self.cg_2as.pk)],
+                    "academic_duties_submitted": "1",
+                    "password": "password123",
+                    "is_active": "true",
+                },
+                "when the Form Master role is chosen",
+            ),
+            (
+                {
+                    "username": "bad_tutor_with_hod",
+                    "first_name": "Tutor",
+                    "last_name": "Wrong",
+                    "role": StaffRole.HOUSE_TUTOR,
+                    "house": str(self.house.pk),
+                    "roll_call_dormitories": [str(boys_dorm.pk)],
+                    "headed_departments": [str(self.dept.pk)],
+                    "academic_duties_submitted": "1",
+                    "password": "password123",
+                    "is_active": "true",
+                },
+                "when the Head of Department (HOD) role is selected",
+            ),
+        ):
+            bad_resp = self._assert_clean_html(
+                self.client.post(
+                    reverse("core:configuration_entity_create", args=["staff"]),
+                    bad_payload,
+                    follow=True,
+                )
+            )
+            self.assertIn(expected_msg, bad_resp)
+            self.assertFalse(User.objects.filter(username=bad_payload["username"]).exists())
+
+    def test_non_teacher_isolation_and_zero_view_leakage_matrix(self):
+        from core.services.teaching_learning import (
+            create_assessment_reminder,
+            record_teacher_attendance,
+        )
+
+        other_dept = Department.objects.create(name="Science", code="SCI")
+        other_subject = Subject.objects.create(
+            name="Integrated Science",
+            short_name="INT-SCI",
+            code="ISCI",
+            category=Subject.Category.CORE,
+            department=other_dept,
+        )
+        cg_other = ClassGroup.objects.create(name="1A9", programme=self.programme)
+        dorm = Dormitory.objects.create(
+            house=self.house,
+            name="Dorm Z",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=40,
+        )
+
+        # Assign self.teacher_profile ONLY to (self.cg_2as, self.subject)
+        assign_teacher_to_subject_class(
+            academic_year=self.academic_year,
+            teacher=self.teacher_profile,
+            subject=self.subject,
+            class_group=self.cg_2as,
+            assigned_by=self.acad_head_user,
+        )
+        other_teacher_user = User.objects.create_user(
+            username="other_tr", password="password123", is_staff=True
+        )
+        other_teacher_profile, _ = UserProfile.objects.update_or_create(
+            user=other_teacher_user,
+            defaults={"role": StaffRole.TEACHER, "is_teacher": True, "department": other_dept},
+        )
+        assign_teacher_to_subject_class(
+            academic_year=self.academic_year,
+            teacher=other_teacher_profile,
+            subject=other_subject,
+            class_group=cg_other,
+            assigned_by=self.acad_head_user,
+        )
+
+        # Non-teacher accounts across ALL institutional positions
+        non_teacher_users = []
+        for uname, role_val in (
+            ("nt_admin", StaffRole.ADMIN),
+            ("nt_acad_head", StaffRole.ACADEMIC_HEAD),
+            ("nt_hod", StaffRole.HOD),
+            ("nt_form_master", StaffRole.FORM_MASTER),
+            ("nt_senior_hm", StaffRole.SENIOR_HOUSEMASTER),
+            ("nt_hm", StaffRole.HOUSEMASTER),
+            ("nt_tutor", StaffRole.HOUSE_TUTOR),
+            ("nt_gate", StaffRole.GATE_OFFICER),
+            ("nt_med", StaffRole.MEDICAL),
+            ("nt_counsellor", StaffRole.COUNSELLOR),
+        ):
+            u = User.objects.create_user(username=uname, password="password123", is_staff=True)
+            prof, _ = UserProfile.objects.update_or_create(
+                user=u,
+                defaults={"role": role_val, "is_teacher": False},
+            )
+            if role_val in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR):
+                prof.roll_call_dormitories.add(dorm)
+                HouseMaster.objects.create(
+                    user=u,
+                    house=self.house,
+                    full_name=uname,
+                    staff_id=uname,
+                    phone_number="+233200000000",
+                    is_senior_housemaster=False,
+                    assigned_dormitory=dorm,
+                )
+            elif role_val == StaffRole.HOD:
+                Department.objects.filter(pk=other_dept.pk).update(head=prof)
+            elif role_val == StaffRole.FORM_MASTER:
+                assign_or_reassign_form_master(
+                    academic_year=self.academic_year,
+                    class_group=self.cg_2as,
+                    teacher=prof,
+                    actor=self.acad_head_user,
+                )
+            non_teacher_users.append((u, prof))
+
+        # 1. Zero teaching eligibility & zero access to Subject Teacher / Teaching & Learning views
+        teaching_urls = (
+            reverse("core:teaching_hub"),
+            reverse("core:teachers_dashboard_alias"),
+            reverse("core:teacher_preferences"),
+            reverse("core:lesson_attendance", args=[self.cg_2as.pk, self.subject.pk]),
+            reverse("core:subject_assessment", args=[self.cg_2as.pk, self.subject.pk]),
+        )
+        eligible_list = list(get_teaching_eligible_profiles_queryset())
+        for u, prof in non_teacher_users:
+            self.assertNotIn(prof, eligible_list)
+            self.assertFalse(can_access_teaching_workspace(u))
+            self.assertNotIn("teaching", [w["key"] for w in get_available_workspaces(u)])
+            with self.assertRaises(ValidationError):
+                assign_teacher_to_subject_class(
+                    academic_year=self.academic_year,
+                    teacher=prof,
+                    subject=self.subject,
+                    class_group=self.cg_2as,
+                    assigned_by=self.acad_head_user,
+                )
+            with self.assertRaises(ValidationError):
+                record_teacher_attendance(
+                    academic_year=self.academic_year,
+                    teacher=prof,
+                    status=TeacherAttendance.Status.PRESENT,
+                    recorded_by=self.acad_head_user,
+                )
+            with self.assertRaises(ValidationError):
+                create_assessment_reminder(
+                    academic_year=self.academic_year,
+                    teacher=prof,
+                    title="Invalid non-teacher reminder",
+                    due_date=timezone.localdate(),
+                    actor=self.acad_head_user,
+                )
+            self.client.force_login(u)
+            for t_url in teaching_urls:
+                r = self.client.get(t_url)
+                self.assertIn(r.status_code, (302, 403), f"{u.username} accessed {t_url}")
+
+        # 2. Horizontal leakage checks:
+        # 2a. Unassigned teacher cannot access another teacher's class attendance or assessment URL
+        self.client.force_login(other_teacher_user)
+        self.assertEqual(
+            self.client.get(reverse("core:lesson_attendance", args=[self.cg_2as.pk, self.subject.pk])).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(reverse("core:subject_assessment", args=[self.cg_2as.pk, self.subject.pk])).status_code,
+            403,
+        )
+
+        # 2b. Form Master of cg_2as cannot view/edit cg_other (neither URL arg nor ?class_group= query)
+        fm_user = dict((u.username, u) for u, _ in non_teacher_users)["nt_form_master"]
+        self.client.force_login(fm_user)
+        self.assertEqual(
+            self.client.get(reverse("core:form_master_detail", args=[cg_other.pk])).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(
+                f"{reverse('core:form_master_dashboard')}?class_group={cg_other.pk}"
+            ).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(reverse("core:classroom_timetable", args=[cg_other.pk])).status_code,
+            403,
+        )
+        # Can view own assigned class 2AS timetable
+        self.assertEqual(
+            self.client.get(reverse("core:classroom_timetable", args=[self.cg_2as.pk])).status_code,
+            200,
+        )
+
+        # 2c. HOD of Science (other_dept) cannot view Maths teacher timetable, Maths HOD dept tab, or Maths teacher attendance
+        sci_hod = dict((u.username, u) for u, _ in non_teacher_users)["nt_hod"]
+        self.client.force_login(sci_hod)
+        self.assertEqual(
+            self.client.get(reverse("core:teacher_timetable", args=[self.teacher_profile.pk])).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(reverse("core:print_teacher_timetable", args=[self.teacher_profile.pk])).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.get(f"{reverse('core:hod_dashboard')}?department={self.dept.pk}").status_code,
+            403,
+        )
+        with self.assertRaises(PermissionDenied):
+            create_assessment_reminder(
+                academic_year=self.academic_year,
+                teacher=self.teacher_profile,
+                subject=self.subject,
+                title="Cross-dept attempt",
+                due_date=timezone.localdate(),
+                actor=sci_hod,
+            )
+
+        # 2d. Non-teaching Gate / Medical / Counsellor / Housemaster cannot view class or teacher timetables or conduct lookup
+        for uname in ("nt_gate", "nt_med", "nt_counsellor", "nt_hm"):
+            usr = dict((u.username, u) for u, _ in non_teacher_users)[uname]
+            self.client.force_login(usr)
+            self.assertEqual(
+                self.client.get(reverse("core:classroom_timetable", args=[self.cg_2as.pk])).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.get(reverse("core:teacher_timetable", args=[self.teacher_profile.pk])).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.get(reverse("core:teacher_student_lookup")).status_code,
+                302,
+            )
+            self.assertEqual(
+                self.client.get(reverse("core:teacher_incident_create")).status_code,
+                302,
+            )
+            self.assertEqual(
+                self.client.get(reverse("core:hod_dashboard")).status_code,
+                302,
+            )
+            self.assertEqual(
+                self.client.get(reverse("core:academic_head_dashboard")).status_code,
+                302,
+            )
+
+
+
+
+
 

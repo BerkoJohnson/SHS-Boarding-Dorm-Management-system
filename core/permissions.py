@@ -152,7 +152,8 @@ def can_access_report_type(user, report_type):
     profile = get_user_profile(user)
     return (
         not profile
-        or profile.role != StaffRole.HOUSEMASTER
+        or not profile.has_role(StaffRole.HOUSEMASTER)
+        or profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
         or report_type in HOUSEMASTER_ALLOWED_REPORT_TYPES
     )
 
@@ -163,7 +164,7 @@ def get_house_scope(user):
         raise PermissionDenied("An authenticated staff account is required.")
 
     profile = get_user_profile(user)
-    if user.is_superuser or (profile and profile.role in ADMIN_ROLES):
+    if user.is_superuser or (profile and profile.has_role(*ADMIN_ROLES)):
         return None
 
     housemaster = getattr(user, "housemaster", None)
@@ -174,7 +175,7 @@ def get_house_scope(user):
     if profile:
         first_dorm = profile.roll_call_dormitories.select_related("house").first()
         if first_dorm and first_dorm.house:
-            if profile.role in (
+            if profile.has_role(
                 StaffRole.HOUSEMASTER,
                 StaffRole.SENIOR_HOUSEMASTER,
                 StaffRole.HOUSE_TUTOR,
@@ -196,7 +197,7 @@ def get_house_scope(user):
                         full_name=f"{user.first_name} {user.last_name}".strip() or user.username,
                         staff_id=staff_id_val,
                         phone_number=profile.phone_number or "+233000000000",
-                        is_senior_housemaster=(profile.role == StaffRole.SENIOR_HOUSEMASTER),
+                        is_senior_housemaster=profile.has_role(StaffRole.SENIOR_HOUSEMASTER),
                         assigned_dormitory=first_dorm,
                     )
             return first_dorm.house
@@ -212,7 +213,7 @@ def get_gate_house_scope(user):
         raise PermissionDenied("An authenticated staff account is required.")
 
     profile = get_user_profile(user)
-    if user.is_superuser or (profile and profile.role in ADMIN_ROLES):
+    if user.is_superuser or (profile and profile.has_role(*ADMIN_ROLES)):
         return None
     if profile and profile.role == StaffRole.GATE_OFFICER:
         return None
@@ -233,7 +234,7 @@ def get_roll_call_dormitories(user):
         raise PermissionDenied("An authenticated staff account is required.")
 
     profile = get_user_profile(user)
-    if user.is_superuser or (profile and profile.role in ADMIN_ROLES):
+    if user.is_superuser or (profile and profile.has_role(*ADMIN_ROLES)):
         return None
     if profile is None:
         return Dormitory.objects.none()
@@ -255,12 +256,35 @@ def filter_queryset_by_roll_call_dormitory(
 def filter_exeats_for_user(user, queryset):
     """Apply the correct exeat scope, including the medical-only role."""
     profile = get_user_profile(user)
-    if profile and profile.role == StaffRole.TEACHER and not user.is_superuser:
-        return queryset.filter(
-            Q(created_by=user)
-            | Q(confirmations__confirmation_type=profile.role.lower())
-        ).distinct()
-    if profile and profile.role == StaffRole.MEDICAL and not user.is_superuser:
+    if (
+        profile
+        and not user.is_superuser
+        and not profile.has_role(
+            *ADMIN_ROLES,
+            StaffRole.SENIOR_HOUSEMASTER,
+            StaffRole.HOUSEMASTER,
+            StaffRole.HOUSE_TUTOR,
+            StaffRole.MEDICAL,
+        )
+    ):
+        if profile.is_teaching_staff:
+            return queryset.filter(
+                Q(created_by=user)
+                | Q(confirmations__confirmation_type="teacher")
+            ).distinct()
+        if profile.role in (
+            StaffRole.ACADEMIC_HEAD,
+            StaffRole.HOD,
+            StaffRole.FORM_MASTER,
+            StaffRole.COUNSELLOR,
+        ):
+            return queryset.none()
+    if (
+        profile
+        and profile.has_role(StaffRole.MEDICAL)
+        and not user.is_superuser
+        and not profile.has_role(*ADMIN_ROLES, StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSEMASTER)
+    ):
         return queryset.filter(exeat_type=Exeat.ExeatType.MEDICAL)
     if profile and profile.role == StaffRole.GATE_OFFICER and not user.is_superuser:
         return queryset.filter(status=Exeat.Status.APPROVED)
@@ -269,12 +293,9 @@ def filter_exeats_for_user(user, queryset):
 
 def role_required(*allowed_roles):
     """
-    Decorator enforcing that the authenticated user possesses one of the allowed institutional roles.
+    Decorator enforcing that the authenticated user possesses one of the allowed institutional roles
+    (either as their primary role or in `secondary_roles` / linked institutional duties).
     Superusers bypass all role checks.
-
-    Usage:
-        @role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
-        def my_view(request): ...
     """
     def decorator(view_func):
         @wraps(view_func)
@@ -285,7 +306,7 @@ def role_required(*allowed_roles):
                 return view_func(request, *args, **kwargs)
 
             profile = get_user_profile(request.user)
-            if profile and profile.role in allowed_roles:
+            if profile and profile.has_role(*allowed_roles):
                 return view_func(request, *args, **kwargs)
 
             messages.error(
@@ -300,12 +321,6 @@ def role_required(*allowed_roles):
 def can_approve_exeat_check(user, exeat, profile=None) -> bool:
     """
     Checks if a user has jurisdictional authority to approve or reject a specific exeat.
-    
-    Rules:
-      - Superusers and Senior Housemasters can approve ANY student's exeat.
-      - Regular Housemasters can ONLY approve exeats for students residing in their assigned House.
-      - The Medical/Infirmary Lead can approve only Medical passes.
-      - Tutors and Gate Officers cannot approve exeats.
     """
     if not user or not user.is_authenticated:
         return False
@@ -315,9 +330,12 @@ def can_approve_exeat_check(user, exeat, profile=None) -> bool:
     profile = profile or get_user_profile(user)
     if not profile:
         return False
-    if profile.role not in EXEAT_APPROVAL_ROLES:
+    if not profile.has_role(*EXEAT_APPROVAL_ROLES):
         return False
-    if profile.role == StaffRole.HOUSEMASTER:
+    if (
+        not profile.has_role(*ADMIN_ROLES, StaffRole.SENIOR_HOUSEMASTER, StaffRole.MEDICAL)
+        and profile.has_role(StaffRole.HOUSEMASTER)
+    ):
         housemaster = getattr(user, "housemaster", None)
         if (
             not housemaster
@@ -372,19 +390,78 @@ DEPARTMENT_ALLOCATION_ROLES = (
     StaffRole.HOD,
 )
 
-TEACHING_WORKSPACE_ROLES = (
+NON_TEACHING_ROLES = (
+    StaffRole.UNASSIGNED,
     StaffRole.ADMIN,
+    StaffRole.GATE_OFFICER,
+    StaffRole.MEDICAL,
+    StaffRole.COUNSELLOR,
+)
+
+DUAL_HAT_OFFICIAL_ROLES = (
     StaffRole.ACADEMIC_HEAD,
+    StaffRole.SENIOR_HOUSEMASTER,
+    StaffRole.HOUSEMASTER,
     StaffRole.HOD,
+    StaffRole.FORM_MASTER,
+    StaffRole.HOUSE_TUTOR,
+)
+
+TEACHING_ELIGIBLE_ROLES = (
+    StaffRole.TEACHER,
+    *DUAL_HAT_OFFICIAL_ROLES,
+)
+
+TEACHING_WORKSPACE_ROLES = (
     StaffRole.TEACHER,
 )
 
 
+def is_subject_teacher_user(user) -> bool:
+    """
+    Return True strictly when `user` is an active classroom/subject teacher
+    (either `role == TEACHER` or dual-hat `is_teacher=True` on an eligible official role).
+    """
+    if (
+        not user
+        or not getattr(user, "is_authenticated", False)
+        or not getattr(user, "is_active", False)
+    ):
+        return False
+    profile = get_user_profile(user)
+    return bool(profile and profile.is_teaching_staff)
+
+
+def get_teaching_eligible_profiles_queryset():
+    """Return active staff profiles marked as classroom/subject teachers."""
+    return (
+        UserProfile.objects.filter(user__is_active=True)
+        .exclude(role__in=NON_TEACHING_ROLES)
+        .filter(Q(role=StaffRole.TEACHER) | Q(is_teacher=True))
+        .select_related("user", "department")
+        .order_by("user__first_name", "user__last_name", "user__username")
+    )
+
+
+def get_form_master_eligible_profiles_queryset():
+    """Return active staff profiles eligible for Form Master class assignment."""
+    return (
+        UserProfile.objects.filter(user__is_active=True)
+        .exclude(role__in=NON_TEACHING_ROLES)
+        .filter(
+            Q(role__in=(StaffRole.FORM_MASTER, StaffRole.TEACHER))
+            | Q(is_teacher=True)
+        )
+        .select_related("user", "department")
+        .order_by("user__first_name", "user__last_name", "user__username")
+    )
+
+
 def is_academic_head_or_admin(user) -> bool:
     """
-    Return True if `user` is a System Administrator or the Academic Head
-    (authorized to oversee school-wide teaching/learning, timetable generation,
-    and yearly Form Master assignments).
+    Return True if `user` is a System Administrator or Assistant Headmaster (Academics)
+    authorized to oversee school-wide teaching/learning, timetable generation,
+    and yearly Form Master assignments.
     """
     if not user or not getattr(user, "is_authenticated", False):
         return False
@@ -402,7 +479,7 @@ def can_manage_timetable(user) -> bool:
 def is_hod_user(user) -> bool:
     """
     Return True if `user` is an HOD (or heads at least one Department),
-    an Academic Head, or a System Administrator.
+    Assistant Headmaster (Academics), or System Administrator.
     """
     if not user or not getattr(user, "is_authenticated", False):
         return False
@@ -412,23 +489,217 @@ def is_hod_user(user) -> bool:
     return bool(profile and profile.is_hod)
 
 
-def can_access_teaching_workspace(user) -> bool:
-    """
-    Return True if `user` can access the Teaching & Learning workspace
-    (Academic Head, HOD, Teacher, or any staff profile with active teaching or
-    Form Master assignments).
-    """
+def is_form_master_user(user) -> bool:
+    """Return True if `user` holds the Form Master role, manages a class, or is Academic Head/Admin."""
     if not user or not getattr(user, "is_authenticated", False):
         return False
-    if user.is_superuser:
+    if is_academic_head_or_admin(user):
         return True
+    profile = get_user_profile(user)
+    return bool(profile and profile.is_form_master)
+
+
+def is_form_master_for_class(user, class_group, academic_year=None) -> bool:
+    """Return True if `user` is assigned as Form Master of `class_group` (or is Academic Head/Admin)."""
+    if (
+        not user
+        or not getattr(user, "is_authenticated", False)
+        or class_group is None
+    ):
+        return False
+    if is_academic_head_or_admin(user):
+        return True
+    profile = get_user_profile(user)
+    if not profile or profile.role in NON_TEACHING_ROLES:
+        return False
+    if class_group.form_master_id == profile.pk:
+        return True
+    from core.models import FormMasterAssignment
+
+    qs = FormMasterAssignment.objects.filter(
+        class_group=class_group,
+        teacher=profile,
+        is_active=True,
+    )
+    if academic_year is not None:
+        qs = qs.filter(academic_year=academic_year)
+    return qs.exists()
+
+
+def can_submit_classroom_conduct(user) -> bool:
+    """
+    Return True strictly if `user` is an active teacher or Form Master allowed to use
+    teacher student lookup and submit classroom/form conduct reports.
+
+    Standalone non-teacher housemasters, HODs, Academic Heads, Counsellors,
+    Medical, and Gate staff cannot submit teacher classroom conduct reports.
+    """
+    if (
+        not user
+        or not getattr(user, "is_authenticated", False)
+        or not getattr(user, "is_active", False)
+        or user.is_superuser
+    ):
+        return False
     profile = get_user_profile(user)
     if not profile:
         return False
-    if profile.role in TEACHING_WORKSPACE_ROLES or profile.is_hod:
-        return True
-    return (
-        profile.teaching_classifications.exists()
-        or profile.form_master_assignments.filter(is_active=True).exists()
+    return bool(profile.is_teaching_staff or profile.is_form_master)
+
+
+def can_access_teaching_workspace(user) -> bool:
+    """
+    Return True strictly if `user` is marked as a classroom/subject teacher.
+    Non-teacher admins, Academic Heads, HODs, Housemasters, Form Masters, and
+    operational roles cannot access Subject Teacher / Teaching & Learning views.
+    """
+    return is_subject_teacher_user(user)
+
+
+def get_available_workspaces(user):
+    """
+    Compute the ordered list of active institutional workspaces ("hats") a single
+    authenticated staff account holds, enabling 1-click switching without logging out.
+    """
+    if not user or not getattr(user, "is_authenticated", False):
+        return []
+    profile = get_user_profile(user)
+    workspaces = []
+    seen = set()
+
+    def _add(key: str, label: str, url_name: str):
+        if key not in seen:
+            seen.add(key)
+            workspaces.append({"key": key, "label": label, "url_name": url_name})
+
+    if user.is_superuser or (profile and profile.has_role(StaffRole.ADMIN)):
+        _add("admin", "Executive Admin", "core:dashboard")
+        _add("academic_head", "Assistant Headmaster", "core:academic_head_dashboard")
+        if profile and profile.is_teaching_staff:
+            _add("teaching", "Subject Teacher", "core:teaching_hub")
+        return workspaces
+
+    if not profile:
+        return workspaces
+
+    has_boarding = bool(
+        profile.has_role(
+            StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR
+        )
+        or getattr(user, "housemaster", None)
     )
+    has_acad_head = profile.is_academic_head
+    has_hod = profile.is_hod
+    has_form_master = profile.is_form_master
+    has_teaching = profile.is_teaching_staff
+
+    teaching_spec = (
+        ("Teacher Workspace", "core:dashboard")
+        if (
+            profile.role == StaffRole.TEACHER
+            and not (has_boarding or has_acad_head or has_hod or has_form_master)
+        )
+        else ("Subject Teacher", "core:teaching_hub")
+    )
+    hat_specs = {}
+    if has_boarding:
+        hat_specs["boarding"] = ("Boarding & House", "core:dashboard")
+    if has_acad_head:
+        hat_specs["academic_head"] = ("Assistant Headmaster", "core:academic_head_dashboard")
+    if profile.role == StaffRole.GATE_OFFICER:
+        hat_specs["gate"] = ("Gate Operations", "core:gate_dashboard")
+    if profile.role == StaffRole.MEDICAL:
+        hat_specs["medical"] = ("Infirmary / Medical", "core:sick_bay_visits")
+    if profile.role == StaffRole.COUNSELLOR:
+        hat_specs["counsellor"] = ("Guidance & Counselling", "core:dashboard")
+    if has_hod:
+        hat_specs["hod"] = ("HOD Department", "core:hod_dashboard")
+    if has_form_master:
+        hat_specs["form_master"] = ("Form Master", "core:form_master_dashboard")
+    if has_teaching:
+        hat_specs["teaching"] = teaching_spec
+
+    primary_key_map = {
+        StaffRole.SENIOR_HOUSEMASTER: "boarding",
+        StaffRole.HOUSEMASTER: "boarding",
+        StaffRole.HOUSE_TUTOR: "boarding",
+        StaffRole.ACADEMIC_HEAD: "academic_head",
+        StaffRole.HOD: "hod",
+        StaffRole.FORM_MASTER: "form_master",
+        StaffRole.TEACHER: "teaching",
+        StaffRole.GATE_OFFICER: "gate",
+        StaffRole.MEDICAL: "medical",
+        StaffRole.COUNSELLOR: "counsellor",
+    }
+    primary_key = primary_key_map.get(profile.role)
+    if primary_key and primary_key in hat_specs:
+        label, url_name = hat_specs[primary_key]
+        _add(primary_key, label, url_name)
+
+    for key in (
+        "boarding",
+        "academic_head",
+        "hod",
+        "form_master",
+        "teaching",
+        "gate",
+        "medical",
+        "counsellor",
+    ):
+        if key in hat_specs:
+            label, url_name = hat_specs[key]
+            _add(key, label, url_name)
+
+    return workspaces
+
+
+_WORKSPACE_URL_ROUTE_MAP = {
+    "academic_head_dashboard": "academic_head",
+    "timetable_dashboard": "academic_head",
+    "timetable_curriculum": "academic_head",
+    "timetable_settings": "academic_head",
+    "timetable_generate": "academic_head",
+    "timetable_notify_teachers": "academic_head",
+    "classroom_timetable": "academic_head",
+    "teacher_timetable": "academic_head",
+    "hod_dashboard": "hod",
+    "form_master_dashboard": "form_master",
+    "form_master_detail": "form_master",
+    "teaching_hub": "teaching",
+    "teachers_dashboard_alias": "teaching",
+    "teacher_preferences": "teaching",
+    "lesson_attendance": "teaching",
+    "subject_assessment": "teaching",
+    "house_list": "boarding",
+    "house_roster": "boarding",
+    "house_student_roster": "boarding",
+    "roll_call_sessions": "boarding",
+    "conduct_list": "boarding",
+    "dispute_cases": "boarding",
+    "late_return_incidents": "boarding",
+    "gate_dashboard": "gate",
+    "sick_bay_visits": "medical",
+}
+
+
+def resolve_active_workspace(request):
+    """Resolve the user's current active workspace key from route, session, or primary hat."""
+    workspaces = get_available_workspaces(getattr(request, "user", None))
+    if not workspaces:
+        return None
+    valid_keys = {w["key"] for w in workspaces}
+
+    url_name = getattr(getattr(request, "resolver_match", None), "url_name", "") or ""
+    route_key = _WORKSPACE_URL_ROUTE_MAP.get(url_name)
+    if route_key and route_key in valid_keys:
+        return route_key
+
+    session = getattr(request, "session", None)
+    session_key = session.get("active_workspace") if session is not None else None
+    if session_key == "teacher" and "teaching" in valid_keys:
+        return "teaching"
+    if session_key in valid_keys:
+        return session_key
+    return workspaces[0]["key"]
+
 

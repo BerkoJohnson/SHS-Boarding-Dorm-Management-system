@@ -127,6 +127,7 @@ from .models import (
     StaffNotification,
     DataExportLog,
     AuditEvent,
+    Department,
     DisputeCase,
     ScheduledReportEmail,
 )
@@ -184,6 +185,7 @@ from .permissions import (
     can_approve_exeat_check,
     can_log_gate_check,
     ADMIN_ROLES,
+    NON_TEACHING_ROLES,
     ROLL_CALL_ROLES,
     GATE_ROLES,
     EXEAT_ROLES,
@@ -202,6 +204,7 @@ from .permissions import (
     get_house_scope,
     get_gate_house_scope,
     get_roll_call_dormitories,
+    get_available_workspaces,
 )
 from .services.student_progression import (
     promote_student_cohort,
@@ -433,15 +436,73 @@ def dashboard_view(request):
     Render a role-specific staff workspace or the existing executive dashboard.
     """
     profile = get_user_profile(request.user)
+    active_ws = request.session.get("active_workspace")
+    if active_ws == "teacher":
+        active_ws = "teaching"
+    valid_ws = {w["key"] for w in get_available_workspaces(request.user)}
+    effective_ws = active_ws if active_ws in valid_ws else None
+    if not request.GET.get("stay") and effective_ws:
+        if effective_ws == "academic_head":
+            return redirect("core:academic_head_dashboard")
+        if effective_ws == "hod":
+            return redirect("core:hod_dashboard")
+        if effective_ws == "form_master":
+            return redirect("core:form_master_dashboard")
+        if effective_ws == "teaching" and (
+            len(valid_ws) > 1 or not profile or profile.role != StaffRole.TEACHER
+        ):
+            return redirect("core:teaching_hub")
+        if effective_ws == "gate":
+            return redirect("core:gate_dashboard")
+        if effective_ws == "medical":
+            return redirect("core:sick_bay_visits")
+
     if profile and profile.role == StaffRole.GATE_OFFICER:
         return redirect("core:gate_dashboard")
     if profile and profile.role == StaffRole.MEDICAL:
         return redirect("core:exeat_list")
     if (
         profile
-        and profile.role == StaffRole.TEACHER
+        and profile.role == StaffRole.ACADEMIC_HEAD
+        and not request.user.is_superuser
+        and effective_ws != "teaching"
+    ):
+        return redirect("core:academic_head_dashboard")
+    if (
+        profile
+        and profile.role == StaffRole.HOD
+        and not request.user.is_superuser
+        and effective_ws != "teaching"
+    ):
+        return redirect("core:hod_dashboard")
+    if (
+        profile
+        and profile.role == StaffRole.FORM_MASTER
+        and not request.user.is_superuser
+        and effective_ws != "teaching"
+    ):
+        return redirect("core:form_master_dashboard")
+    if (
+        profile
+        and profile.role == StaffRole.COUNSELLOR
         and not request.user.is_superuser
     ):
+        return render(
+            request,
+            "core/staff_dashboard.html",
+            {
+                "is_counsellor": True,
+                "managed_classes_count": 0,
+                "teaching_assignments_count": 0,
+            },
+        )
+    if (
+        profile
+        and profile.role == StaffRole.TEACHER
+        and not request.user.is_superuser
+        and effective_ws != "boarding"
+    ):
+        from .models import FormMasterAssignment, TeacherClassification
         from .services.teacher_conduct import teacher_incidents_for_user
 
         teacher_exeats = filter_exeats_for_user(
@@ -449,6 +510,23 @@ def dashboard_view(request):
             Exeat.objects.select_related("student").order_by("-created_at"),
         )
         teacher_reports = teacher_incidents_for_user(request.user)
+        current_year = AcademicYear.objects.filter(is_current=True).first()
+        teaching_assignments_count = (
+            TeacherClassification.objects.filter(
+                teacher=profile, academic_year=current_year
+            ).count()
+            if current_year
+            else TeacherClassification.objects.filter(teacher=profile).count()
+        )
+        managed_classes_count = (
+            FormMasterAssignment.objects.filter(
+                teacher=profile, academic_year=current_year, is_active=True
+            ).count()
+            if current_year
+            else FormMasterAssignment.objects.filter(
+                teacher=profile, is_active=True
+            ).count()
+        )
         return render(
             request,
             "core/staff_dashboard.html",
@@ -460,12 +538,14 @@ def dashboard_view(request):
                 "teacher_report_count": teacher_reports.count(),
                 "teacher_pending_report_count": teacher_reports.filter(status="pending").count(),
                 "teacher_recorded_report_count": teacher_reports.filter(status="recorded").count(),
+                "teaching_assignments_count": teaching_assignments_count,
+                "managed_classes_count": managed_classes_count,
             },
         )
     housemaster = getattr(request.user, "housemaster", None)
     has_dashboard_scope = bool(
         request.user.is_superuser
-        or (profile and profile.role in ADMIN_ROLES)
+        or (profile and profile.has_role(*ADMIN_ROLES))
         or (housemaster and housemaster.house_id)
         or (profile and profile.roll_call_dormitories.exists())
     )
@@ -473,7 +553,8 @@ def dashboard_view(request):
         return render(request, "core/access_pending.html")
     if (
         profile
-        and profile.role == StaffRole.HOUSE_TUTOR
+        and profile.has_role(StaffRole.HOUSE_TUTOR)
+        and not profile.has_role(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, *ADMIN_ROLES)
         and not request.user.is_superuser
     ):
         return render(
@@ -8250,11 +8331,16 @@ def configuration_hub_view(request):
 
     staff_accounts = (
         get_user_model()
-        .objects.select_related("profile", "housemaster__house")
-        .prefetch_related("profile__roll_call_dormitories__house")
+        .objects.select_related("profile", "profile__department", "housemaster__house")
+        .prefetch_related(
+            "profile__roll_call_dormitories__house",
+            "profile__headed_departments",
+            "profile__managed_classes",
+        )
         .filter(is_staff=True)
         .order_by("username")
     )
+    all_departments = list(Department.objects.order_by("name"))
     all_houses_list = list(
         House.objects.prefetch_related("dormitories").order_by(
             "display_order", "name"
@@ -8357,8 +8443,11 @@ def configuration_hub_view(request):
         page_parameter="rooms_page",
         per_page=10,
     )
+    all_classgroups = list(
+        ClassGroup.objects.select_related("programme").order_by("name")
+    )
     classgroups, classgroups_query = paginate_queryset(
-        ClassGroup.objects.select_related("programme").order_by("name"),
+        all_classgroups,
         request,
         page_parameter="classes_page",
         per_page=10,
@@ -8401,6 +8490,9 @@ def configuration_hub_view(request):
 
     config_staff_form = StaffAccountForm()
     _bind_choices(config_staff_form.fields["house"], all_houses_list)
+    _bind_choices(config_staff_form.fields["department"], all_departments)
+    _bind_choices(config_staff_form.fields["headed_departments"], all_departments)
+    _bind_choices(config_staff_form.fields["form_master_classes"], all_classgroups)
     _bind_choices(
         config_staff_form.fields["roll_call_dormitories"],
         all_dormitories_by_house,
@@ -8436,6 +8528,8 @@ def configuration_hub_view(request):
         "config_staff_form": config_staff_form,
         "houses_with_dormitories": all_houses_with_dormitories,
         "all_houses": all_houses_list,
+        "all_classgroups": all_classgroups,
+        "departments": all_departments,
         "selected_dormitory_house": dormitory_house_filter,
         "selected_room_house": room_house_filter,
         "selected_room_dormitory": room_dormitory_filter,
@@ -8504,27 +8598,53 @@ def _save_staff_account(request, data, user=None):
         profile.whatsapp_consent_updated_at = timezone.now()
         profile.whatsapp_consent_updated_by = request.user
     profile.role = data["role"]
-    profile.phone_number = data["phone_number"]
-    profile.save(
-        update_fields=[
-            "role",
-            "phone_number",
-            "whatsapp_opt_in",
-            "whatsapp_consent_updated_at",
-            "whatsapp_consent_updated_by",
-            "updated_at",
-        ]
+    is_teacher_flag = (
+        True
+        if data["role"] == StaffRole.TEACHER
+        else False
+        if data["role"] in NON_TEACHING_ROLES
+        else bool(data.get("is_teacher", False))
     )
+    profile.is_teacher = is_teacher_flag
+    profile.phone_number = data["phone_number"]
+    update_profile_fields = [
+        "role",
+        "is_teacher",
+        "phone_number",
+        "whatsapp_opt_in",
+        "whatsapp_consent_updated_at",
+        "whatsapp_consent_updated_by",
+        "updated_at",
+    ]
+    if "department" in data:
+        profile.department = (
+            data.get("department")
+            if (is_teacher_flag or data["role"] == StaffRole.HOD)
+            else None
+        )
+        update_profile_fields.append("department")
+    profile.save(update_fields=update_profile_fields)
     dormitories = list(data.get("roll_call_dormitories") or [])
     profile.roll_call_dormitories.set(dormitories)
 
-    # House & HouseMaster synchronization
+    # House & HouseMaster synchronization for boarding house roles only
     role = data.get("role")
     house = data.get("house")
     if not house and dormitories:
         house = dormitories[0].house
 
-    if role in (StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSE_TUTOR) and house:
+    active_house_role = (
+        role
+        if role
+        in {
+            StaffRole.SENIOR_HOUSEMASTER,
+            StaffRole.HOUSEMASTER,
+            StaffRole.HOUSE_TUTOR,
+        }
+        else None
+    )
+
+    if active_house_role and house:
         hm = HouseMaster.objects.filter(user=user).first()
         if not hm:
             hm_with_staff_id = HouseMaster.objects.filter(staff_id=user.username).first()
@@ -8536,7 +8656,7 @@ def _save_staff_account(request, data, user=None):
             hm.house = house
             hm.full_name = f"{user.first_name} {user.last_name}".strip() or user.username
             hm.phone_number = data.get("phone_number") or "+233000000000"
-            hm.is_senior_housemaster = (role == StaffRole.SENIOR_HOUSEMASTER)
+            hm.is_senior_housemaster = (active_house_role == StaffRole.SENIOR_HOUSEMASTER)
             if dormitories:
                 hm.assigned_dormitory = dormitories[0]
             hm.save()
@@ -8550,11 +8670,77 @@ def _save_staff_account(request, data, user=None):
                 full_name=f"{user.first_name} {user.last_name}".strip() or user.username,
                 staff_id=staff_id_val,
                 phone_number=data.get("phone_number") or "+233000000000",
-                is_senior_housemaster=(role == StaffRole.SENIOR_HOUSEMASTER),
+                is_senior_housemaster=(active_house_role == StaffRole.SENIOR_HOUSEMASTER),
                 assigned_dormitory=dormitories[0] if dormitories else None,
             )
-    elif role not in (StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSE_TUTOR):
+    elif active_house_role is None:
         HouseMaster.objects.filter(user=user).delete()
+
+    # Sync Headed Departments (HOD) & optional Form Master Classes
+    duties_submitted = bool(
+        hasattr(request, "POST")
+        and request.POST.get("academic_duties_submitted") == "1"
+    )
+    if role == StaffRole.HOD and ("headed_departments" in data or duties_submitted):
+        headed_depts = list(data.get("headed_departments") or [])
+        if (
+            not headed_depts
+            and data.get("department")
+            and data["department"].head_id in (None, profile.pk)
+        ):
+            headed_depts = [data["department"]]
+        for dept in headed_depts:
+            if dept.head_id != profile.pk:
+                dept.head = profile
+                dept.save(update_fields=["head", "updated_at"])
+        if duties_submitted:
+            Department.objects.filter(head=profile).exclude(
+                pk__in=[d.pk for d in headed_depts]
+            ).update(head=None)
+    elif role in NON_TEACHING_ROLES or (role != StaffRole.HOD and duties_submitted):
+        Department.objects.filter(head=profile).update(head=None)
+
+    from .models import FormMasterAssignment
+    from .services.teaching_learning import assign_or_reassign_form_master
+
+    active_year = (
+        AcademicYear.objects.filter(is_current=True).first()
+        or AcademicYear.objects.order_by("-start_date").first()
+    )
+    if role == StaffRole.FORM_MASTER and ("form_master_classes" in data or duties_submitted):
+        selected_cgs = list(data.get("form_master_classes") or [])
+        for cg in selected_cgs:
+            if active_year:
+                assign_or_reassign_form_master(
+                    academic_year=active_year,
+                    class_group=cg,
+                    teacher=profile,
+                    actor=request.user,
+                    notify=True,
+                )
+            elif cg.form_master_id != profile.pk:
+                cg.form_master = profile
+                cg.save(update_fields=["form_master", "updated_at"])
+        if duties_submitted:
+            if active_year:
+                FormMasterAssignment.objects.filter(
+                    academic_year=active_year,
+                    teacher=profile,
+                    is_active=True,
+                ).exclude(class_group_id__in=[c.pk for c in selected_cgs]).update(
+                    is_active=False
+                )
+            ClassGroup.objects.filter(form_master=profile).exclude(
+                pk__in=[c.pk for c in selected_cgs]
+            ).update(form_master=None)
+    elif role in NON_TEACHING_ROLES:
+        if active_year:
+            FormMasterAssignment.objects.filter(
+                academic_year=active_year,
+                teacher=profile,
+                is_active=True,
+            ).update(is_active=False)
+        ClassGroup.objects.filter(form_master=profile).update(form_master=None)
 
     ConfigurationAuditLog.objects.create(
         actor=request.user,
@@ -8563,6 +8749,7 @@ def _save_staff_account(request, data, user=None):
         details={
             "user_id": str(user.pk),
             "role": data["role"],
+            "is_teacher": bool(profile.is_teacher),
             "house_id": str(house.pk) if house else None,
             "roll_call_dormitory_ids": [
                 str(dormitory.pk)
@@ -8922,6 +9109,9 @@ def save_configuration_entity_view(request, entity, entity_id=None):
         is_edit = bool(entity_id)
         form = StaffAccountForm(request.POST, is_edit=is_edit)
         form.fields["house"].queryset = House.objects.all()
+        form.fields["department"].queryset = Department.objects.all()
+        form.fields["headed_departments"].queryset = Department.objects.all()
+        form.fields["form_master_classes"].queryset = ClassGroup.objects.all()
         form.fields["roll_call_dormitories"].queryset = Dormitory.objects.all()
         if not form.is_valid():
             for error in form.non_field_errors():

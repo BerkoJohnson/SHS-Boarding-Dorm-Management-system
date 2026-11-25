@@ -17,6 +17,7 @@ from core.models import (
     Student,
     TeacherIncidentReport,
 )
+from core.permissions import can_submit_classroom_conduct
 from core.services.calendar_guard import get_active_academic_term
 from core.services.occupancy import ACTIVE_ENROLLMENT_STATUSES
 
@@ -35,7 +36,11 @@ def _role(actor):
 
 
 def _review_queryset(queryset, actor):
-    if actor.is_superuser or _role(actor) in (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER):
+    if actor.is_superuser or _role(actor) in (
+        StaffRole.ADMIN,
+        StaffRole.SENIOR_HOUSEMASTER,
+        StaffRole.ACADEMIC_HEAD,
+    ):
         return queryset
     if _role(actor) == StaffRole.HOUSEMASTER:
         houses = HouseMaster.objects.filter(user=actor, house__isnull=False).values("house_id")
@@ -44,14 +49,25 @@ def _review_queryset(queryset, actor):
 
 
 def teacher_incidents_for_user(user):
-    """Teachers see their own reports; actual leadership roles see their review scope."""
+    """Teachers see their own reports; leadership roles see their review scope plus own reports."""
     queryset = TeacherIncidentReport.objects.all()
     actor = _active_actor(user)
     if actor is None:
         return queryset.none()
-    if not actor.is_superuser and _role(actor) == StaffRole.TEACHER:
+    if actor.is_superuser or _role(actor) in (
+        StaffRole.ADMIN,
+        StaffRole.SENIOR_HOUSEMASTER,
+        StaffRole.ACADEMIC_HEAD,
+    ):
+        return queryset
+    if _role(actor) == StaffRole.HOUSEMASTER:
+        houses = HouseMaster.objects.filter(user=actor, house__isnull=False).values("house_id")
+        if can_submit_classroom_conduct(actor):
+            return queryset.filter(Q(student__house_id__in=houses) | Q(reported_by=actor))
+        return queryset.filter(student__house_id__in=houses)
+    if can_submit_classroom_conduct(actor):
         return queryset.filter(reported_by=actor)
-    return _review_queryset(queryset, actor)
+    return queryset.none()
 
 
 def _notify_pending(report):
@@ -143,8 +159,8 @@ def _audit(report, *, actor, before=None):
 @transaction.atomic
 def submit_teacher_incident(*, actor, student, code, description, immediate_action=""):
     actor = _active_actor(actor)
-    if actor is None or _role(actor) != StaffRole.TEACHER:
-        raise PermissionDenied("Only active Teachers may submit teacher incident reports.")
+    if actor is None or not can_submit_classroom_conduct(actor):
+        raise PermissionDenied("Only active teaching staff may submit teacher incident reports.")
     student = Student.all_objects.select_for_update().filter(
         pk=getattr(student, "pk", None), status__in=ACTIVE_ENROLLMENT_STATUSES,
     ).first()

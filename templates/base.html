@@ -47,6 +47,18 @@
           applyTheme(mode);
         }
       };
+
+      const savedModalMode = localStorage.getItem('modalPositionMode');
+      const modalPositionMode = ['popover', 'centered'].includes(savedModalMode)
+        ? savedModalMode
+        : 'popover';
+      document.documentElement.dataset.modalPositionMode = modalPositionMode;
+      window.setModalPositionMode = function (mode) {
+        if (['popover', 'centered'].includes(mode)) {
+          localStorage.setItem('modalPositionMode', mode);
+          document.documentElement.dataset.modalPositionMode = mode;
+        }
+      };
     })();
   </script>
 
@@ -72,6 +84,18 @@
       background-color: rgba(2, 6, 23, 0.85);
       backdrop-filter: blur(8px);
       -webkit-backdrop-filter: blur(8px);
+    }
+    dialog:not(.fixed):not([data-modal-anchored="true"]) {
+      margin: auto !important;
+    }
+    dialog[data-modal-anchored="true"] {
+      position: fixed !important;
+      inset: auto;
+      margin: 0 !important;
+      z-index: 60;
+      max-height: calc(100dvh - 1.5rem);
+      overflow-y: auto;
+      box-shadow: 0 20px 25px -5px rgba(15, 23, 42, 0.2), 0 8px 10px -6px rgba(15, 23, 42, 0.14), 0 0 0 1px rgba(148, 163, 184, 0.25);
     }
     .skip-link {
       position: fixed;
@@ -238,7 +262,7 @@
         <span x-show="!sidebarCollapsed" class="truncate">Dashboard</span>
       </a>
       {% else %}
-      <a href="{% url 'core:dashboard' %}" 
+      <a href="{% if available_workspaces|length > 1 and active_workspace_url %}{{ active_workspace_url }}{% else %}{% url 'core:dashboard' %}{% endif %}" 
          {% if current_url_name == 'dashboard' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name == 'dashboard' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
         {% if current_url_name == 'dashboard' %}
@@ -251,8 +275,9 @@
       </a>
       {% endif %}
 
+      {% with is_scoped_boarding=False %}
       <!-- Houses & Dormitories -->
-      {% if can_view_houses %}
+      {% if can_view_houses and available_workspaces|length <= 1 or can_view_houses and request.user.is_superuser or can_view_houses and user_profile.role == 'ADMIN' or can_view_houses and active_workspace == 'boarding' %}
       <a href="{% if can_view_house_overview %}{% url 'core:house_list' %}{% elif user_assigned_house %}{% url 'core:house_roster' user_assigned_house.pk %}{% else %}{% url 'core:house_student_roster' %}{% endif %}" 
          {% if current_url_name in 'house_list house_roster house_student_roster house_student_assignment house_bulk_room_assignment house_room_bed_allocation' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'house_list house_roster house_student_roster house_student_assignment house_bulk_room_assignment house_room_bed_allocation' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -280,7 +305,7 @@
       {% endif %}
       {% endif %}
 
-      {% if can_manage_students %}
+      {% if can_manage_students and available_workspaces|length <= 1 or can_manage_students and request.user.is_superuser or can_manage_students and user_profile.role == 'ADMIN' or can_manage_students and active_workspace == 'boarding' %}
       <a href="{% url 'core:student_registry' %}"
          {% if current_url_name in 'student_registry student_create student_edit student_import student_promotion student_registration_options student_import_template student_record student_id_card student_rotate_public_token student_photo' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'student_registry student_create student_edit student_import student_promotion student_registration_options student_import_template student_record student_id_card student_rotate_public_token student_photo' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -294,7 +319,7 @@
       </a>
       {% endif %}
 
-      {% if can_lookup_teacher_students %}
+      {% if can_lookup_teacher_students and available_workspaces|length <= 1 or can_lookup_teacher_students and request.user.is_superuser or can_lookup_teacher_students and user_profile.role == 'ADMIN' or can_lookup_teacher_students and active_workspace != 'boarding' %}
       <a href="{% url 'core:teacher_student_lookup' %}" aria-label="Find student" title="Find student"
          {% if current_url_name == 'teacher_student_lookup' %}aria-current="page"{% endif %}
          class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name == 'teacher_student_lookup' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
@@ -305,7 +330,7 @@
       {% endif %}
 
       <!-- Exeats & Movement -->
-      {% if can_view_exeats %}
+      {% if can_view_exeats and available_workspaces|length <= 1 or can_view_exeats and request.user.is_superuser or can_view_exeats and user_profile.role == 'ADMIN' or can_view_exeats and active_workspace == 'boarding' %}
       <a href="{% url 'core:exeat_list' %}" 
          {% if current_url_name in 'exeat_list exeat_create exeat_detail exeat_approvals exeat_review exeat_bulk_approve exeat_action exeat_reconcile exeat_reschedule exeat_override exeat_review_queue exeat_review_decision student_search' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'exeat_list exeat_create exeat_detail exeat_approvals exeat_review exeat_bulk_approve exeat_action exeat_reconcile exeat_reschedule exeat_override exeat_review_queue exeat_review_decision student_search' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -319,7 +344,7 @@
       </a>
       {% endif %}
 
-      {% if can_view_disputes or can_view_late_returns %}
+      {% if can_view_disputes and available_workspaces|length <= 1 or can_view_late_returns and available_workspaces|length <= 1 or can_view_disputes and request.user.is_superuser or can_view_late_returns and request.user.is_superuser or can_view_disputes and user_profile.role == 'ADMIN' or can_view_late_returns and user_profile.role == 'ADMIN' or can_view_disputes and active_workspace == 'boarding' or can_view_late_returns and active_workspace == 'boarding' %}
       <div role="group" aria-label="Student concerns" class="ml-3 border-l border-slate-800/80 pl-1">
         {% if can_view_disputes %}
         <a href="{% url 'core:dispute_cases' %}"
@@ -364,8 +389,59 @@
       </a>
       {% endif %}
 
+      <!-- Academics, Timetable & Teaching/Learning -->
+      {% if can_access_teaching_workspace or can_manage_timetable or is_hod_user or is_academic_head_or_admin or is_form_master_user %}
+      {% if available_workspaces|length <= 1 or request.user.is_superuser or user_profile.role == 'ADMIN' or active_workspace != 'boarding' %}
+      {% if can_access_teaching_workspace %}
+      <a href="{% url 'core:teaching_hub' %}" aria-label="Teaching Hub" title="Teaching Hub"
+         {% if current_url_name == 'teaching_hub' or current_url_name == 'teachers_dashboard_alias' or current_url_name == 'teacher_preferences' or current_url_name == 'lesson_attendance' or current_url_name == 'subject_assessment' %}aria-current="page"{% endif %}
+         class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name == 'teaching_hub' or current_url_name == 'teachers_dashboard_alias' or current_url_name == 'teacher_preferences' or current_url_name == 'lesson_attendance' or current_url_name == 'subject_assessment' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
+        {% if current_url_name == 'teaching_hub' or current_url_name == 'teachers_dashboard_alias' or current_url_name == 'teacher_preferences' or current_url_name == 'lesson_attendance' or current_url_name == 'subject_assessment' %}<span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>{% endif %}
+        <svg class="h-4 w-4 shrink-0 text-slate-400 group-hover:text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
+        <span x-show="!sidebarCollapsed" class="truncate">Teaching Hub</span>
+      </a>
+      {% endif %}
+      {% if is_form_master_user %}
+      <a href="{% url 'core:form_master_dashboard' %}" aria-label="Form Master" title="Form Master"
+         {% if current_url_name == 'form_master_dashboard' or current_url_name == 'form_master_detail' %}aria-current="page"{% endif %}
+         class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name == 'form_master_dashboard' or current_url_name == 'form_master_detail' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
+        {% if current_url_name == 'form_master_dashboard' or current_url_name == 'form_master_detail' %}<span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>{% endif %}
+        <svg class="h-4 w-4 shrink-0 text-slate-400 group-hover:text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/></svg>
+        <span x-show="!sidebarCollapsed" class="truncate">Form Master</span>
+      </a>
+      {% endif %}
+      {% if is_hod_user %}
+      <a href="{% url 'core:hod_dashboard' %}" aria-label="HOD Allocations" title="HOD Allocations"
+         {% if current_url_name == 'hod_dashboard' %}aria-current="page"{% endif %}
+         class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name == 'hod_dashboard' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
+        {% if current_url_name == 'hod_dashboard' %}<span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>{% endif %}
+        <svg class="h-4 w-4 shrink-0 text-slate-400 group-hover:text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+        <span x-show="!sidebarCollapsed" class="truncate">HOD Allocations</span>
+      </a>
+      {% endif %}
+      {% if is_academic_head_or_admin %}
+      <a href="{% url 'core:academic_head_dashboard' %}" aria-label="Academic Head" title="Academic Head"
+         {% if current_url_name == 'academic_head_dashboard' %}aria-current="page"{% endif %}
+         class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name == 'academic_head_dashboard' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
+        {% if current_url_name == 'academic_head_dashboard' %}<span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>{% endif %}
+        <svg class="h-4 w-4 shrink-0 text-slate-400 group-hover:text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 14l9-5-9-5-9 5 9 5zm0 0l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0012 20.055a11.952 11.952 0 00-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z"/></svg>
+        <span x-show="!sidebarCollapsed" class="truncate">Academic Head</span>
+      </a>
+      {% endif %}
+      {% if can_manage_timetable %}
+      <a href="{% url 'core:timetable_dashboard' %}" aria-label="Timetable Studio" title="Timetable Studio"
+         {% if current_url_name == 'timetable_dashboard' or current_url_name == 'timetable_curriculum' or current_url_name == 'timetable_settings' or current_url_name == 'classroom_timetable' or current_url_name == 'teacher_timetable' %}aria-current="page"{% endif %}
+         class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name == 'timetable_dashboard' or current_url_name == 'timetable_curriculum' or current_url_name == 'timetable_settings' or current_url_name == 'classroom_timetable' or current_url_name == 'teacher_timetable' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
+        {% if current_url_name == 'timetable_dashboard' or current_url_name == 'timetable_curriculum' or current_url_name == 'timetable_settings' or current_url_name == 'classroom_timetable' or current_url_name == 'teacher_timetable' %}<span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>{% endif %}
+        <svg class="h-4 w-4 shrink-0 text-slate-400 group-hover:text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+        <span x-show="!sidebarCollapsed" class="truncate">Timetable Studio</span>
+      </a>
+      {% endif %}
+      {% endif %}
+      {% endif %}
+
       <!-- Conduct & Discipline -->
-      {% if can_view_conduct %}
+      {% if can_view_conduct and available_workspaces|length <= 1 or can_view_conduct and request.user.is_superuser or can_view_conduct and user_profile.role == 'ADMIN' or can_view_conduct and active_workspace == 'boarding' %}
       <a href="{% url 'core:conduct_list' %}" 
          {% if current_url_name in 'conduct_list incident_create incident_detail' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'conduct_list incident_create incident_detail' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -378,6 +454,7 @@
         <span x-show="!sidebarCollapsed" class="truncate">Student Conduct</span>
       </a>
       {% endif %}
+      {% endwith %}
 
       <!-- Section Divider -->
       {% if can_access_roll_call or user_profile.role == 'GATE_OFFICER' and not request.user.is_superuser %}
@@ -387,7 +464,7 @@
       {% endif %}
 
       <!-- Roll Call Sessions -->
-      {% if can_access_roll_call %}
+      {% if can_access_roll_call and available_workspaces|length <= 1 or can_access_roll_call and request.user.is_superuser or can_access_roll_call and user_profile.role == 'ADMIN' or can_access_roll_call and active_workspace == 'boarding' %}
       <a href="{% url 'core:roll_call_sessions' %}"
          {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -474,7 +551,7 @@
       {% endif %}
 
       <!-- Analytics & Reports -->
-      {% if can_view_reports %}
+      {% if can_view_reports and available_workspaces|length <= 1 or can_view_reports and request.user.is_superuser or can_view_reports and user_profile.role == 'ADMIN' or can_view_reports and active_workspace == 'boarding' %}
       <a href="{% url 'core:reports' %}"
          {% if current_url_name in 'reports reports_print report_export scheduled_report_emails boarding_kpi boarding_kpi_export boarding_demographics sms_usage sms_opt_out config_audit' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all relative {% if current_url_name in 'reports reports_print report_export scheduled_report_emails boarding_kpi boarding_kpi_export boarding_demographics sms_usage sms_opt_out config_audit' %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
@@ -665,7 +742,39 @@
 
       <!-- Action Buttons & Controls (Header Right) -->
       <div class="flex items-center gap-1 sm:gap-2.5 ml-auto shrink-0">
-        
+
+        {% if available_workspaces|length > 1 %}
+        <div class="hidden lg:flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/90 p-1 dark:border-slate-700 dark:bg-slate-800/80" role="group" aria-label="Switch active role workspace">
+          {% for ws in available_workspaces %}
+          <form method="post" action="{% url 'core:switch_workspace' %}" class="m-0">
+            {% csrf_token %}
+            <input type="hidden" name="workspace" value="{{ ws.key }}">
+            <button type="submit" class="rounded-lg px-2.5 py-1 text-[11px] font-semibold transition cursor-pointer {% if ws.key == active_workspace %}bg-[#0f172a] text-white shadow-xs dark:bg-sky-600{% else %}text-slate-600 hover:bg-white hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-700/70 dark:hover:text-white{% endif %}">{{ ws.label }}</button>
+          </form>
+          {% endfor %}
+        </div>
+        <div class="relative lg:hidden" x-data="{ roleSwitcherOpen: false }" @click.outside="roleSwitcherOpen = false" @keydown.escape.window="roleSwitcherOpen = false">
+          <button type="button" @click="roleSwitcherOpen = !roleSwitcherOpen" :aria-expanded="roleSwitcherOpen" class="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-100 px-2.5 py-1.5 text-[11px] font-semibold text-slate-800 hover:bg-slate-200 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 transition cursor-pointer">
+            <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span>
+            <span class="max-w-28 truncate">{{ active_workspace_label }}</span>
+            <svg class="h-3 w-3 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>
+          </button>
+          <div x-show="roleSwitcherOpen" x-cloak class="absolute right-0 mt-1.5 w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl z-50 space-y-1 dark:border-slate-700 dark:bg-[#131b2e]">
+            <div class="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">Switch Role</div>
+            {% for ws in available_workspaces %}
+            <form method="post" action="{% url 'core:switch_workspace' %}" class="m-0">
+              {% csrf_token %}
+              <input type="hidden" name="workspace" value="{{ ws.key }}">
+              <button type="submit" class="w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer {% if ws.key == active_workspace %}bg-slate-900 text-white dark:bg-sky-600{% else %}text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800{% endif %}">
+                <span>{{ ws.label }}</span>
+                {% if ws.key == active_workspace %}<span class="text-[10px] text-emerald-300">Active</span>{% endif %}
+              </button>
+            </form>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+
         <!-- Refresh Button -->
         <button type="button" 
                 @click="window.location.reload()" 

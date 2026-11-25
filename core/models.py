@@ -821,14 +821,27 @@ class StaffRole(models.TextChoices):
 
     UNASSIGNED = "UNASSIGNED", "Unassigned"
     ADMIN = "ADMIN", "System Administrator"
-    ACADEMIC_HEAD = "ACADEMIC_HEAD", "Academic Head"
+    ACADEMIC_HEAD = "ACADEMIC_HEAD", "Assistant Headmaster (Academics)"
     HOD = "HOD", "Head of Department"
+    FORM_MASTER = "FORM_MASTER", "Form Master"
     TEACHER = "TEACHER", "Teacher"
     SENIOR_HOUSEMASTER = "SENIOR_HOUSEMASTER", "Senior Housemaster"
     HOUSEMASTER = "HOUSEMASTER", "Housemaster / Housemistress"
     HOUSE_TUTOR = "HOUSE_TUTOR", "House Tutor"
     GATE_OFFICER = "GATE_OFFICER", "Security / Gate Officer"
     MEDICAL = "MEDICAL", "Medical / Infirmary Lead"
+    COUNSELLOR = "COUNSELLOR", "School Counsellor"
+
+
+_NON_TEACHING_ROLE_VALUES = frozenset(
+    {
+        StaffRole.UNASSIGNED,
+        StaffRole.ADMIN,
+        StaffRole.GATE_OFFICER,
+        StaffRole.MEDICAL,
+        StaffRole.COUNSELLOR,
+    }
+)
 
 
 class UserProfile(BaseModel):
@@ -847,7 +860,11 @@ class UserProfile(BaseModel):
         max_length=30,
         choices=StaffRole.choices,
         default=StaffRole.UNASSIGNED,
-        help_text="Institutional operational role governing permissions.",
+        help_text="Primary institutional operational role governing permissions.",
+    )
+    is_teacher = models.BooleanField(
+        default=False,
+        help_text="Whether this staff member is also an active classroom/subject teacher.",
     )
     department = models.ForeignKey(
         "Department",
@@ -887,6 +904,15 @@ class UserProfile(BaseModel):
             cached_user._state.fields_cache.pop("profile", None)
 
     def save(self, *args, **kwargs):
+        if self.role == StaffRole.TEACHER:
+            self.is_teacher = True
+        elif self.role in _NON_TEACHING_ROLE_VALUES:
+            self.is_teacher = False
+        if kwargs.get("update_fields") is not None:
+            fields_to_update = set(kwargs["update_fields"])
+            if "role" in fields_to_update:
+                fields_to_update.add("is_teacher")
+            kwargs["update_fields"] = list(fields_to_update)
         super().save(*args, **kwargs)
         self._clear_user_cache()
 
@@ -897,48 +923,149 @@ class UserProfile(BaseModel):
     def __str__(self):
         return f"{self.user.get_full_name() or self.user.username} ({self.get_role_display()})"
 
-    @property
-    def is_admin(self) -> bool:
-        return self.user.is_superuser or self.role == StaffRole.ADMIN
+    def _compute_roles(
+        self,
+        *,
+        include_hod: bool = True,
+        include_house: bool = True,
+        include_form_master: bool = False,
+    ) -> set:
+        roles = {self.role} if self.role else set()
+        if (
+            self.role not in _NON_TEACHING_ROLE_VALUES
+            and (self.is_teacher or self.role == StaffRole.TEACHER)
+        ):
+            roles.add(StaffRole.TEACHER)
+        if (
+            include_hod
+            and self.pk
+            and self.role not in _NON_TEACHING_ROLE_VALUES
+            and hasattr(self, "headed_departments")
+        ):
+            cache_dict = getattr(self, "_prefetched_objects_cache", None) or {}
+            if "headed_departments" in cache_dict:
+                if cache_dict["headed_departments"]:
+                    roles.add(StaffRole.HOD)
+            elif self.headed_departments.exists():
+                roles.add(StaffRole.HOD)
+        if include_form_master and self.pk and self.role not in _NON_TEACHING_ROLE_VALUES:
+            cache_dict = getattr(self, "_prefetched_objects_cache", None) or {}
+            has_managed = (
+                bool(cache_dict["managed_classes"])
+                if "managed_classes" in cache_dict
+                else self.managed_classes.exists()
+            )
+            if has_managed or self.form_master_assignments.filter(is_active=True).exists():
+                roles.add(StaffRole.FORM_MASTER)
+        if include_house:
+            housemaster = getattr(self.user, "housemaster", None)
+            if housemaster is not None:
+                if housemaster.is_senior_housemaster:
+                    roles.add(StaffRole.SENIOR_HOUSEMASTER)
+                elif StaffRole.HOUSE_TUTOR in roles:
+                    roles.add(StaffRole.HOUSE_TUTOR)
+                else:
+                    roles.add(StaffRole.HOUSEMASTER)
+        return roles
 
     @property
-    def is_senior_housemaster(self) -> bool:
-        return self.role == StaffRole.SENIOR_HOUSEMASTER or (
-            hasattr(self.user, "housemaster")
-            and self.user.housemaster
-            and self.user.housemaster.is_senior_housemaster
+    def effective_roles(self) -> set:
+        return self._compute_roles(
+            include_hod=True, include_house=True, include_form_master=True
+        )
+
+    def has_role(self, *target_roles) -> bool:
+        if not target_roles:
+            return False
+        target_set = set(target_roles)
+        include_hod = StaffRole.HOD in target_set
+        include_form_master = StaffRole.FORM_MASTER in target_set
+        include_house = bool(
+            target_set
+            & {
+                StaffRole.SENIOR_HOUSEMASTER,
+                StaffRole.HOUSEMASTER,
+                StaffRole.HOUSE_TUTOR,
+            }
+        )
+        return bool(
+            self._compute_roles(
+                include_hod=include_hod,
+                include_house=include_house,
+                include_form_master=include_form_master,
+            )
+            & target_set
         )
 
     @property
+    def additional_role_labels(self) -> list:
+        if (
+            self.is_teacher
+            and self.role != StaffRole.TEACHER
+            and self.role not in _NON_TEACHING_ROLE_VALUES
+        ):
+            return ["Teacher"]
+        return []
+
+    @property
+    def secondary_role_labels(self) -> list:
+        return self.additional_role_labels
+
+    @property
+    def is_admin(self) -> bool:
+        return self.user.is_superuser or self.has_role(StaffRole.ADMIN)
+
+    @property
+    def is_senior_housemaster(self) -> bool:
+        return self.has_role(StaffRole.SENIOR_HOUSEMASTER)
+
+    @property
     def is_housemaster(self) -> bool:
-        return self.role in (
-            StaffRole.HOUSEMASTER,
-            StaffRole.SENIOR_HOUSEMASTER,
-        ) or hasattr(self.user, "housemaster")
+        return self.has_role(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER)
 
     @property
     def is_gate_officer(self) -> bool:
-        return self.role == StaffRole.GATE_OFFICER or self.is_admin
+        return self.has_role(StaffRole.GATE_OFFICER) or self.is_admin
 
     @property
     def is_medical(self) -> bool:
-        return self.role == StaffRole.MEDICAL
+        return self.has_role(StaffRole.MEDICAL)
 
     @property
     def is_academic_head(self) -> bool:
-        return self.is_admin or self.role == StaffRole.ACADEMIC_HEAD
+        return self.role == StaffRole.ACADEMIC_HEAD
 
     @property
     def is_hod(self) -> bool:
-        if self.role == StaffRole.HOD:
-            return True
-        if self.pk and hasattr(self, "headed_departments"):
-            return self.headed_departments.exists()
-        return False
+        return StaffRole.HOD in self._compute_roles(include_hod=True, include_house=False)
 
     @property
     def can_oversee_teaching_learning(self) -> bool:
-        return self.is_admin or self.role == StaffRole.ACADEMIC_HEAD
+        return self.is_admin or self.is_academic_head
+
+    @property
+    def is_counsellor(self) -> bool:
+        return self.role == StaffRole.COUNSELLOR
+
+    @property
+    def is_teaching_staff(self) -> bool:
+        if self.role in _NON_TEACHING_ROLE_VALUES:
+            return False
+        return bool(self.role == StaffRole.TEACHER or self.is_teacher)
+
+    @property
+    def is_form_master(self) -> bool:
+        if self.role == StaffRole.FORM_MASTER:
+            return True
+        if self.role in _NON_TEACHING_ROLE_VALUES or not self.pk:
+            return False
+        cache_dict = getattr(self, "_prefetched_objects_cache", None) or {}
+        if "managed_classes" in cache_dict and cache_dict["managed_classes"]:
+            return True
+        return (
+            self.form_master_assignments.filter(is_active=True).exists()
+            or self.managed_classes.exists()
+        )
 
     def can_approve_exeat(self, exeat) -> bool:
         """
@@ -954,11 +1081,11 @@ class UserProfile(BaseModel):
             return True
         if self.role == StaffRole.MEDICAL:
             return exeat.exeat_type == Exeat.ExeatType.MEDICAL
-        if hasattr(self.user, "housemaster") and self.user.housemaster:
-            hm = self.user.housemaster
-            if hm.is_senior_housemaster:
+        housemaster = getattr(self.user, "housemaster", None)
+        if housemaster is not None:
+            if housemaster.is_senior_housemaster:
                 return True
-            if hm.house and exeat.student and exeat.student.house_id == hm.house_id:
+            if housemaster.house and exeat.student and exeat.student.house_id == housemaster.house_id:
                 return True
         return False
 
@@ -970,10 +1097,10 @@ class UserProfile(BaseModel):
         if (
             self.is_admin
             or self.is_senior_housemaster
-            or self.role == StaffRole.HOUSE_TUTOR
+            or self.has_role(StaffRole.HOUSE_TUTOR, StaffRole.HOUSEMASTER)
         ):
             return True
-        if hasattr(self.user, "housemaster"):
+        if getattr(self.user, "housemaster", None) is not None:
             return True
         return False
 
@@ -1134,6 +1261,32 @@ class ClassGroup(BaseModel):
         cleaned = (self.name or "").strip()
         if cleaned and cleaned[0] in {"1", "2", "3"}:
             return int(cleaned[0])
+        return None
+
+    @property
+    def division_number(self):
+        """Extract the numeric stream/division suffix (e.g., 3 from '1A3', None from '2AS')."""
+        cleaned = (self.name or "").strip()
+        if not cleaned or cleaned[0] not in {"1", "2", "3"}:
+            return None
+        remainder = cleaned[1:].strip()
+        prog_code = (
+            (self.programme.code or "").strip()
+            if self.programme_id and self.programme
+            else ""
+        )
+        if prog_code and remainder.lower().startswith(prog_code.lower()):
+            suffix = remainder[len(prog_code):].strip()
+            if suffix.isdigit() and int(suffix) >= 1:
+                return int(suffix)
+            return None
+        idx = len(remainder)
+        while idx > 0 and remainder[idx - 1].isdigit():
+            idx -= 1
+        if 0 < idx < len(remainder):
+            val = int(remainder[idx:])
+            if val >= 1:
+                return val
         return None
 
     @property
@@ -3235,6 +3388,7 @@ class StaffNotification(BaseModel):
         SYSTEM_ALERT = "system_alert", "System alert"
         TEACHING_ASSIGNMENT = "teaching_assignment", "Teaching assignment"
         FORM_MASTER_ASSIGNMENT = "form_master_assignment", "Form master assignment"
+        ASSESSMENT_REMINDER = "assessment_reminder", "Assessment reminder"
         GENERAL = "general", "General"
 
     user = models.ForeignKey(
@@ -7230,4 +7384,232 @@ class TotalAssessment(BaseModel):
 
     def __str__(self):
         return f"{self.student.full_name} - {self.assessment.subject.display_label}: {self.total_score}% ({self.grade})"
+
+
+class TeacherAttendance(BaseModel):
+    """Daily or scheduled-period teacher attendance record tracked by HODs and the Academic Head."""
+
+    class Status(models.TextChoices):
+        PRESENT = "Present", "Present"
+        LATE = "Late", "Late"
+        ABSENT = "Absent", "Absent"
+        OFFICIAL_DUTY = "OfficialDuty", "On Official Duty / Excused"
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="teacher_attendances",
+    )
+    academic_term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="teacher_attendances",
+    )
+    teacher = models.ForeignKey(
+        UserProfile,
+        on_delete=models.CASCADE,
+        related_name="teacher_attendances",
+    )
+    department = models.ForeignKey(
+        Department,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="teacher_attendances",
+    )
+    schedule = models.ForeignKey(
+        Schedule,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="teacher_attendances",
+    )
+    date = models.DateField(default=timezone.localdate)
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PRESENT,
+    )
+    check_in_time = models.TimeField(null=True, blank=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="recorded_teacher_attendances",
+    )
+    remarks = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["-date", "teacher__user__first_name", "teacher__user__username"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["teacher", "date"],
+                condition=models.Q(schedule__isnull=True),
+                name="unique_daily_teacher_attendance",
+            ),
+            models.UniqueConstraint(
+                fields=["teacher", "date", "schedule"],
+                condition=models.Q(schedule__isnull=False),
+                name="unique_schedule_teacher_attendance",
+            ),
+        ]
+        verbose_name = "Teacher Attendance"
+        verbose_name_plural = "Teacher Attendances"
+
+    def __str__(self):
+        return f"{self.teacher} — {self.get_status_display()} ({self.date})"
+
+
+class ClassAttendance(BaseModel):
+    """Form Master daily classroom attendance register for a ClassGroup."""
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="class_attendances",
+    )
+    academic_term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="class_attendances",
+    )
+    class_group = models.ForeignKey(
+        ClassGroup,
+        on_delete=models.CASCADE,
+        related_name="class_attendances",
+    )
+    date = models.DateField(default=timezone.localdate)
+    marked_by = models.ForeignKey(
+        UserProfile,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="marked_class_attendances",
+    )
+    notes = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["-date", "class_group__name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["class_group", "date"],
+                name="unique_class_attendance_per_day",
+            )
+        ]
+        verbose_name = "Class Attendance Session"
+        verbose_name_plural = "Class Attendance Sessions"
+
+    def __str__(self):
+        return f"{self.class_group.name} Class Register ({self.date})"
+
+
+class ClassAttendanceRecord(BaseModel):
+    """Per-student daily classroom attendance mark recorded by a Form Master."""
+
+    class Status(models.TextChoices):
+        PRESENT = "Present", "Present"
+        ABSENT = "Absent", "Absent"
+        LATE = "Late", "Late"
+        EXCUSED = "Excused", "Excused"
+        ON_EXEAT = "OnExeat", "On Exeat"
+        INFIRMARY = "Infirmary", "Infirmary / Sick Bay"
+
+    attendance = models.ForeignKey(
+        ClassAttendance,
+        on_delete=models.CASCADE,
+        related_name="records",
+    )
+    student = models.ForeignKey(
+        Student,
+        on_delete=models.CASCADE,
+        related_name="class_attendance_records",
+    )
+    status = models.CharField(
+        max_length=15,
+        choices=Status.choices,
+        default=Status.PRESENT,
+    )
+    remarks = models.CharField(max_length=200, blank=True)
+
+    class Meta:
+        ordering = ["student__full_name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["attendance", "student"],
+                name="unique_student_per_class_attendance",
+            )
+        ]
+        verbose_name = "Class Attendance Record"
+        verbose_name_plural = "Class Attendance Records"
+
+    def __str__(self):
+        return f"{self.student.full_name}: {self.status} ({self.attendance.date})"
+
+
+class AssessmentReminder(BaseModel):
+    """Assessment or mark-entry reminder created by a Teacher, HOD, or Academic Head."""
+
+    academic_year = models.ForeignKey(
+        AcademicYear,
+        on_delete=models.CASCADE,
+        related_name="assessment_reminders",
+    )
+    academic_term = models.ForeignKey(
+        AcademicTerm,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="assessment_reminders",
+    )
+    teacher = models.ForeignKey(
+        UserProfile,
+        on_delete=models.CASCADE,
+        related_name="assessment_reminders",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_assessment_reminders",
+    )
+    class_group = models.ForeignKey(
+        ClassGroup,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="assessment_reminders",
+    )
+    subject = models.ForeignKey(
+        Subject,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="assessment_reminders",
+    )
+    title = models.CharField(max_length=140)
+    due_date = models.DateField()
+    notes = models.CharField(max_length=255, blank=True)
+    is_completed = models.BooleanField(default=False)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["is_completed", "due_date", "-created_at"]
+        verbose_name = "Assessment Reminder"
+        verbose_name_plural = "Assessment Reminders"
+
+    @property
+    def is_overdue(self) -> bool:
+        return (not self.is_completed) and bool(
+            self.due_date and self.due_date < timezone.localdate()
+        )
+
+    def __str__(self):
+        return f"{self.title} ({self.teacher} · due {self.due_date})"
+
 

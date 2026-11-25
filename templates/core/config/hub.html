@@ -313,19 +313,35 @@
     </section>
 
     <section id="configuration-panel-people" role="tabpanel" aria-labelledby="configuration-tab-people" tabindex="0" hidden class="hidden mt-6">
-      <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4">
-          <div><h2 class="text-sm font-bold text-slate-800">Staff Accounts</h2><p class="text-xs text-slate-500">Create and assign school roles</p></div>
-          <button type="button" data-open-config-modal="staff" aria-label="Add staff member" title="Add staff member" class="inline-flex w-9 h-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button>
-        </div>
-        <div class="divide-y divide-slate-100">
-          {% for staff in staff_accounts %}
-            <div class="flex items-center justify-between gap-3 px-5 py-3 text-sm">
-              <div><span class="font-semibold">{{ staff.get_full_name|default:staff.username }}</span></div>
-              <div class="flex shrink-0 items-center gap-2">
-                <span class="rounded-full bg-slate-100 px-2 py-1 text-xs text-slate-700">{{ staff.profile.get_role_display|default:"Unassigned" }}</span>
-                <span class="rounded-full bg-sky-50 px-2 py-1 text-xs text-sky-700">
-                  {% if staff.profile.is_admin or staff.profile.is_senior_housemaster %}All dormitories{% else %}{% for dormitory in staff.profile.roll_call_dormitories.all %}{% if not forloop.first %}, {% endif %}{{ dormitory.house.name }} — {{ dormitory.name }}{% empty %}No dormitory assigned{% endfor %}{% endif %}
+      <div class="grid gap-6 lg:grid-cols-3">
+        <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm lg:col-span-2">
+          <div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4">
+            <div><h2 class="text-sm font-bold text-slate-800">Staff Accounts</h2><p class="text-xs text-slate-500">Create and assign school roles</p></div>
+            <button type="button" data-open-config-modal="staff" aria-label="Add staff member" title="Add staff member" class="inline-flex w-9 h-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button>
+          </div>
+          <div class="divide-y divide-slate-100">
+            {% for staff in staff_accounts %}
+              <div class="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
+                <div class="min-w-0">
+                  <span class="font-semibold text-slate-900">{{ staff.get_full_name|default:staff.username }}</span>
+                  <span class="ml-1.5 text-xs text-slate-400">@{{ staff.username }}</span>
+                </div>
+              <div class="flex flex-wrap shrink-0 items-center gap-1.5">
+                <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">{{ staff.profile.get_role_display|default:"Unassigned" }}</span>
+                {% for sr_label in staff.profile.additional_role_labels %}
+                  <span class="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">+ {{ sr_label }}</span>
+                {% endfor %}
+                {% if staff.profile.department %}
+                  <span class="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700">{{ staff.profile.department.code }}</span>
+                {% endif %}
+                {% for hd in staff.profile.headed_departments.all %}
+                  <span class="rounded-full bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">HOD: {{ hd.code }}</span>
+                {% endfor %}
+                {% for mc in staff.profile.managed_classes.all %}
+                  <span class="rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-700">FM: {{ mc.name }}</span>
+                {% endfor %}
+                <span class="rounded-full bg-sky-50 px-2 py-0.5 text-xs text-sky-700">
+                  {% if staff.profile.is_admin or staff.profile.is_senior_housemaster %}All dormitories{% else %}{% for dormitory in staff.profile.roll_call_dormitories.all %}{% if not forloop.first %}, {% endif %}{{ dormitory.name }}{% empty %}No dormitory assigned{% endfor %}{% endif %}
                 </span>
                 <form method="post" action="{% url 'core:send_staff_password_reset' staff.pk %}" class="inline-block" onsubmit="return confirm('Send a secure password reset email to {{ staff.email|default:staff.username }}?');">
                   {% csrf_token %}
@@ -349,6 +365,10 @@
                         data-phone_number="{{ staff.profile.phone_number }}"
                         data-whatsapp_opt_in="{{ staff.profile.whatsapp_opt_in|yesno:'true,false' }}"
                         data-role="{{ staff.profile.role }}"
+                        data-is_teacher="{{ staff.profile.is_teacher|yesno:'true,false' }}"
+                        data-department="{{ staff.profile.department_id|default:'' }}"
+                        data-headed_departments="{% for hd in staff.profile.headed_departments.all %}{% if not forloop.first %},{% endif %}{{ hd.pk }}{% endfor %}"
+                        data-form_master_classes="{% for mc in staff.profile.managed_classes.all %}{% if not forloop.first %},{% endif %}{{ mc.pk }}{% endfor %}"
                         data-house="{% if staff.housemaster and staff.housemaster.house_id %}{{ staff.housemaster.house_id }}{% elif staff.profile.roll_call_dormitories.first %}{{ staff.profile.roll_call_dormitories.first.house_id }}{% endif %}"
                         data-roll_call_dormitories="{% for dormitory in staff.profile.roll_call_dormitories.all %}{% if not forloop.first %},{% endif %}{{ dormitory.pk }}{% endfor %}"
                         data-is_active="{{ staff.is_active|yesno:'true,false' }}"
@@ -365,19 +385,26 @@
           {% endfor %}
         </div>
         {% include "core/partials/pagination_controls.html" with pagination_page=staff_accounts pagination_parameter="staff_page" only %}
-      </div>
-      <div class="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
-        <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
-          <h2 class="text-sm font-bold text-slate-800">Staff Roles</h2>
-          <p class="mt-0.5 text-xs text-slate-500">A plain guide to the roles used in school operations.</p>
         </div>
-        <div class="grid gap-2 p-4 text-xs text-slate-600 sm:grid-cols-2">
-          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Administrator</strong><br>Manages school settings and staff access.</div>
-          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Housemaster / Housemistress</strong><br>Looks after a house and its students.</div>
-          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">House Tutor</strong><br>Supports students assigned to a house.</div>
-          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Senior Housemaster / Housemistress</strong><br>Oversees house leaders and escalated issues.</div>
-          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Medical Lead</strong><br>Handles medical records and student care.</div>
-          <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Gate Officer</strong><br>Records student entry and departure.</div>
+        <div class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+          <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
+            <h2 class="text-sm font-bold text-slate-800">Staff Roles</h2>
+            <p class="mt-0.5 text-xs text-slate-500">A plain guide to the roles used in school operations.</p>
+          </div>
+          <div class="grid grid-cols-1 gap-2 p-4 text-xs text-slate-600">
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Unassigned</strong><br>No primary school role has been assigned.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">System Administrator</strong><br>Manages school settings and staff access.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Assistant Headmaster (Academics)</strong><br>Oversees academic programmes, timetable generation, and Form Master assignments.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Head of Department</strong><br>Leads an academic department and allocates subjects to teachers.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Form Master</strong><br>Marks daily class attendance and manages class conduct (classes assigned now or later).</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Teacher</strong><br>Teaches assigned classes, marks lesson attendance, and records SBA/exam scores.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Senior Housemaster</strong><br>Oversees house leaders and escalated boarding matters.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Housemaster / Housemistress</strong><br>Looks after a house and its students.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">House Tutor</strong><br>Supports students assigned to a house or dormitory.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Security / Gate Officer</strong><br>Records and monitors student entry and departure.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Medical / Infirmary Lead</strong><br>Coordinates student health and infirmary care.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">School Counsellor</strong><br>Supports student wellbeing through counselling.</div>
+          </div>
         </div>
       </div>
       <div class="mt-6 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
@@ -692,7 +719,7 @@
     </section>
   </div>
 
-  <dialog id="config-modal-year" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-year" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'year' %}" class="space-y-0">
       {% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
@@ -703,7 +730,7 @@
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save year</span></button></div>
     </form>
   </dialog>
-  <dialog id="config-modal-period" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-period" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'period' %}" class="space-y-0">{% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div><h2 class="text-base font-bold text-white tracking-tight">Add calendar period</h2></div>
@@ -713,7 +740,7 @@
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save period</span></button></div>
     </form>
   </dialog>
-  <dialog id="config-modal-house" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-house" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'house' %}" class="space-y-0">{% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div><h2 class="text-base font-bold text-white tracking-tight">Add house</h2></div>
@@ -723,7 +750,7 @@
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save house</span></button></div>
     </form>
   </dialog>
-  <dialog id="config-modal-dormitory" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-dormitory" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'dormitory' %}" class="space-y-0">{% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div><h2 class="text-base font-bold text-white tracking-tight">Add dormitory</h2></div>
@@ -733,7 +760,7 @@
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save dormitory</span></button></div>
     </form>
   </dialog>
-  <dialog id="config-modal-room" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-room" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'room' %}" class="space-y-0">{% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div><h2 class="text-base font-bold text-white tracking-tight">Add room</h2></div>
@@ -743,7 +770,7 @@
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save room</span></button></div>
     </form>
   </dialog>
-  <dialog id="config-modal-programme" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-programme" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'programme' %}" class="space-y-0">{% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div><h2 class="text-base font-bold text-white tracking-tight">Add programme</h2></div>
@@ -753,123 +780,186 @@
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save programme</span></button></div>
     </form>
   </dialog>
-  <dialog id="config-modal-classgroup" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-classgroup" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'classgroup' %}" class="space-y-0">{% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
-        <div><h2 class="text-base font-bold text-white tracking-tight">Add class group</h2></div>
+        <div>
+          <h2 class="text-base font-bold text-white tracking-tight">Add class group</h2>
+          <p class="mt-0.5 text-[11px] text-slate-400">Name follows {form}{programme_code}{division} (e.g., 1A3 or 2AS).</p>
+        </div>
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
-      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_classgroup_form.as_p }}</div>
+      <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">
+        {{ config_classgroup_form.as_p }}
+        <div class="flex items-center justify-between rounded-xl border border-slate-700/80 bg-[#0f172a]/70 px-3.5 py-2.5">
+          <span class="text-[11px] font-semibold text-slate-400">Generated Class Name</span>
+          <span id="config-classgroup-preview" class="font-mono text-sm font-bold text-sky-400">—</span>
+        </div>
+      </div>
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save class group</span></button></div>
     </form>
   </dialog>
   {{ houses_with_dormitories|json_script:"houses-dormitories-data" }}
-  <dialog id="config-modal-staff" class="w-full max-w-2xl rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
-    <form method="post" action="{% url 'core:configuration_entity_create' 'staff' %}" class="space-y-0" id="staff-config-form">{% csrf_token %}
+  <dialog id="config-modal-staff" class="w-[calc(100%-2rem)] max-w-2xl rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+    <form method="post" action="{% url 'core:configuration_entity_create' 'staff' %}" class="space-y-0" id="staff-config-form">
+      {% csrf_token %}
+      <input type="hidden" name="academic_duties_submitted" value="1">
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div>
           <h2 class="text-base font-bold text-white tracking-tight" id="staff-modal-title">Add staff member</h2>
-          <p class="text-xs text-slate-400 mt-0.5">Manage identity, institutional role, and house supervision</p>
+          <p class="text-xs text-slate-400 mt-0.5">Select the staff member's official role and indicate whether they also teach in the classroom</p>
         </div>
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
 
-      <div class="max-h-[75vh] overflow-y-auto px-6 py-5 space-y-4 text-xs text-slate-300">
+      <div class="max-h-[75vh] overflow-y-auto px-6 py-5 flex flex-col gap-5 text-xs text-slate-300">
         <!-- Section: Name & Login -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label for="staff-field-first_name" class="block text-xs font-semibold text-slate-300 mb-1">First name <span class="text-rose-400">*</span></label>
+            <label for="staff-field-first_name" class="block text-xs font-semibold text-slate-300 mb-1.5">First name <span class="text-rose-400">*</span></label>
             <input type="text" name="first_name" id="staff-field-first_name" required placeholder="e.g. Kofi" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
           </div>
           <div>
-            <label for="staff-field-last_name" class="block text-xs font-semibold text-slate-300 mb-1">Last name <span class="text-rose-400">*</span></label>
+            <label for="staff-field-last_name" class="block text-xs font-semibold text-slate-300 mb-1.5">Last name <span class="text-rose-400">*</span></label>
             <input type="text" name="last_name" id="staff-field-last_name" required placeholder="e.g. Appiah" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label for="staff-field-username" class="block text-xs font-semibold text-slate-300 mb-1">Login username <span class="text-rose-400">*</span></label>
+            <label for="staff-field-username" class="block text-xs font-semibold text-slate-300 mb-1.5">Login username <span class="text-rose-400">*</span></label>
             <input type="text" name="username" id="staff-field-username" required placeholder="e.g. kappiah" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
           </div>
           <div>
-            <label for="staff-field-email" class="block text-xs font-semibold text-slate-300 mb-1">Email address</label>
+            <label for="staff-field-email" class="block text-xs font-semibold text-slate-300 mb-1.5">Email address</label>
             <input type="email" name="email" id="staff-field-email" placeholder="e.g. kappiah@school.edu.gh" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
-            <span class="text-[10px] text-slate-400 mt-0.5 block">Used for sending password reset links</span>
+            <span class="text-[10px] text-slate-400 mt-1 block">Used for sending password reset links</span>
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
-            <label for="staff-field-phone_number" class="block text-xs font-semibold text-slate-300 mb-1">Phone number</label>
+            <label for="staff-field-phone_number" class="block text-xs font-semibold text-slate-300 mb-1.5">Phone number</label>
             <input type="text" name="phone_number" id="staff-field-phone_number" placeholder="e.g. +233201234567" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
-            <label for="staff-field-whatsapp_opt_in" class="mt-2 flex items-start gap-2 text-[11px] text-slate-300">
+            <label for="staff-field-whatsapp_opt_in" class="mt-2.5 flex items-start gap-2 text-[11px] text-slate-300">
               <input type="checkbox" name="whatsapp_opt_in" id="staff-field-whatsapp_opt_in" class="mt-0.5 h-4 w-4 rounded border-slate-600 text-emerald-600">
               <span>Staff member explicitly agreed to receive school WhatsApp notifications at this number. Changing the number resets consent.</span>
             </label>
           </div>
           <div>
-            <label for="staff-field-role" class="block text-xs font-semibold text-slate-300 mb-1">School role <span class="text-rose-400">*</span></label>
+            <label for="staff-field-role" class="block text-xs font-semibold text-slate-300 mb-1.5">Official school role <span class="text-rose-400">*</span></label>
             <select name="role" id="staff-field-role" required class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
               {% for val, label in config_staff_form.fields.role.choices %}
                 <option value="{{ val }}" class="bg-slate-900 text-white">{{ label }}</option>
               {% endfor %}
             </select>
+            <span class="text-[10px] text-slate-400 mt-1 block">Choose one primary official position</span>
           </div>
         </div>
 
-        <!-- Section: House & Dormitory Supervision (Dynamic) -->
-        <div id="staff-house-dorm-section" class="rounded-xl border border-slate-700/60 bg-[#0b1120]/70 p-4 space-y-3.5">
-          <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-            <div>
-              <span class="text-[10px] font-bold text-sky-400 uppercase tracking-wider">House & Dormitory Assignment</span>
-              <p class="text-[11px] text-slate-400 mt-0.5">Mandate which house and dormitories this staff member supervises</p>
+        <!-- Section: Single Teacher Toggle + Conditional Role Duties -->
+        <div id="staff-academic-duties-section" class="rounded-xl border border-slate-700/60 bg-[#0b1120]/70 p-4 flex flex-col gap-4">
+          <div id="staff-is-teacher-container">
+            <label for="staff-field-is_teacher" class="flex items-start gap-3 p-3 rounded-xl bg-[#0f172a]/80 border border-slate-700/70 hover:border-sky-500/60 cursor-pointer transition">
+              <input type="checkbox" name="is_teacher" id="staff-field-is_teacher" value="true" class="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-800 text-sky-500 focus:ring-sky-500">
+              <span class="flex-1">
+                <span class="block text-xs font-semibold text-white">Also a Classroom / Subject Teacher</span>
+                <span id="staff-is-teacher-help" class="block text-[11px] text-slate-400 mt-0.5">Tick only if this officer also teaches classroom subjects (unlocks Teaching Hub, lesson attendance, SBA grading, and role switching).</span>
+              </span>
+            </label>
+          </div>
+
+          <div id="staff-department-container">
+            <label for="staff-field-department" class="block text-xs font-semibold text-slate-300 mb-1.5">Primary Academic Department</label>
+            <select name="department" id="staff-field-department" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
+              <option value="">No department selected...</option>
+              {% for dept in departments %}
+                <option value="{{ dept.pk }}" class="bg-slate-900 text-white">{{ dept.name }} ({{ dept.code }})</option>
+              {% endfor %}
+            </select>
+            <p class="text-[11px] text-slate-400 mt-1.5">Used to place teaching staff and HODs into their academic department.</p>
+          </div>
+
+          <div id="staff-headed-depts-container" class="hidden flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <label class="block text-xs font-semibold text-slate-300">Head of Department (HOD) Assignment</label>
+              <span class="text-[10px] text-slate-400">Select department(s) to head</span>
             </div>
-            <span id="staff-house-badge" class="rounded-full bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-300">House staff</span>
+            <div id="staff-headed-depts-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 rounded-xl border border-slate-800 bg-[#0f172a]/40">
+              {% for dept in departments %}
+              <label class="flex items-center gap-2 p-2 rounded-lg bg-[#0f172a]/80 border border-slate-700/60 hover:border-slate-500 cursor-pointer text-xs transition">
+                <input type="checkbox" name="headed_departments" value="{{ dept.pk }}" class="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-amber-500 focus:ring-amber-500">
+                <span class="text-white font-medium flex-1 truncate">{{ dept.name }} ({{ dept.code }})</span>
+              </label>
+              {% empty %}
+              <span class="text-[11px] text-slate-400 px-2 py-1">No academic departments created yet.</span>
+              {% endfor %}
+            </div>
           </div>
 
-          <!-- Non-House Role Notification -->
-          <div id="staff-non-house-notice" class="hidden p-3 rounded-lg bg-slate-800/40 border border-slate-700/40 text-slate-400 text-xs flex items-start gap-2">
-            <svg class="w-4 h-4 text-sky-400 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-            <span id="staff-non-house-text">This role does not require dormitory roll-call assignment.</span>
+          <div id="staff-form-master-container" class="hidden flex flex-col gap-2">
+            <div class="flex items-center justify-between">
+              <label class="block text-xs font-semibold text-slate-300">Form Master Class(es) (Optional)</label>
+              <span class="text-[10px] text-slate-400">{% if active_academic_year %}{{ active_academic_year.name }}{% else %}Current year{% endif %}</span>
+            </div>
+            <div id="staff-form-master-list" class="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-36 overflow-y-auto p-2 rounded-xl border border-slate-800 bg-[#0f172a]/40">
+              {% for cg in all_classgroups %}
+              <label class="flex items-center gap-2 p-2 rounded-lg bg-[#0f172a]/80 border border-slate-700/60 hover:border-slate-500 cursor-pointer text-xs transition">
+                <input type="checkbox" name="form_master_classes" value="{{ cg.pk }}" class="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-purple-500 focus:ring-purple-500">
+                <span class="text-white font-medium truncate">{{ cg.name }}</span>
+              </label>
+              {% empty %}
+              <span class="col-span-2 text-[11px] text-slate-400 px-2 py-1">No class groups created yet.</span>
+              {% endfor %}
+            </div>
+            <p class="text-[11px] text-slate-400">Optional — leave blank if the Assistant Headmaster (Academics) or Admin will assign class(es) later.</p>
+          </div>
+        </div>
+
+        <!-- Section: House & Dormitory Supervision (Boarding Roles Only) -->
+        <div id="staff-house-dorm-section" class="hidden rounded-xl border border-slate-700/60 bg-[#0b1120]/70 p-4 flex flex-col gap-4">
+          <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
+            <div>
+              <span class="text-[10px] font-bold text-sky-400 uppercase tracking-wider">House &amp; Dormitory Assignment</span>
+              <p class="text-[11px] text-slate-400 mt-0.5">Mandate which house and dormitories this boarding officer supervises</p>
+            </div>
+            <span id="staff-house-badge" class="rounded-full bg-slate-800/80 px-2 py-0.5 text-[10px] font-medium text-slate-300">Boarding role</span>
           </div>
 
-          <!-- House Selector -->
-          <div id="staff-house-picker-container" class="space-y-1">
-            <label for="staff-field-house" class="block text-xs font-semibold text-slate-300">Assigned House <span class="text-rose-400">*</span></label>
+          <div id="staff-house-picker-container">
+            <label for="staff-field-house" class="block text-xs font-semibold text-slate-300 mb-1.5">Assigned House <span class="text-rose-400">*</span></label>
             <select name="house" id="staff-field-house" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
               <option value="">Choose an assigned house...</option>
               {% for h in houses %}
                 <option value="{{ h.pk }}" class="bg-slate-900 text-white">{{ h.name }}</option>
               {% endfor %}
             </select>
-            <p class="text-[11px] text-slate-400">Selecting a house immediately loads its specific dormitories below.</p>
+            <p class="text-[11px] text-slate-400 mt-1.5">Selecting a house immediately loads its specific dormitories below.</p>
           </div>
 
-          <!-- Dormitory Checklist -->
-          <div id="staff-dorm-picker-container" class="space-y-2">
+          <div id="staff-dorm-picker-container" class="flex flex-col gap-2">
             <div class="flex items-center justify-between">
               <label class="block text-xs font-semibold text-slate-300">Mandated Dormitories <span class="text-rose-400">*</span></label>
               <span class="text-[10px] text-slate-400">Select one or more blocks</span>
             </div>
-            <div id="staff-dormitories-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2 min-h-[4rem] max-h-48 overflow-y-auto p-1.5 rounded-xl border border-slate-800 bg-[#0f172a]/40">
+            <div id="staff-dormitories-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2 min-h-[4rem] max-h-48 overflow-y-auto p-2 rounded-xl border border-slate-800 bg-[#0f172a]/40">
               <!-- Dynamically populated when house is selected -->
             </div>
             <p id="staff-dorm-empty-message" class="hidden text-[11px] text-amber-300 bg-amber-950/30 border border-amber-900/50 rounded-lg p-2">
-              No dormitories configured for this house yet. Please create dormitories in the Houses & Dorms tab first.
+              No dormitories configured for this house yet. Please create dormitories in the Houses &amp; Dorms tab first.
             </p>
           </div>
         </div>
 
         <!-- Section: Initial Password (Add Mode Only) -->
-        <div id="staff-password-section" class="space-y-1">
-          <label for="staff-field-password" class="block text-xs font-semibold text-slate-300">Starting password <span class="text-rose-400">*</span></label>
+        <div id="staff-password-section">
+          <label for="staff-field-password" class="block text-xs font-semibold text-slate-300 mb-1.5">Starting password <span class="text-rose-400">*</span></label>
           <input type="password" name="password" id="staff-field-password" placeholder="Create a starting password (min 8 characters)" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
-          <span class="text-[10px] text-slate-400 block mt-0.5">Staff can update their password after signing in, or receive a reset link anytime.</span>
+          <span class="text-[10px] text-slate-400 block mt-1">Staff can update their password after signing in, or receive a reset link anytime.</span>
         </div>
 
         <!-- Section: Active Status -->
-        <div class="pt-1">
+        <div>
           <label class="inline-flex items-center gap-2.5 cursor-pointer">
             <input type="checkbox" name="is_active" id="staff-field-is_active" value="true" checked class="h-4 w-4 rounded border-slate-700 bg-slate-800 text-sky-500 focus:ring-sky-500 focus:ring-offset-0">
             <span class="text-xs font-medium text-slate-200">Account is active and permitted to sign in</span>
@@ -897,7 +987,7 @@
       </div>
     </form>
   </dialog>
-  <dialog id="config-modal-disciplinary_code" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-disciplinary_code" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'disciplinary_code' %}" class="space-y-0">
       {% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
@@ -909,7 +999,7 @@
     </form>
   </dialog>
   {% if whatsapp_available %}
-  <dialog id="config-modal-whatsapp_help_topic" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-whatsapp_help_topic" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'whatsapp_help_topic' %}" class="space-y-0">
       {% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
@@ -924,7 +1014,7 @@
     </form>
   </dialog>
   {% endif %}
-  <dialog id="config-operational-modal" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-operational-modal" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:operational_settings' %}" class="space-y-0">
       {% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
@@ -941,7 +1031,7 @@
       </div>
     </form>
   </dialog>
-  <dialog id="config-capacity-modal" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-capacity-modal" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:dormitory_capacity_exceptions' %}" class="space-y-0">
       {% csrf_token %}
       <input type="hidden" name="next" value="{% url 'core:configuration' %}">
@@ -959,7 +1049,7 @@
       </div>
     </form>
   </dialog>
-  <dialog id="config-school-identity-modal" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-school-identity-modal" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:school_identity_settings' %}" enctype="multipart/form-data" class="space-y-0" onsubmit="return confirm('Save these school-wide identity and contact changes?');">
       {% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
@@ -976,7 +1066,7 @@
       </div>
     </form>
   </dialog>
-  <dialog id="config-modal-exeat_category" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-exeat_category" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'exeat_category' %}" class="space-y-0">{% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div><h2 class="text-base font-bold text-white tracking-tight">Add leave type</h2></div>
@@ -986,7 +1076,7 @@
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save category</span></button></div>
     </form>
   </dialog>
-  <dialog id="config-modal-gate_assignment" class="w-full max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-modal-gate_assignment" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'gate_assignment' %}" class="space-y-0">{% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div><h2 class="text-base font-bold text-white tracking-tight">Add gate duty</h2></div>
@@ -996,7 +1086,7 @@
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save assignment</span></button></div>
     </form>
   </dialog>
-  <dialog id="config-delete-modal" class="w-full max-w-md rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
+  <dialog id="config-delete-modal" data-modal-compact class="w-[calc(100%-2rem)] max-w-md rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form id="config-delete-form" method="post" action="" class="space-y-0">
       {% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
@@ -1021,20 +1111,51 @@
 {% block extra_scripts %}
 <script nonce="{{ request.csp_nonce }}">
   (() => {
-    // Staff modal logic & house-dormitory dependency
+    // Staff modal logic: single Teacher checkbox + single official role & conditional sections
     const housesData = JSON.parse(document.getElementById("houses-dormitories-data")?.textContent || "[]");
     const staffModal = document.getElementById("config-modal-staff");
     const roleSelect = document.getElementById("staff-field-role");
+    const isTeacherCheckbox = document.getElementById("staff-field-is_teacher");
+    const isTeacherContainer = document.getElementById("staff-is-teacher-container");
+    const isTeacherHelp = document.getElementById("staff-is-teacher-help");
+    const departmentSelect = document.getElementById("staff-field-department");
+    const departmentContainer = document.getElementById("staff-department-container");
     const houseSelect = document.getElementById("staff-field-house");
     const dormList = document.getElementById("staff-dormitories-list");
     const dormEmptyMsg = document.getElementById("staff-dorm-empty-message");
-    const nonHouseNotice = document.getElementById("staff-non-house-notice");
-    const nonHouseText = document.getElementById("staff-non-house-text");
-    const housePickerContainer = document.getElementById("staff-house-picker-container");
-    const dormPickerContainer = document.getElementById("staff-dorm-picker-container");
+    const houseDormSection = document.getElementById("staff-house-dorm-section");
     const passwordSection = document.getElementById("staff-password-section");
     const passwordInput = document.getElementById("staff-field-password");
     const sendResetBtn = document.getElementById("staff-modal-send-reset-btn");
+    const academicDutiesSection = document.getElementById("staff-academic-duties-section");
+    const headedDeptsContainer = document.getElementById("staff-headed-depts-container");
+    const formMasterContainer = document.getElementById("staff-form-master-container");
+    const headedDeptCheckboxes = Array.from(
+      staffModal ? staffModal.querySelectorAll("input[name='headed_departments']") : []
+    );
+    const formMasterCheckboxes = Array.from(
+      staffModal ? staffModal.querySelectorAll("input[name='form_master_classes']") : []
+    );
+
+    const NON_TEACHING_ROLES = new Set(["UNASSIGNED", "ADMIN", "GATE_OFFICER", "MEDICAL", "COUNSELLOR"]);
+    const BOARDING_HOUSE_ROLES = new Set(["SENIOR_HOUSEMASTER", "HOUSEMASTER", "HOUSE_TUTOR"]);
+
+    function toggleBlockVisible(el, visible, flexClass = false) {
+      if (!el) return;
+      el.classList.toggle("hidden", !visible);
+      if (flexClass) {
+        el.classList.toggle("flex", visible);
+      }
+    }
+
+    function getCheckedDormIds() {
+      if (!dormList) return new Set();
+      return new Set(
+        Array.from(dormList.querySelectorAll("input[name='roll_call_dormitories']:checked")).map(
+          (el) => String(el.value)
+        )
+      );
+    }
 
     function renderDormitoriesForHouse(houseId, selectedDormIds = new Set()) {
       if (!dormList) return;
@@ -1062,18 +1183,65 @@
       });
     }
 
-    function updateStaffRoleAndHouseUI(selectedDormIds = new Set()) {
+    function updateStaffRoleAndHouseUI(selectedDormIds = null) {
       if (!roleSelect) return;
+      const preservedDormIds = selectedDormIds !== null ? selectedDormIds : getCheckedDormIds();
       const role = roleSelect.value;
-      const isHouseStaff = (role === "HOUSEMASTER" || role === "HOUSE_TUTOR");
-      const isSchoolWide = (role === "ADMIN" || role === "SENIOR_HOUSEMASTER");
+      const isNonTeaching = NON_TEACHING_ROLES.has(role);
+      const isPlainTeacher = (role === "TEACHER");
+      const isHOD = (role === "HOD");
+      const isFormMaster = (role === "FORM_MASTER");
+      const isHouseRole = BOARDING_HOUSE_ROLES.has(role);
+      const requiresDorm = (role === "HOUSEMASTER" || role === "HOUSE_TUTOR");
 
-      if (isHouseStaff) {
-        if (nonHouseNotice) nonHouseNotice.classList.add("hidden");
-        if (housePickerContainer) housePickerContainer.classList.remove("hidden");
-        if (dormPickerContainer) dormPickerContainer.classList.remove("hidden");
-        if (houseSelect) houseSelect.required = true;
-        renderDormitoriesForHouse(houseSelect ? houseSelect.value : null, selectedDormIds);
+      toggleBlockVisible(academicDutiesSection, !isNonTeaching, true);
+      if (isNonTeaching) {
+        if (isTeacherCheckbox) {
+          isTeacherCheckbox.checked = false;
+          isTeacherCheckbox.disabled = true;
+        }
+        if (departmentSelect) departmentSelect.value = "";
+        headedDeptCheckboxes.forEach((cb) => { cb.checked = false; });
+        formMasterCheckboxes.forEach((cb) => { cb.checked = false; });
+      } else if (isPlainTeacher) {
+        if (isTeacherContainer) isTeacherContainer.classList.remove("hidden");
+        if (isTeacherCheckbox) {
+          isTeacherCheckbox.checked = true;
+          isTeacherCheckbox.disabled = true;
+        }
+        if (isTeacherHelp) {
+          isTeacherHelp.textContent = "Classroom teachers automatically receive Teaching Hub, lesson attendance, and SBA grading access.";
+        }
+      } else {
+        if (isTeacherContainer) isTeacherContainer.classList.remove("hidden");
+        if (isTeacherCheckbox) {
+          isTeacherCheckbox.disabled = false;
+        }
+        if (isTeacherHelp) {
+          isTeacherHelp.textContent = "Tick only if this officer also teaches classroom subjects (unlocks Teaching Hub, lesson attendance, SBA grading, and role switching).";
+        }
+      }
+
+      const isTeacherChecked = !isNonTeaching && (isPlainTeacher || Boolean(isTeacherCheckbox && isTeacherCheckbox.checked));
+      toggleBlockVisible(departmentContainer, !isNonTeaching && (isTeacherChecked || isHOD));
+      if (!isTeacherChecked && !isHOD && departmentSelect) {
+        departmentSelect.value = "";
+      }
+
+      toggleBlockVisible(headedDeptsContainer, isHOD, true);
+      if (!isHOD) {
+        headedDeptCheckboxes.forEach((cb) => { cb.checked = false; });
+      }
+
+      toggleBlockVisible(formMasterContainer, isFormMaster, true);
+      if (!isFormMaster) {
+        formMasterCheckboxes.forEach((cb) => { cb.checked = false; });
+      }
+
+      toggleBlockVisible(houseDormSection, isHouseRole, true);
+      if (isHouseRole) {
+        if (houseSelect) houseSelect.required = requiresDorm;
+        renderDormitoriesForHouse(houseSelect ? houseSelect.value : null, preservedDormIds);
       } else {
         if (houseSelect) {
           houseSelect.required = false;
@@ -1081,21 +1249,14 @@
         }
         if (dormList) dormList.innerHTML = "";
         if (dormEmptyMsg) dormEmptyMsg.classList.add("hidden");
-        if (housePickerContainer) housePickerContainer.classList.add("hidden");
-        if (dormPickerContainer) dormPickerContainer.classList.add("hidden");
-        if (nonHouseNotice) {
-          nonHouseNotice.classList.remove("hidden");
-          if (nonHouseText) {
-            nonHouseText.textContent = isSchoolWide
-              ? "School-wide authority: Administrators and Senior Housemasters automatically oversee all houses and dormitories."
-              : "This operational role does not supervise or conduct dormitory roll call.";
-          }
-        }
       }
     }
 
     if (roleSelect) {
       roleSelect.addEventListener("change", () => updateStaffRoleAndHouseUI());
+    }
+    if (isTeacherCheckbox) {
+      isTeacherCheckbox.addEventListener("change", () => updateStaffRoleAndHouseUI());
     }
     if (houseSelect) {
       houseSelect.addEventListener("change", () => {
@@ -1130,20 +1291,46 @@
           if (sendResetBtn) sendResetBtn.classList.add("hidden");
           const titleEl = document.getElementById("staff-modal-title");
           if (titleEl) titleEl.textContent = "Add staff member";
-          if (roleSelect) roleSelect.value = "HOUSEMASTER";
+          if (roleSelect) roleSelect.value = "TEACHER";
+          if (isTeacherCheckbox) isTeacherCheckbox.checked = true;
+          if (departmentSelect) departmentSelect.value = "";
           if (houseSelect) houseSelect.value = "";
-          updateStaffRoleAndHouseUI();
+          headedDeptCheckboxes.forEach((cb) => { cb.checked = false; });
+          formMasterCheckboxes.forEach((cb) => { cb.checked = false; });
+          updateStaffRoleAndHouseUI(new Set());
         } else if (entity === "room") {
           const dormSelect = form.elements.namedItem("dormitory");
           const activeDormFilter = document.getElementById("room-dormitory-filter")?.value;
           if (dormSelect && activeDormFilter) {
             dormSelect.value = activeDormFilter;
           }
+        } else if (entity === "classgroup") {
+          updateConfigClassGroupPreview();
         }
 
-        window.ModalController.open(modal);
+        window.ModalController.open(modal, { anchor: button });
       });
     });
+    const configClassModal = document.getElementById("config-modal-classgroup");
+    const configClassPreview = document.getElementById("config-classgroup-preview");
+    function updateConfigClassGroupPreview() {
+      if (!configClassModal || !configClassPreview) return;
+      const classForm = configClassModal.querySelector("form");
+      if (!classForm) return;
+      const formLevel = (classForm.elements.namedItem("form_level")?.value || "").trim();
+      const progSelect = classForm.elements.namedItem("programme");
+      const optText = progSelect && progSelect.selectedOptions && progSelect.selectedOptions[0]
+        ? progSelect.selectedOptions[0].textContent
+        : "";
+      const codeMatch = optText.match(/\(([^)]+)\)\s*$/);
+      const progCode = codeMatch && codeMatch[1] !== "No code set" ? codeMatch[1].trim() : "";
+      const division = (classForm.elements.namedItem("division")?.value || "").trim();
+      configClassPreview.textContent = formLevel && progCode ? `${formLevel}${progCode}${division}` : "—";
+    }
+    if (configClassModal) {
+      configClassModal.addEventListener("input", updateConfigClassGroupPreview);
+      configClassModal.addEventListener("change", updateConfigClassGroupPreview);
+    }
     document.querySelectorAll("[data-edit-config-modal]").forEach((button) => {
       button.addEventListener("click", () => {
         const entity = button.dataset.editConfigModal;
@@ -1178,7 +1365,9 @@
           }
         }
 
-        if (entity === "staff") {
+        if (entity === "classgroup") {
+          updateConfigClassGroupPreview();
+        } else if (entity === "staff") {
           if (passwordSection) passwordSection.classList.add("hidden");
           if (passwordInput) {
             passwordInput.required = false;
@@ -1205,12 +1394,23 @@
           }
           const titleEl = document.getElementById("staff-modal-title");
           if (titleEl) titleEl.textContent = `Edit staff member: ${button.dataset.first_name || ''} ${button.dataset.last_name || ''}`.trim();
+          if (isTeacherCheckbox) {
+            isTeacherCheckbox.checked = (button.dataset.is_teacher === "true" || button.dataset.role === "TEACHER");
+          }
+          const selectedHeadedDepts = new Set((button.dataset.headed_departments || "").split(",").filter(Boolean));
+          headedDeptCheckboxes.forEach((cb) => {
+            cb.checked = selectedHeadedDepts.has(String(cb.value));
+          });
+          const selectedFormClasses = new Set((button.dataset.form_master_classes || "").split(",").filter(Boolean));
+          formMasterCheckboxes.forEach((cb) => {
+            cb.checked = selectedFormClasses.has(String(cb.value));
+          });
           if (houseSelect) houseSelect.value = button.dataset.house || "";
           const selectedDorms = new Set((button.dataset.roll_call_dormitories || "").split(",").filter(Boolean));
           updateStaffRoleAndHouseUI(selectedDorms);
         }
 
-        window.ModalController.open(modal);
+        window.ModalController.open(modal, { anchor: button });
       });
     });
     document.querySelectorAll("[data-delete-config-modal]").forEach((button) => {
@@ -1220,7 +1420,7 @@
         if (!modal || !form) return;
         form.action = `/configuration/delete/${button.dataset.deleteConfigModal}/${button.dataset.id}/`;
         document.getElementById("config-delete-name").textContent = button.dataset.name || "this record";
-        window.ModalController.open(modal);
+        window.ModalController.open(modal, { anchor: button });
       });
     });
     const structureTabs = Array.from(document.querySelectorAll("[data-structure-tab]"));

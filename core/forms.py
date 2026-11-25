@@ -60,6 +60,7 @@ from .models import (
     Examination,
     get_user_profile,
 )
+from .permissions import NON_TEACHING_ROLES
 from .widgets import PrivateStudentPhotoInput
 from .services.exeat_times import exeat_timezone, exeat_window_label
 from .services.occupancy import format_bed_label
@@ -2227,17 +2228,141 @@ class DormitoryRoomForm(forms.ModelForm):
 
 
 class ClassGroupForm(forms.ModelForm):
+    """Structured Form + Programme + Division editor generating `{form}{programme_code}{division}`."""
+
+    FORM_LEVEL_CHOICES = (
+        ("1", "Form 1 (SHS 1)"),
+        ("2", "Form 2 (SHS 2)"),
+        ("3", "Form 3 (SHS 3)"),
+    )
+
+    form_level = forms.ChoiceField(
+        choices=FORM_LEVEL_CHOICES,
+        initial="1",
+        label="Form",
+        widget=forms.Select(attrs={"class": _INPUT_CLASS}),
+    )
+    division = forms.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=30,
+        label="Division",
+        help_text="Enter 1–30 for numbered divisions (e.g., 1A3), or leave blank for a single-stream class (e.g., 2AS).",
+        widget=forms.NumberInput(
+            attrs={
+                "class": _INPUT_CLASS,
+                "min": 1,
+                "max": 30,
+                "placeholder": "1–30 (blank for single stream)",
+            }
+        ),
+        error_messages={
+            "invalid": "Division must be a whole number between 1 and 30.",
+            "min_value": "Division must be between 1 and 30.",
+            "max_value": "Division must be between 1 and 30.",
+        },
+    )
+
     class Meta:
         model = ClassGroup
-        fields = ("name", "programme")
+        fields = ("programme",)
         widgets = {
-            "name": forms.TextInput(attrs={"class": _INPUT_CLASS}),
             "programme": forms.Select(attrs={"class": _INPUT_CLASS}),
         }
-        labels = {"name": "Class group", "programme": "Programme"}
+        labels = {"programme": "Programme"}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        prog_field = self.fields["programme"]
+        prog_field.required = True
+        prog_field.queryset = Programme.objects.order_by("name")
+        prog_field.empty_label = "Select programme..."
+        prog_field.label_from_instance = (
+            lambda obj: f"{obj.name} ({obj.code.strip()})"
+            if (obj.code or "").strip()
+            else f"{obj.name} (No code set)"
+        )
+        self.order_fields(["form_level", "programme", "division"])
+        if self.instance and self.instance.pk and not self.is_bound:
+            if self.instance.form_level in {1, 2, 3}:
+                self.fields["form_level"].initial = str(self.instance.form_level)
+            if self.instance.division_number is not None:
+                self.fields["division"].initial = self.instance.division_number
+
+    def clean(self):
+        cleaned_data = super().clean()
+        form_level = (cleaned_data.get("form_level") or "").strip()
+        programme = cleaned_data.get("programme")
+        division = cleaned_data.get("division")
+
+        if form_level not in {"1", "2", "3"}:
+            self.add_error("form_level", "Choose Form 1, Form 2, or Form 3.")
+            return cleaned_data
+
+        if not programme:
+            return cleaned_data
+
+        programme_code = (programme.code or "").strip()
+        if not programme_code:
+            self.add_error(
+                "programme",
+                f"Programme '{programme.name}' has no short code configured. Set its Programme Code first.",
+            )
+            return cleaned_data
+
+        if "division" in self.errors:
+            return cleaned_data
+
+        division_suffix = str(division) if division is not None else ""
+        computed_name = f"{form_level}{programme_code}{division_suffix}"
+        if len(computed_name) > 20:
+            self.add_error(
+                "division",
+                f"Generated class name '{computed_name}' exceeds 20 characters.",
+            )
+            return cleaned_data
+
+        duplicate_qs = ClassGroup.objects.filter(name__iexact=computed_name)
+        if self.instance and self.instance.pk:
+            duplicate_qs = duplicate_qs.exclude(pk=self.instance.pk)
+        if duplicate_qs.exists():
+            self.add_error(
+                "division",
+                f"Class group '{computed_name}' already exists.",
+            )
+            return cleaned_data
+
+        cleaned_data["computed_name"] = computed_name
+        self.instance.name = computed_name
+        return cleaned_data
+
+    def save(self, commit=True):
+        instance = super().save(commit=False)
+        instance.name = self.cleaned_data["computed_name"]
+        if commit:
+            instance.save()
+        return instance
 
 
 class StaffAccountForm(forms.Form):
+    DUAL_HAT_OFFICIAL_ROLES = frozenset(
+        {
+            StaffRole.ACADEMIC_HEAD,
+            StaffRole.SENIOR_HOUSEMASTER,
+            StaffRole.HOUSEMASTER,
+            StaffRole.HOD,
+            StaffRole.FORM_MASTER,
+            StaffRole.HOUSE_TUTOR,
+        }
+    )
+    BOARDING_HOUSE_ROLES = frozenset(
+        {
+            StaffRole.SENIOR_HOUSEMASTER,
+            StaffRole.HOUSEMASTER,
+            StaffRole.HOUSE_TUTOR,
+        }
+    )
+
     username = forms.CharField(max_length=150, label="Login name", widget=forms.TextInput(attrs={"class": _INPUT_CLASS}))
     first_name = forms.CharField(max_length=150, label="First name", widget=forms.TextInput(attrs={"class": _INPUT_CLASS}))
     last_name = forms.CharField(max_length=150, label="Last name", widget=forms.TextInput(attrs={"class": _INPUT_CLASS}))
@@ -2249,6 +2374,30 @@ class StaffAccountForm(forms.Form):
         help_text="Staff member agreed to receive school WhatsApp notifications at this number.",
     )
     role = forms.ChoiceField(choices=StaffRole.choices, label="School role", widget=forms.Select(attrs={"class": _INPUT_CLASS}))
+    is_teacher = forms.BooleanField(
+        required=False,
+        label="Classroom / Subject Teacher",
+        help_text="Tick if this officer also teaches classroom subjects.",
+    )
+    department = forms.ModelChoiceField(
+        queryset=Department.objects.none(),
+        required=False,
+        label="Academic department",
+        empty_label="No department / Non-teaching...",
+        widget=forms.Select(attrs={"class": _INPUT_CLASS}),
+    )
+    headed_departments = forms.ModelMultipleChoiceField(
+        queryset=Department.objects.none(),
+        required=False,
+        label="Departments headed (HOD)",
+        widget=forms.CheckboxSelectMultiple,
+    )
+    form_master_classes = forms.ModelMultipleChoiceField(
+        queryset=ClassGroup.objects.none(),
+        required=False,
+        label="Form Master class(es) (Optional)",
+        widget=forms.CheckboxSelectMultiple,
+    )
     house = forms.ModelChoiceField(
         queryset=House.objects.none(),
         required=False,
@@ -2275,16 +2424,48 @@ class StaffAccountForm(forms.Form):
         super().__init__(*args, **kwargs)
         self.is_edit = is_edit
         self.fields["house"].queryset = House.objects.order_by("display_order", "name")
+        self.fields["department"].queryset = Department.objects.order_by("name")
+        self.fields["headed_departments"].queryset = Department.objects.order_by("name")
+        self.fields["form_master_classes"].queryset = ClassGroup.objects.order_by("name")
         if is_edit:
             self.fields.pop("password", None)
 
     def clean(self):
         cleaned_data = super().clean()
         role = cleaned_data.get("role")
+        is_teacher = bool(cleaned_data.get("is_teacher"))
+        headed_departments = list(cleaned_data.get("headed_departments") or [])
+        form_master_classes = list(cleaned_data.get("form_master_classes") or [])
         house = cleaned_data.get("house")
         dormitories = cleaned_data.get("roll_call_dormitories")
 
-        if role in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR):
+        if role == StaffRole.TEACHER:
+            is_teacher = True
+        elif role in NON_TEACHING_ROLES:
+            if is_teacher:
+                self.add_error(
+                    "is_teacher",
+                    "Operational and administrative roles cannot be marked as classroom teachers.",
+                )
+            is_teacher = False
+            cleaned_data["department"] = None
+
+        if headed_departments and role != StaffRole.HOD:
+            self.add_error(
+                "headed_departments",
+                "Headed departments can only be assigned when the Head of Department (HOD) role is selected.",
+            )
+
+        if form_master_classes and role != StaffRole.FORM_MASTER:
+            self.add_error(
+                "form_master_classes",
+                "Form Master class(es) can only be selected here when the Form Master role is chosen (otherwise Assistant Headmaster / Admin assigns them later).",
+            )
+
+        if role != StaffRole.HOD and not is_teacher:
+            cleaned_data["department"] = None
+
+        if role in {StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR}:
             if not house and dormitories:
                 first_dorm = list(dormitories)[0]
                 if first_dorm and first_dorm.house:
@@ -2307,6 +2488,18 @@ class StaffAccountForm(forms.Form):
                         "roll_call_dormitories",
                         f"Selected dormitories must belong to {house.name}.",
                     )
+        elif role == StaffRole.SENIOR_HOUSEMASTER and house and dormitories:
+            invalid_dorms = [d for d in dormitories if d.house_id != house.pk]
+            if invalid_dorms:
+                self.add_error(
+                    "roll_call_dormitories",
+                    f"Selected dormitories must belong to {house.name}.",
+                )
+        elif role not in self.BOARDING_HOUSE_ROLES:
+            cleaned_data["house"] = None
+            cleaned_data["roll_call_dormitories"] = Dormitory.objects.none()
+
+        cleaned_data["is_teacher"] = is_teacher
         return cleaned_data
 
 

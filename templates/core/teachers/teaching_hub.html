@@ -1,0 +1,255 @@
+{% extends "base.html" %}
+
+{% block title %}Teaching &amp; Assessment Hub | SHS Management System{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-7xl space-y-6">
+  <header class="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-slate-700/80 dark:bg-[#131b2e]">
+    <div>
+      <div class="flex items-center gap-2">
+        <span class="rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-semibold text-brand-700 dark:bg-sky-950/60 dark:text-sky-300">Teaching &amp; Learning Workspace</span>
+        {% if selected_year %}<span class="text-xs text-slate-500 dark:text-slate-400">{{ selected_year.name }}{% if active_term %} · {{ active_term.get_term_display }}{% endif %}</span>{% endif %}
+      </div>
+      <h1 class="mt-1 text-base font-bold text-slate-900 dark:text-white sm:text-lg">My Classes, Slot Preferences, Assessment Reminders &amp; Grading</h1>
+      <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Submit timetable slot preferences, manage assessment reminders, mark lesson attendance, fill marked SBA &amp; exam scores, and report conduct.</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="{% url 'core:teacher_preferences' %}" class="px-3.5 py-2 text-xs font-semibold rounded-lg border border-sky-500/30 bg-sky-50 text-sky-700 hover:bg-sky-100 dark:bg-sky-950/50 dark:text-sky-300 dark:hover:bg-sky-900/60 transition">Slot Preferences{% if is_preference_window_open %} (Open){% endif %}</a>
+      {% if can_submit_conduct %}
+      <a href="{% url 'core:teacher_incident_create' %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100 dark:border-rose-800/60 dark:bg-rose-950/40 dark:text-rose-300 transition">Report Conduct</a>
+      <a href="{% url 'core:teacher_student_lookup' %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 transition">Find Student</a>
+      {% endif %}
+      {% if profile %}<a href="{% url 'core:teacher_timetable' profile.pk %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition">Weekly Timetable</a>{% endif %}
+    </div>
+  </header>
+
+  {% if is_preference_window_open and my_assignments %}
+  <div class="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-900 sm:flex-row sm:items-center sm:justify-between dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200">
+    <div>
+      <strong class="font-bold">Timetable Slot Preference Window Active:</strong>
+      You are assigned to {{ my_assignments|length }} subject-class group(s) for {{ selected_year.name }}. {% if my_preference %}You have submitted preferences ({{ my_preference.preferred_days|join:", "|default:"Custom slots" }}).{% else %}Issue your preferred teaching days and periods before generation.{% endif %}
+    </div>
+    <a href="{% url 'core:teacher_preferences' %}" class="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 font-semibold text-white hover:bg-amber-700 transition">{% if my_preference %}Update Preferences{% else %}Submit Preferences{% endif %}</a>
+  </div>
+  {% endif %}
+
+  <!-- KPI Summary Strip -->
+  <section class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <div class="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Assigned Subjects</div>
+      <div class="mt-2 text-lg font-bold text-slate-900 dark:text-white">{{ my_assignments|length }}</div>
+      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ my_form_classes|length }} Form Master class(es)</p>
+    </div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <div class="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Assessment Reminders</div>
+      <div class="mt-2 text-lg font-bold {% if teacher_overview.overdue_reminders_count > 0 %}text-rose-600 dark:text-rose-400{% else %}text-slate-900 dark:text-white{% endif %}">{{ teacher_overview.active_reminders|length }}</div>
+      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ teacher_overview.overdue_reminders_count }} overdue · {{ teacher_overview.completed_reminders|length }} done</p>
+    </div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <div class="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">My Attendance Record</div>
+      <div class="mt-2 text-lg font-bold text-emerald-600 dark:text-emerald-400">{{ teacher_overview.my_attendance_counts.Present }} Present</div>
+      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ teacher_overview.my_attendance_counts.Late }} late · {{ teacher_overview.my_attendance_counts.Absent }} absent</p>
+    </div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <div class="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Conduct Reports</div>
+      <div class="mt-2 text-lg font-bold text-slate-900 dark:text-white">{{ my_incident_count }}</div>
+      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{% if can_submit_conduct %}<a href="{% url 'core:teacher_incident_list' %}" class="text-brand-600 hover:underline dark:text-sky-400">View submitted reports &rarr;</a>{% else %}Read-only{% endif %}</p>
+    </div>
+  </section>
+
+  <!-- Form Master Classes (If Assigned) -->
+  {% if my_form_classes %}
+  <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+    <div class="flex items-center justify-between border-b border-slate-200 pb-2 dark:border-slate-800">
+      <h2 class="text-sm font-bold text-slate-900 dark:text-white">My Form Master Responsibilities</h2>
+      <a href="{% url 'core:form_master_dashboard' %}" class="text-xs font-semibold text-brand-600 hover:underline dark:text-sky-400">Open Form Master Dashboard &rarr;</a>
+    </div>
+    <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {% for fm in my_form_classes %}
+      <a href="{% url 'core:form_master_detail' fm.class_group.pk %}" class="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 hover:border-brand-400 transition dark:border-slate-700/80 dark:bg-[#0f172a]/50 dark:hover:border-sky-500">
+        <div>
+          <div class="text-sm font-bold text-slate-900 dark:text-white">{{ fm.class_group.name }}</div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400">{% if fm.class_group.programme %}{{ fm.class_group.programme.name }}{% else %}Form Oversight{% endif %}</div>
+        </div>
+        <span class="rounded-md bg-brand-50 px-2 py-1 text-[11px] font-semibold text-brand-700 dark:bg-sky-950/60 dark:text-sky-300">Register &amp; Conduct &rarr;</span>
+      </a>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+
+  <!-- Assigned Subject & ClassGroup Cards (with Mark-Entry Progress) -->
+  <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+    <h2 class="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 pb-2 dark:border-slate-800">My Assigned Subjects &amp; Marked Assessments ({{ my_assignments|length }})</h2>
+    {% if teacher_overview.assignment_cards %}
+    <div class="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      {% for card in teacher_overview.assignment_cards %}
+      {% with tc=card.classification %}
+      <div class="rounded-xl border border-slate-200 bg-slate-50/60 p-4 space-y-3 dark:border-slate-700/80 dark:bg-[#0f172a]/50">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="inline-block rounded bg-slate-200/80 px-2 py-0.5 text-[10px] font-bold text-slate-800 dark:bg-slate-800 dark:text-slate-200">{{ tc.class_group.name }}</span>
+            <h3 class="mt-1 text-sm font-bold text-slate-900 dark:text-white">{{ tc.subject.name }}</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">{{ tc.subject.department.name }}{% if tc.joint_group %} · Joint: {{ tc.joint_group }}{% endif %}</p>
+          </div>
+          <span class="rounded-full bg-slate-200/80 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">{{ card.enrolled_count }} student{{ card.enrolled_count|pluralize }}</span>
+        </div>
+
+        <div class="space-y-1 text-[11px]">
+          <div class="flex items-center justify-between text-slate-600 dark:text-slate-300">
+            <span>{{ card.sba_exercises_count }} SBA exercise(s) · {{ card.lessons_logged }} lesson(s) logged</span>
+            <span class="font-bold">{{ card.mark_completion_pct }}% marks</span>
+          </div>
+          <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
+            <div class="h-full rounded-full bg-brand-600 dark:bg-sky-500" style="width: {{ card.mark_completion_pct }}%;"></div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <a href="{% url 'core:lesson_attendance' tc.class_group.pk tc.subject.pk %}" class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-[11px] font-semibold text-white hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">Lesson Attendance</a>
+          <a href="{% url 'core:subject_assessment' tc.class_group.pk tc.subject.pk %}" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-semibold text-slate-700 hover:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 transition">Fill Marked Assessments</a>
+          <a href="{% url 'core:classroom_timetable' tc.class_group.pk %}" class="px-2.5 py-1.5 rounded-lg border border-slate-300 text-[11px] font-semibold text-slate-600 hover:bg-white dark:border-slate-700 dark:text-slate-300 transition">Class Timetable</a>
+        </div>
+      </div>
+      {% endwith %}
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="py-6 text-center text-xs text-slate-500 dark:text-slate-400">You have not been assigned any subjects or classes for {{ selected_year.name }} yet. Contact your Head of Department (HOD).</p>
+    {% endif %}
+  </section>
+
+  <!-- Assessment Reminders -->
+  <div class="grid gap-6 lg:grid-cols-3">
+    <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <h2 class="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 pb-2 dark:border-slate-800">Set Assessment Reminder</h2>
+      <form method="post" class="mt-3 space-y-3 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="add_reminder">
+        <div>
+          <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Reminder Title</label>
+          <input type="text" name="title" required maxlength="140" placeholder="e.g., Mark Mid-Term Quiz &amp; Enter SBA" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Due Date</label>
+            <input type="date" name="due_date" required value="{{ today_iso }}" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Class (Optional)</label>
+            <select name="class_group" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+              <option value="">All / General</option>
+              {% for tc in my_assignments %}<option value="{{ tc.class_group.pk }}">{{ tc.class_group.name }}</option>{% endfor %}
+            </select>
+          </div>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Subject (Optional)</label>
+          <select name="subject" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+            <option value="">Any Subject</option>
+            {% for tc in my_assignments %}<option value="{{ tc.subject.pk }}">{{ tc.subject.display_label }} — {{ tc.subject.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Notes (Optional)</label>
+          <input type="text" name="notes" maxlength="255" placeholder="e.g., Scripts in staffroom shelf 2" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+        </div>
+        <button type="submit" class="w-full px-3.5 py-2 text-xs font-semibold text-white rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">Save Reminder</button>
+      </form>
+    </section>
+
+    <section class="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <h2 class="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 pb-2 dark:border-slate-800">My Assessment Reminders ({{ teacher_overview.active_reminders|length }} Active)</h2>
+      <div class="mt-3 space-y-2 text-xs">
+        {% for rem in teacher_overview.active_reminders %}
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 {% if rem.is_overdue %}border-rose-300 bg-rose-50/70 dark:border-rose-800/60 dark:bg-rose-950/30{% else %}border-slate-200 bg-slate-50/70 dark:border-slate-700 dark:bg-[#0f172a]/50{% endif %}">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-slate-900 dark:text-white">{{ rem.title }}</span>
+              {% if rem.is_overdue %}<span class="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-900/60 dark:text-rose-200">Overdue</span>{% endif %}
+            </div>
+            <div class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+              Due {{ rem.due_date|date:"d M Y" }}{% if rem.class_group %} · {{ rem.class_group.name }}{% endif %}{% if rem.subject %} · {{ rem.subject.display_label }}{% endif %}{% if rem.notes %} · {{ rem.notes }}{% endif %}
+            </div>
+          </div>
+          <form method="post" class="m-0">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="toggle_reminder">
+            <input type="hidden" name="reminder_id" value="{{ rem.pk }}">
+            <button type="submit" class="rounded-lg border border-emerald-500/40 bg-emerald-50 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 transition">Mark Done</button>
+          </form>
+        </div>
+        {% empty %}
+        <p class="py-4 text-center text-slate-500 dark:text-slate-400">No pending assessment reminders. Set one on the left to track marking deadlines.</p>
+        {% endfor %}
+
+        {% if teacher_overview.completed_reminders %}
+        <div class="pt-3 border-t border-slate-200 dark:border-slate-800">
+          <div class="text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-2">Recently Completed</div>
+          <div class="space-y-1.5">
+            {% for rem in teacher_overview.completed_reminders %}
+            <div class="flex items-center justify-between gap-2 rounded-lg border border-slate-200/70 px-3 py-2 text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              <span class="line-through">{{ rem.title }} ({{ rem.due_date|date:"d M Y" }})</span>
+              <form method="post" class="m-0">
+                {% csrf_token %}
+                <input type="hidden" name="action" value="toggle_reminder">
+                <input type="hidden" name="reminder_id" value="{{ rem.pk }}">
+                <button type="submit" class="text-[11px] font-semibold text-brand-600 hover:underline dark:text-sky-400">Reopen</button>
+              </form>
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+        {% endif %}
+      </div>
+    </section>
+  </div>
+
+  <!-- Teacher Personal Weekly Schedule Preview -->
+  {% if teacher_matrix and teacher_matrix.timeslots %}
+  <section class="space-y-3">
+    <h2 class="text-sm font-bold text-slate-900 dark:text-white">My Weekly Teaching Schedule</h2>
+    <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <table class="w-full min-w-[920px] border-collapse text-center text-xs">
+        <thead>
+          <tr class="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase tracking-wider text-slate-600 dark:border-slate-800 dark:bg-[#0f172a]/80 dark:text-slate-300">
+            <th class="border-r border-slate-200 px-3 py-2 text-left dark:border-slate-800">Day</th>
+            {% for slot in teacher_matrix.timeslots %}
+            <th class="border-r border-slate-200 px-2 py-2 last:border-r-0 dark:border-slate-800 {% if slot.type == 'BreakTime' %}bg-amber-50/70 text-amber-800 dark:bg-amber-950/30 dark:text-amber-300 w-10{% elif slot.type == 'PrepTime' %}bg-slate-100/80 text-slate-500 dark:bg-slate-900/80 dark:text-slate-400 w-12{% endif %}">
+              <div>{{ slot.label|default:slot.order }}</div>
+              <div class="mt-0.5 font-normal text-[9px] text-slate-400 dark:text-slate-500 whitespace-nowrap">{{ slot.start|time:"H:i" }}–{{ slot.end|time:"H:i" }}</div>
+            </th>
+            {% endfor %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
+          {% for row in teacher_matrix.rows %}
+          <tr class="divide-x divide-slate-200 dark:divide-slate-800">
+            <th class="bg-slate-50/80 px-3 py-3 text-left text-xs font-extrabold uppercase text-slate-800 dark:bg-[#0f172a]/60 dark:text-slate-200 w-20">{{ row.day_code }}</th>
+            {% for cell in row.cells %}
+              {% if cell.type == 'break' or cell.type == 'prep' %}
+                {% if forloop.parentloop.first %}
+                <td rowspan="{{ teacher_matrix.rows|length }}" class="align-middle px-1 py-2 {% if cell.type == 'break' %}bg-amber-50/50 text-amber-800 dark:bg-amber-950/20 dark:text-amber-300{% else %}bg-slate-100/70 text-slate-500 dark:bg-slate-900/60 dark:text-slate-400{% endif %}">
+                  <span class="[writing-mode:vertical-rl] rotate-180 text-[10px] font-bold uppercase tracking-widest whitespace-nowrap">{{ cell.label }}</span>
+                </td>
+                {% endif %}
+              {% else %}
+                <td colspan="{{ cell.colspan }}" class="p-1.5 align-middle min-h-[60px]">
+                  {% if cell.class_label %}
+                  <div class="font-extrabold text-slate-900 dark:text-white">{{ cell.class_label }}</div>
+                  <div class="text-[10px] text-slate-500 dark:text-slate-400">{{ cell.subject_label }}</div>
+                  {% else %}
+                  <span class="text-[10px] text-slate-300 dark:text-slate-700">—</span>
+                  {% endif %}
+                </td>
+              {% endif %}
+            {% endfor %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

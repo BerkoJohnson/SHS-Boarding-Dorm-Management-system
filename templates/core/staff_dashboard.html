@@ -172,6 +172,65 @@
         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
       </svg>
     </a>
+
+    <!-- Action 4: Teaching & Timetable Hub -->
+    <a href="{% url 'core:teaching_hub' %}"
+       class="group relative flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-sky-500">
+      <div class="flex items-center gap-3.5 min-w-0">
+        <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-sky-50 text-sky-600 transition group-hover:bg-sky-100 dark:bg-sky-950/40 dark:text-sky-400 dark:group-hover:bg-sky-900/40">
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h2 class="text-sm font-bold text-slate-900 dark:text-white">Teaching &amp; Timetable Hub</h2>
+          <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">{{ teaching_assignments_count|default:0 }} subject(s) · {{ managed_classes_count|default:0 }} Form Master class(es)</p>
+        </div>
+      </div>
+      <svg class="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-brand-600 dark:text-slate-500 dark:group-hover:text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+      </svg>
+    </a>
+
+    <!-- Action 5: Teaching Slot Preferences -->
+    <a href="{% url 'core:teacher_preferences' %}"
+       class="group relative flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-sky-500">
+      <div class="flex items-center gap-3.5 min-w-0">
+        <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 transition group-hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-400 dark:group-hover:bg-emerald-900/40">
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h2 class="text-sm font-bold text-slate-900 dark:text-white">Slot Preferences</h2>
+          <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">Submit advisory days &amp; periods</p>
+        </div>
+      </div>
+      <svg class="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-brand-600 dark:text-slate-500 dark:group-hover:text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+      </svg>
+    </a>
+
+    {% if managed_classes_count > 0 %}
+    <!-- Action 6: Form Master Workspace -->
+    <a href="{% url 'core:form_master_dashboard' %}"
+       class="group relative flex items-center justify-between rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition duration-200 hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600 dark:border-slate-700 dark:bg-slate-800 dark:hover:border-sky-500">
+      <div class="flex items-center gap-3.5 min-w-0">
+        <div class="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-600 transition group-hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-400 dark:group-hover:bg-amber-900/40">
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <h2 class="text-sm font-bold text-slate-900 dark:text-white">Form Master Register</h2>
+          <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">Daily attendance &amp; class conduct ({{ managed_classes_count }})</p>
+        </div>
+      </div>
+      <svg class="h-4 w-4 shrink-0 text-slate-400 transition group-hover:translate-x-0.5 group-hover:text-brand-600 dark:text-slate-500 dark:group-hover:text-sky-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"/>
+      </svg>
+    </a>
+    {% endif %}
   </section>
 
   <!-- Recent Incident Reports Section (Stitch Semantic Strip Pattern) -->
@@ -276,6 +335,35 @@
         <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">Exeats requiring your confirmation or submitted by you will be listed here.</p>
       </div>
       {% endif %}
+    {% endif %}
+  </section>
+  {% elif is_counsellor %}
+  <header class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-800">
+    <p class="text-xs font-semibold uppercase tracking-wide text-brand-700 dark:text-sky-300">Guidance &amp; Counselling Workspace</p>
+    <h1 class="mt-2 text-2xl font-bold text-slate-900 dark:text-white">School Counsellor Dashboard</h1>
+    <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">
+      Welcome, {{ request.user.get_full_name|default:request.user.username }}. Support student welfare, follow up on referred conduct cases, and oversee any assigned Form Master classes.
+    </p>
+  </header>
+
+  <section aria-label="Counsellor actions" class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    {% if managed_classes_count > 0 %}
+    <a href="{% url 'core:form_master_dashboard' %}" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-brand-300 hover:shadow-md dark:border-slate-700 dark:bg-slate-800 dark:hover:border-sky-500">
+      <h2 class="font-semibold text-slate-900 dark:text-white">Form Master Classes ({{ managed_classes_count }})</h2>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Open daily class attendance registers and student welfare oversight.</p>
+    </a>
+    {% endif %}
+    {% if can_lookup_teacher_students %}
+    <a href="{% url 'core:teacher_student_lookup' %}" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-brand-300 hover:shadow-md dark:border-slate-700 dark:bg-slate-800 dark:hover:border-sky-500">
+      <h2 class="font-semibold text-slate-900 dark:text-white">Find Student</h2>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Look up active students and house contact details.</p>
+    </a>
+    {% endif %}
+    {% if can_submit_teacher_incident %}
+    <a href="{% url 'core:teacher_incident_list' %}" class="rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:border-brand-300 hover:shadow-md dark:border-slate-700 dark:bg-slate-800 dark:hover:border-sky-500">
+      <h2 class="font-semibold text-slate-900 dark:text-white">Conduct Reports</h2>
+      <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">Review or submit classroom/counselling conduct notes.</p>
+    </a>
     {% endif %}
   </section>
   {% else %}

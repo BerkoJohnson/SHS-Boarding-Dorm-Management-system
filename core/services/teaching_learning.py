@@ -8,7 +8,7 @@ Note: Lesson Notes / Lesson Plans are intentionally excluded per product scope.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, time
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -21,27 +21,41 @@ from core.models import (
     AcademicTerm,
     AcademicYear,
     Assessment,
+    AssessmentReminder,
+    ClassAttendance,
+    ClassAttendanceRecord,
     ClassGroup,
     ClassWork,
     ClassWorkMark,
     Department,
+    DisciplinaryRecord,
     Examination,
     ExamMark,
+    ExeatMovement,
+    ExeatReconciliation,
     FormMasterAssignment,
     LessonAttendance,
     LessonAttendanceRecord,
     Period,
     Schedule,
+    SickBayVisit,
     StaffNotification,
     StaffRole,
     Student,
     Subject,
+    TeacherAttendance,
     TeacherClassification,
+    TeacherIncidentReport,
     TeacherPreference,
     TimeTable,
     TotalAssessment,
     UserProfile,
     get_user_profile,
+)
+from core.permissions import (
+    NON_TEACHING_ROLES,
+    is_academic_head_or_admin,
+    is_hod_user,
 )
 
 TWOPLACES = Decimal("0.01")
@@ -83,6 +97,13 @@ def assign_or_reassign_form_master(
     """
     _require_academic_head_or_admin(actor)
 
+    if teacher.role in NON_TEACHING_ROLES or not (
+        teacher.role == StaffRole.FORM_MASTER or teacher.is_teaching_staff
+    ):
+        raise ValidationError(
+            "Only a Form Master or Classroom Teacher can be assigned to oversee a class group."
+        )
+
     now = timezone.now()
     assignment, _ = FormMasterAssignment.objects.update_or_create(
         academic_year=academic_year,
@@ -107,7 +128,7 @@ def assign_or_reassign_form_master(
                 f"You have been assigned as Form Master for {class_group.name} "
                 f"for the {academic_year.name} academic year to oversee the affairs of the class."
             ),
-            url="/teachers/dashboard/",
+            url="/academics/form-master/",
         )
 
     return assignment
@@ -163,16 +184,22 @@ def carry_over_form_masters_to_year(
     }
 
 
-def get_academic_head_overview(academic_year: AcademicYear) -> Dict[str, Any]:
+def get_academic_head_overview(
+    academic_year: AcademicYear,
+    target_date: Optional[date] = None,
+) -> Dict[str, Any]:
     """
     Return a comprehensive Teaching & Learning oversight summary for the Academic Head:
     - Department teacher allocation counts & teacher notification status
     - Pre-generation preference window status & teacher preference submission count
     - Form Master yearly assignment coverage across ClassGroups
-    - Lesson attendance session count & Continuous Assessment coverage
+    - School-wide Teacher Attendance & lesson delivery compliance
+    - Student Class & Lesson Attendance rates per ClassGroup + SBA gradebook coverage
+    - Recent classroom conduct reports
     """
     timetable = TimeTable.objects.filter(academic_year=academic_year).first()
-    total_classes = ClassGroup.objects.count()
+    class_groups = list(ClassGroup.objects.select_related("programme", "form_master__user").order_by("name"))
+    total_classes = len(class_groups)
     form_master_count = FormMasterAssignment.objects.filter(
         academic_year=academic_year,
         is_active=True,
@@ -206,6 +233,115 @@ def get_academic_head_overview(academic_year: AcademicYear) -> Dict[str, Any]:
             }
         )
 
+    teacher_attendance_summary = get_department_teacher_attendance_summary(
+        academic_year=academic_year,
+        target_date=target_date,
+    )
+
+    # School-wide student class attendance & lesson attendance aggregation
+    enrolled_by_class = {
+        row["class_group_id"]: row["cnt"]
+        for row in Student.objects.filter(status=Student.EnrollmentStatus.ENROLLED)
+        .values("class_group_id")
+        .annotate(cnt=Count("id"))
+    }
+    class_att_agg = {
+        row["attendance__class_group_id"]: row
+        for row in ClassAttendanceRecord.objects.filter(
+            attendance__academic_year=academic_year
+        )
+        .values("attendance__class_group_id")
+        .annotate(
+            total=Count("id"),
+            attended=Count(
+                "id",
+                filter=Q(
+                    status__in=[
+                        ClassAttendanceRecord.Status.PRESENT,
+                        ClassAttendanceRecord.Status.LATE,
+                    ]
+                ),
+            ),
+            absent=Count(
+                "id",
+                filter=Q(status=ClassAttendanceRecord.Status.ABSENT),
+            ),
+        )
+    }
+    lesson_att_agg = {
+        row["attendance__class_group_id"]: row
+        for row in LessonAttendanceRecord.objects.filter(
+            attendance__academic_year=academic_year
+        )
+        .values("attendance__class_group_id")
+        .annotate(
+            total=Count("id"),
+            attended=Count(
+                "id",
+                filter=Q(
+                    status__in=[
+                        LessonAttendanceRecord.Status.PRESENT,
+                        LessonAttendanceRecord.Status.LATE,
+                    ]
+                ),
+            ),
+        )
+    }
+    assessments_by_class = {
+        row["class_group_id"]: row["cnt"]
+        for row in Assessment.objects.filter(academic_year=academic_year)
+        .values("class_group_id")
+        .annotate(cnt=Count("id"))
+    }
+
+    total_class_recs = 0
+    total_class_attended = 0
+    total_lesson_recs = 0
+    total_lesson_attended = 0
+    class_health_rows: List[Dict[str, Any]] = []
+    for cg in class_groups:
+        c_stats = class_att_agg.get(cg.pk, {})
+        c_total = c_stats.get("total", 0)
+        c_att = c_stats.get("attended", 0)
+        total_class_recs += c_total
+        total_class_attended += c_att
+
+        l_stats = lesson_att_agg.get(cg.pk, {})
+        l_total = l_stats.get("total", 0)
+        l_att = l_stats.get("attended", 0)
+        total_lesson_recs += l_total
+        total_lesson_attended += l_att
+
+        class_health_rows.append(
+            {
+                "class_group": cg,
+                "enrolled_count": enrolled_by_class.get(cg.pk, 0),
+                "class_attendance_rate": (
+                    round((c_att / c_total) * 100.0, 1) if c_total > 0 else None
+                ),
+                "class_absent_count": c_stats.get("absent", 0),
+                "lesson_attendance_rate": (
+                    round((l_att / l_total) * 100.0, 1) if l_total > 0 else None
+                ),
+                "assessments_count": assessments_by_class.get(cg.pk, 0),
+            }
+        )
+
+    student_class_attendance_rate = (
+        round((total_class_attended / total_class_recs) * 100.0, 1)
+        if total_class_recs > 0
+        else 100.0
+    )
+    student_lesson_attendance_rate = (
+        round((total_lesson_attended / total_lesson_recs) * 100.0, 1)
+        if total_lesson_recs > 0
+        else 100.0
+    )
+
+    conduct_qs = TeacherIncidentReport.objects.select_related(
+        "student", "student__class_group", "reported_by"
+    ).order_by("-created_at")
+
     return {
         "academic_year": academic_year,
         "timetable": timetable,
@@ -222,10 +358,19 @@ def get_academic_head_overview(academic_year: AcademicYear) -> Dict[str, Any]:
         "lesson_attendance_sessions": LessonAttendance.objects.filter(
             academic_year=academic_year
         ).count(),
+        "class_attendance_sessions_count": ClassAttendance.objects.filter(
+            academic_year=academic_year
+        ).count(),
+        "student_class_attendance_rate": student_class_attendance_rate,
+        "student_lesson_attendance_rate": student_lesson_attendance_rate,
         "assessments_count": Assessment.objects.filter(
             academic_year=academic_year
         ).count(),
         "departments": departments_summary,
+        "teacher_attendance_summary": teacher_attendance_summary,
+        "class_health_rows": class_health_rows,
+        "conduct_reports_count": conduct_qs.count(),
+        "recent_conduct_reports": list(conduct_qs[:8]),
     }
 
 
@@ -238,13 +383,16 @@ def get_form_master_class_overview(
     academic_year: AcademicYear,
     class_group: ClassGroup,
     actor: Any = None,
+    target_date: Optional[date] = None,
 ) -> Dict[str, Any]:
     """
     Build the Form Master's oversight summary for `class_group` in `academic_year`:
+    - Daily class attendance register with live Exeat & Infirmary indicators
     - Enrolled student roster
     - Assigned subject teachers (`TeacherClassification`)
-    - Lesson attendance breakdown per student (`Present`, `Absent`, `Late`, `Excused`)
+    - Class & Lesson attendance breakdown per student (`Present`, `Absent`, `Late`, `Excused`)
     - Continuous Assessment (SBA + Exam) subject completion and student averages
+    - Classroom conduct reports & disciplinary records for students in the class
     """
     if actor is not None and getattr(actor, "is_authenticated", False):
         profile = get_user_profile(actor)
@@ -293,6 +441,28 @@ def get_form_master_class_overview(
         bucket[rec.status] = bucket.get(rec.status, 0) + 1
         bucket["total"] += 1
 
+    class_records = list(
+        ClassAttendanceRecord.objects.filter(
+            attendance__academic_year=academic_year,
+            attendance__class_group=class_group,
+        ).select_related("student")
+    )
+    class_att_by_student: Dict[Any, Dict[str, int]] = defaultdict(
+        lambda: {
+            "Present": 0,
+            "Absent": 0,
+            "Late": 0,
+            "Excused": 0,
+            "OnExeat": 0,
+            "Infirmary": 0,
+            "total": 0,
+        }
+    )
+    for crec in class_records:
+        cbucket = class_att_by_student[crec.student_id]
+        cbucket[crec.status] = cbucket.get(crec.status, 0) + 1
+        cbucket["total"] += 1
+
     totals = list(
         TotalAssessment.objects.filter(
             assessment__academic_year=academic_year,
@@ -310,6 +480,11 @@ def get_form_master_class_overview(
         att_rate = (
             round((attended / att["total"]) * 100.0, 1) if att["total"] > 0 else 100.0
         )
+        catt = class_att_by_student[st.pk]
+        c_attended = catt["Present"] + catt["Late"]
+        c_att_rate = (
+            round((c_attended / catt["total"]) * 100.0, 1) if catt["total"] > 0 else 100.0
+        )
         st_scores = scores_by_student.get(st.pk, [])
         avg_score = (
             (sum(st_scores, Decimal("0.00")) / Decimal(len(st_scores))).quantize(
@@ -323,10 +498,32 @@ def get_form_master_class_overview(
                 "student": st,
                 "attendance_counts": dict(att),
                 "attendance_rate": att_rate,
+                "class_attendance_counts": dict(catt),
+                "class_attendance_rate": c_att_rate,
                 "subjects_assessed": len(st_scores),
                 "average_score": avg_score,
             }
         )
+
+    daily_sheet = get_class_attendance_sheet(
+        academic_year=academic_year,
+        class_group=class_group,
+        target_date=target_date,
+    )
+    class_sessions_qs = ClassAttendance.objects.filter(
+        academic_year=academic_year,
+        class_group=class_group,
+    ).select_related("marked_by__user")
+    class_conduct_reports = list(
+        TeacherIncidentReport.objects.filter(student__class_group=class_group)
+        .select_related("student", "reported_by", "reviewed_by")
+        .order_by("-created_at")[:10]
+    )
+    class_disciplinary_records = list(
+        DisciplinaryRecord.objects.filter(student__class_group=class_group)
+        .select_related("student")
+        .order_by("-created_at")[:10]
+    )
 
     return {
         "academic_year": academic_year,
@@ -335,6 +532,11 @@ def get_form_master_class_overview(
         "students_count": len(students),
         "subject_allocations": classifications,
         "student_summaries": student_summaries,
+        "daily_sheet": daily_sheet,
+        "class_attendance_sessions_count": class_sessions_qs.count(),
+        "recent_class_sessions": list(class_sessions_qs[:7]),
+        "class_conduct_reports": class_conduct_reports,
+        "class_disciplinary_records": class_disciplinary_records,
     }
 
 
@@ -623,3 +825,774 @@ def recalculate_total_assessments(
             tot.save(update_fields=["position", "updated_at"])
 
     return upserted
+
+
+# ==============================================================================
+# 5. TEACHER ATTENDANCE TRACKING (HOD & ACADEMIC HEAD)
+# ==============================================================================
+
+
+@transaction.atomic
+def record_teacher_attendance(
+    academic_year: AcademicYear,
+    teacher: UserProfile,
+    status: str,
+    attendance_date: Optional[date] = None,
+    department: Optional[Department] = None,
+    schedule: Optional[Schedule] = None,
+    check_in_time: Optional[time] = None,
+    recorded_by: Any = None,
+    remarks: str = "",
+    academic_term: Optional[AcademicTerm] = None,
+) -> TeacherAttendance:
+    """
+    Create or update a `TeacherAttendance` record for `teacher` on `attendance_date`.
+
+    Authorized for Academic Head / System Administrator (school-wide) or an HOD
+    overseeing the teacher's home or allocated department.
+    """
+    valid_statuses = {choice[0] for choice in TeacherAttendance.Status.choices}
+    if status not in valid_statuses:
+        raise ValidationError(
+            f"Invalid teacher attendance status '{status}'. Valid choices: {', '.join(sorted(valid_statuses))}."
+        )
+
+    if not teacher.is_teaching_staff:
+        raise ValidationError(
+            "Teacher attendance can only be recorded for active teaching staff."
+        )
+
+    if recorded_by is not None and getattr(recorded_by, "is_authenticated", False):
+        if not (recorded_by.is_superuser or is_academic_head_or_admin(recorded_by)):
+            if not is_hod_user(recorded_by):
+                raise PermissionDenied(
+                    "Only an HOD, Academic Head, or Administrator may record teacher attendance."
+                )
+            actor_profile = get_user_profile(recorded_by)
+            headed_ids = set(
+                Department.objects.filter(head=actor_profile).values_list("id", flat=True)
+            )
+
+            teacher_dept_ids = set(
+                TeacherClassification.objects.filter(
+                    academic_year=academic_year,
+                    teacher=teacher,
+                ).values_list("subject__department_id", flat=True)
+            )
+            if teacher.department_id:
+                teacher_dept_ids.add(teacher.department_id)
+            if department and department.pk not in headed_ids:
+                raise PermissionDenied(
+                    "As HOD, you can only record attendance within your department."
+                )
+            if not (headed_ids & teacher_dept_ids) and not (
+                department and department.pk in headed_ids
+            ):
+                raise PermissionDenied(
+                    "As HOD, you can only record attendance for teachers in your department."
+                )
+
+    att_date = attendance_date or timezone.localdate()
+    resolved_dept = department or teacher.department
+    if resolved_dept is None:
+        first_alloc = (
+            TeacherClassification.objects.filter(
+                academic_year=academic_year, teacher=teacher
+            )
+            .select_related("subject__department")
+            .first()
+        )
+        if first_alloc and first_alloc.subject_id:
+            resolved_dept = first_alloc.subject.department
+
+    recorder_user = (
+        recorded_by
+        if recorded_by is not None and getattr(recorded_by, "is_authenticated", False)
+        else None
+    )
+    existing = TeacherAttendance.objects.filter(
+        teacher=teacher,
+        date=att_date,
+        schedule=schedule,
+    ).first()
+    if existing:
+        existing.academic_year = academic_year
+        if academic_term is not None:
+            existing.academic_term = academic_term
+        existing.department = resolved_dept
+        existing.status = status
+        if check_in_time is not None:
+            existing.check_in_time = check_in_time
+        if recorder_user is not None:
+            existing.recorded_by = recorder_user
+        existing.remarks = (remarks or "").strip()
+        existing.save()
+        return existing
+
+    return TeacherAttendance.objects.create(
+        academic_year=academic_year,
+        academic_term=academic_term,
+        teacher=teacher,
+        department=resolved_dept,
+        schedule=schedule,
+        date=att_date,
+        status=status,
+        check_in_time=check_in_time,
+        recorded_by=recorder_user,
+        remarks=(remarks or "").strip(),
+    )
+
+
+def get_department_teacher_attendance_summary(
+    academic_year: AcademicYear,
+    department: Optional[Department] = None,
+    target_date: Optional[date] = None,
+) -> Dict[str, Any]:
+    """
+    Build a teacher attendance and lesson-delivery summary for either a specific
+    `department` (HOD view) or all teaching staff school-wide (Academic Head view).
+    """
+    day = target_date or timezone.localdate()
+
+    if department is not None:
+        allocated_ids = set(
+            TeacherClassification.objects.filter(
+                academic_year=academic_year,
+                subject__department=department,
+                teacher__user__is_active=True,
+            )
+            .exclude(teacher__role__in=NON_TEACHING_ROLES)
+            .filter(Q(teacher__role=StaffRole.TEACHER) | Q(teacher__is_teacher=True))
+            .values_list("teacher_id", flat=True)
+        )
+        dept_member_ids = set(
+            UserProfile.objects.filter(
+                department=department,
+                user__is_active=True,
+            )
+            .exclude(role__in=NON_TEACHING_ROLES)
+            .filter(Q(role=StaffRole.TEACHER) | Q(is_teacher=True))
+            .values_list("pk", flat=True)
+        )
+        teacher_ids = allocated_ids | dept_member_ids
+    else:
+        eligible_ids = set(
+            UserProfile.objects.filter(user__is_active=True)
+            .exclude(role__in=NON_TEACHING_ROLES)
+            .filter(Q(role=StaffRole.TEACHER) | Q(is_teacher=True))
+            .values_list("pk", flat=True)
+        )
+        allocated_ids = set(
+            TeacherClassification.objects.filter(
+                academic_year=academic_year,
+                teacher__user__is_active=True,
+            )
+            .exclude(teacher__role__in=NON_TEACHING_ROLES)
+            .filter(Q(teacher__role=StaffRole.TEACHER) | Q(teacher__is_teacher=True))
+            .values_list("teacher_id", flat=True)
+        )
+        teacher_ids = eligible_ids | allocated_ids
+
+    teachers = list(
+        UserProfile.objects.filter(pk__in=teacher_ids, user__is_active=True)
+        .select_related("user", "department")
+        .order_by("user__first_name", "user__last_name", "user__username")
+    )
+
+    today_by_teacher: Dict[Any, TeacherAttendance] = {}
+    counts_by_teacher: Dict[Any, Dict[str, int]] = defaultdict(
+        lambda: {"Present": 0, "Late": 0, "Absent": 0, "OfficialDuty": 0, "total": 0}
+    )
+    if teachers:
+        att_qs = TeacherAttendance.objects.filter(
+            academic_year=academic_year,
+            teacher__in=teachers,
+            schedule__isnull=True,
+        )
+        for rec in att_qs:
+            bucket = counts_by_teacher[rec.teacher_id]
+            bucket[rec.status] = bucket.get(rec.status, 0) + 1
+            bucket["total"] += 1
+            if rec.date == day:
+                today_by_teacher[rec.teacher_id] = rec
+
+    alloc_filter = Q(academic_year=academic_year)
+    lesson_filter = Q(academic_year=academic_year)
+    assess_filter = Q(academic_year=academic_year)
+    if department is not None:
+        alloc_filter &= Q(subject__department=department)
+        lesson_filter &= Q(subject__department=department)
+        assess_filter &= Q(subject__department=department)
+
+    alloc_counts = {
+        row["teacher_id"]: row["cnt"]
+        for row in TeacherClassification.objects.filter(alloc_filter, teacher__in=teachers)
+        .values("teacher_id")
+        .annotate(cnt=Count("id"))
+    } if teachers else {}
+    lesson_counts = {
+        row["teacher_id"]: row["cnt"]
+        for row in LessonAttendance.objects.filter(lesson_filter, teacher__in=teachers)
+        .values("teacher_id")
+        .annotate(cnt=Count("id"))
+    } if teachers else {}
+    assessment_counts = {
+        row["teacher_id"]: row["cnt"]
+        for row in Assessment.objects.filter(assess_filter, teacher__in=teachers)
+        .values("teacher_id")
+        .annotate(cnt=Count("id"))
+    } if teachers else {}
+
+    present_today = 0
+    late_today = 0
+    absent_today = 0
+    duty_today = 0
+    unmarked_today = 0
+
+    rows: List[Dict[str, Any]] = []
+    for t in teachers:
+        today_rec = today_by_teacher.get(t.pk)
+        if today_rec:
+            if today_rec.status == TeacherAttendance.Status.PRESENT:
+                present_today += 1
+            elif today_rec.status == TeacherAttendance.Status.LATE:
+                late_today += 1
+            elif today_rec.status == TeacherAttendance.Status.ABSENT:
+                absent_today += 1
+            elif today_rec.status == TeacherAttendance.Status.OFFICIAL_DUTY:
+                duty_today += 1
+        else:
+            unmarked_today += 1
+
+        yr_counts = counts_by_teacher[t.pk]
+        rows.append(
+            {
+                "teacher": t,
+                "department": t.department,
+                "today_record": today_rec,
+                "today_status": today_rec.status if today_rec else "",
+                "today_remarks": today_rec.remarks if today_rec else "",
+                "present_count": yr_counts["Present"],
+                "late_count": yr_counts["Late"],
+                "absent_count": yr_counts["Absent"],
+                "duty_count": yr_counts["OfficialDuty"],
+                "total_days_marked": yr_counts["total"],
+                "allocated_classes_count": alloc_counts.get(t.pk, 0),
+                "lessons_logged_count": lesson_counts.get(t.pk, 0),
+                "sba_assessments_count": assessment_counts.get(t.pk, 0),
+            }
+        )
+
+    return {
+        "target_date": day,
+        "total_teachers": len(rows),
+        "present_today": present_today,
+        "late_today": late_today,
+        "absent_today": absent_today,
+        "duty_today": duty_today,
+        "unmarked_today": unmarked_today,
+        "rows": rows,
+    }
+
+
+# ==============================================================================
+# 6. FORM MASTER DAILY CLASS ATTENDANCE (WITH EXEAT / SICK BAY INTEGRATION)
+# ==============================================================================
+
+
+def _active_exeat_ids_for_students(student_ids: Sequence[Any]) -> set:
+    if not student_ids:
+        return set()
+    movement_ids = ExeatMovement.objects.filter(
+        exeat__student_id__in=student_ids,
+        actual_departure__isnull=False,
+        actual_return__isnull=True,
+    ).values_list("exeat__student_id", flat=True)
+    reconciled_ids = ExeatReconciliation.objects.filter(
+        exeat__student_id__in=student_ids,
+        outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+        actual_return__isnull=True,
+    ).values_list("exeat__student_id", flat=True)
+    return set(movement_ids).union(reconciled_ids)
+
+
+def _active_infirmary_ids_for_students(student_ids: Sequence[Any]) -> set:
+    if not student_ids:
+        return set()
+    return set(
+        SickBayVisit.objects.filter(
+            student_id__in=student_ids,
+            checked_out_at__isnull=True,
+        ).values_list("student_id", flat=True)
+    )
+
+
+def get_class_attendance_sheet(
+    academic_year: AcademicYear,
+    class_group: ClassGroup,
+    target_date: Optional[date] = None,
+) -> Dict[str, Any]:
+    """
+    Build the daily classroom register for `class_group` on `target_date`, pre-flagging
+    boarders currently out on an approved Exeat or admitted in the Sick Bay.
+    """
+    day = target_date or timezone.localdate()
+    students = list(
+        Student.objects.filter(
+            class_group=class_group,
+            status=Student.EnrollmentStatus.ENROLLED,
+        ).order_by("full_name")
+    )
+    student_ids = [s.pk for s in students]
+    exeat_ids = _active_exeat_ids_for_students(student_ids)
+    infirmary_ids = _active_infirmary_ids_for_students(student_ids)
+
+    session = ClassAttendance.objects.filter(
+        class_group=class_group,
+        date=day,
+    ).select_related("marked_by__user").first()
+    existing_by_student: Dict[Any, ClassAttendanceRecord] = {}
+    if session:
+        for rec in ClassAttendanceRecord.objects.filter(attendance=session):
+            existing_by_student[rec.student_id] = rec
+
+    rows: List[Dict[str, Any]] = []
+    present_count = 0
+    absent_count = 0
+    late_count = 0
+    exeat_count = 0
+    infirmary_count = 0
+
+    for st in students:
+        existing = existing_by_student.get(st.pk)
+        is_on_exeat = st.pk in exeat_ids
+        is_in_infirmary = st.pk in infirmary_ids
+        if existing:
+            suggested = existing.status
+        elif is_on_exeat:
+            suggested = ClassAttendanceRecord.Status.ON_EXEAT
+        elif is_in_infirmary:
+            suggested = ClassAttendanceRecord.Status.INFIRMARY
+        else:
+            suggested = ClassAttendanceRecord.Status.PRESENT
+
+        if suggested == ClassAttendanceRecord.Status.PRESENT:
+            present_count += 1
+        elif suggested == ClassAttendanceRecord.Status.ABSENT:
+            absent_count += 1
+        elif suggested == ClassAttendanceRecord.Status.LATE:
+            late_count += 1
+        elif suggested == ClassAttendanceRecord.Status.ON_EXEAT:
+            exeat_count += 1
+        elif suggested == ClassAttendanceRecord.Status.INFIRMARY:
+            infirmary_count += 1
+
+        rows.append(
+            {
+                "student": st,
+                "existing": existing,
+                "status": suggested,
+                "remarks": existing.remarks if existing else "",
+                "is_on_exeat": is_on_exeat,
+                "is_in_infirmary": is_in_infirmary,
+            }
+        )
+
+    return {
+        "target_date": day,
+        "session": session,
+        "is_marked": session is not None,
+        "students_count": len(students),
+        "present_count": present_count,
+        "absent_count": absent_count,
+        "late_count": late_count,
+        "exeat_count": exeat_count,
+        "infirmary_count": infirmary_count,
+        "rows": rows,
+    }
+
+
+@transaction.atomic
+def record_daily_class_attendance(
+    academic_year: AcademicYear,
+    class_group: ClassGroup,
+    actor: Any = None,
+    status_by_student_id: Optional[Mapping[Any, str]] = None,
+    remarks_by_student_id: Optional[Mapping[Any, str]] = None,
+    attendance_date: Optional[date] = None,
+    academic_term: Optional[AcademicTerm] = None,
+    notes: str = "",
+) -> ClassAttendance:
+    """
+    Create or update a Form Master's daily `ClassAttendance` register and per-student
+    `ClassAttendanceRecord` rows for `class_group`.
+    """
+    actor_profile = (
+        get_user_profile(actor)
+        if actor is not None and getattr(actor, "is_authenticated", False)
+        else None
+    )
+    if actor is not None and getattr(actor, "is_authenticated", False):
+        is_assigned_fm = bool(
+            actor_profile
+            and (
+                FormMasterAssignment.objects.filter(
+                    academic_year=academic_year,
+                    class_group=class_group,
+                    teacher=actor_profile,
+                    is_active=True,
+                ).exists()
+                or class_group.form_master_id == actor_profile.pk
+            )
+        )
+        if not (
+            actor.is_superuser
+            or is_assigned_fm
+            or is_academic_head_or_admin(actor)
+        ):
+            raise PermissionDenied(
+                "Only the assigned Form Master, Academic Head, or Administrator may mark daily class attendance."
+            )
+
+    valid_statuses = {choice[0] for choice in ClassAttendanceRecord.Status.choices}
+    status_map = {str(k): v for k, v in (status_by_student_id or {}).items()}
+    remarks_map = {str(k): v for k, v in (remarks_by_student_id or {}).items()}
+
+    for st_val in status_map.values():
+        if st_val not in valid_statuses:
+            raise ValidationError(
+                f"Invalid class attendance status '{st_val}'. Valid choices: {', '.join(sorted(valid_statuses))}."
+            )
+
+    att_date = attendance_date or timezone.localdate()
+    session, _ = ClassAttendance.objects.update_or_create(
+        class_group=class_group,
+        date=att_date,
+        defaults={
+            "academic_year": academic_year,
+            "academic_term": academic_term,
+            "marked_by": actor_profile,
+            "notes": (notes or "").strip(),
+        },
+    )
+
+    students = list(
+        Student.objects.filter(
+            class_group=class_group,
+            status=Student.EnrollmentStatus.ENROLLED,
+        ).order_by("full_name")
+    )
+    student_ids = [s.pk for s in students]
+    exeat_ids = _active_exeat_ids_for_students(student_ids)
+    infirmary_ids = _active_infirmary_ids_for_students(student_ids)
+
+    for st in students:
+        st_key = str(st.pk)
+        if st_key in status_map:
+            chosen_status = status_map[st_key]
+        elif st.pk in exeat_ids:
+            chosen_status = ClassAttendanceRecord.Status.ON_EXEAT
+        elif st.pk in infirmary_ids:
+            chosen_status = ClassAttendanceRecord.Status.INFIRMARY
+        else:
+            chosen_status = ClassAttendanceRecord.Status.PRESENT
+        chosen_remark = remarks_map.get(st_key, "")
+        ClassAttendanceRecord.objects.update_or_create(
+            attendance=session,
+            student=st,
+            defaults={
+                "status": chosen_status,
+                "remarks": (chosen_remark or "").strip(),
+            },
+        )
+
+    return session
+
+
+# ==============================================================================
+# 7. ASSESSMENT REMINDERS & TEACHER WORKSPACE OVERVIEW
+# ==============================================================================
+
+
+@transaction.atomic
+def create_assessment_reminder(
+    academic_year: AcademicYear,
+    teacher: UserProfile,
+    title: str,
+    due_date: date,
+    actor: Any = None,
+    class_group: Optional[ClassGroup] = None,
+    subject: Optional[Subject] = None,
+    notes: str = "",
+    academic_term: Optional[AcademicTerm] = None,
+) -> AssessmentReminder:
+    """
+    Create an `AssessmentReminder` for `teacher` (either self-scheduled or assigned
+    by an HOD / Academic Head) and notify the teacher when assigned by leadership.
+    """
+    cleaned_title = (title or "").strip()
+    if not cleaned_title:
+        raise ValidationError({"title": "Reminder title is required."})
+    if not due_date:
+        raise ValidationError({"due_date": "Due date is required."})
+    if teacher.role in NON_TEACHING_ROLES or not teacher.is_teaching_staff:
+        raise ValidationError(
+            {"teacher": "Assessment reminders can only be sent to active teaching staff."}
+        )
+
+    actor_profile = (
+        get_user_profile(actor)
+        if actor is not None and getattr(actor, "is_authenticated", False)
+        else None
+    )
+    if actor is not None and getattr(actor, "is_authenticated", False):
+        is_self = bool(actor_profile and actor_profile.pk == teacher.pk)
+        is_senior = bool(actor.is_superuser or is_academic_head_or_admin(actor))
+        if not (is_senior or is_self or is_hod_user(actor)):
+            raise PermissionDenied(
+                "You do not have permission to create an assessment reminder for this teacher."
+            )
+        if not is_senior and not is_self and is_hod_user(actor):
+            headed_ids = set(
+                Department.objects.filter(head=actor_profile).values_list("id", flat=True)
+            )
+            if subject and subject.department_id not in headed_ids:
+                raise PermissionDenied(
+                    "As HOD, you can only send assessment reminders for subjects in your department."
+                )
+            teacher_dept_ids = set(
+                TeacherClassification.objects.filter(
+                    academic_year=academic_year,
+                    teacher=teacher,
+                ).values_list("subject__department_id", flat=True)
+            )
+            if teacher.department_id:
+                teacher_dept_ids.add(teacher.department_id)
+            if not (headed_ids & teacher_dept_ids):
+                raise PermissionDenied(
+                    "As HOD, you can only send assessment reminders to teachers in your department."
+                )
+
+    reminder = AssessmentReminder.objects.create(
+        academic_year=academic_year,
+        academic_term=academic_term,
+        teacher=teacher,
+        created_by=(
+            actor
+            if actor is not None and getattr(actor, "is_authenticated", False)
+            else None
+        ),
+        class_group=class_group,
+        subject=subject,
+        title=cleaned_title,
+        due_date=due_date,
+        notes=(notes or "").strip(),
+    )
+
+    if (
+        actor is not None
+        and getattr(actor, "is_authenticated", False)
+        and actor_profile != teacher
+        and teacher.user_id
+    ):
+        scope_label = ""
+        if subject and class_group:
+            scope_label = f" ({subject.display_label} · {class_group.name})"
+        elif subject:
+            scope_label = f" ({subject.display_label})"
+        elif class_group:
+            scope_label = f" ({class_group.name})"
+        StaffNotification.objects.create(
+            user=teacher.user,
+            kind=StaffNotification.Kind.ASSESSMENT_REMINDER,
+            title=f"Assessment Reminder: {cleaned_title}",
+            message=(
+                f"Assessment reminder due {due_date:%Y-%m-%d}{scope_label}. "
+                f"{(notes or '').strip()}"
+            ).strip(),
+            url="/teaching/",
+        )
+
+    return reminder
+
+
+@transaction.atomic
+def toggle_assessment_reminder(
+    reminder: AssessmentReminder,
+    actor: Any = None,
+) -> AssessmentReminder:
+    """Mark an `AssessmentReminder` completed or reopen it."""
+    if actor is not None and getattr(actor, "is_authenticated", False):
+        actor_profile = get_user_profile(actor)
+        is_self = bool(actor_profile and actor_profile.pk == reminder.teacher_id)
+        if not (
+            actor.is_superuser
+            or is_self
+            or is_academic_head_or_admin(actor)
+            or is_hod_user(actor)
+        ):
+            raise PermissionDenied(
+                "You do not have permission to update this assessment reminder."
+            )
+
+    reminder.is_completed = not reminder.is_completed
+    reminder.completed_at = timezone.now() if reminder.is_completed else None
+    reminder.save(update_fields=["is_completed", "completed_at", "updated_at"])
+    return reminder
+
+
+def get_teacher_workspace_overview(
+    academic_year: Optional[AcademicYear],
+    active_term: Optional[AcademicTerm],
+    profile: Optional[UserProfile],
+) -> Dict[str, Any]:
+    """
+    Compile assignment SBA/exam mark-completion progress, active & completed
+    `AssessmentReminder`s, and personal `TeacherAttendance` summary for `profile`.
+    """
+    if not academic_year or not profile:
+        return {
+            "assignment_cards": [],
+            "active_reminders": [],
+            "completed_reminders": [],
+            "overdue_reminders_count": 0,
+            "my_attendance_counts": {
+                "Present": 0,
+                "Late": 0,
+                "Absent": 0,
+                "OfficialDuty": 0,
+                "total": 0,
+            },
+        }
+
+    assignments = list(
+        TeacherClassification.objects.filter(
+            academic_year=academic_year,
+            teacher=profile,
+        )
+        .select_related("subject", "class_group", "subject__department")
+        .order_by("class_group__name", "subject__name")
+    )
+
+    cg_ids = list({a.class_group_id for a in assignments})
+    sub_ids = list({a.subject_id for a in assignments})
+
+    enrolled_by_class = {
+        row["class_group_id"]: row["cnt"]
+        for row in Student.objects.filter(
+            class_group_id__in=cg_ids,
+            status=Student.EnrollmentStatus.ENROLLED,
+        )
+        .values("class_group_id")
+        .annotate(cnt=Count("id"))
+    } if cg_ids else {}
+
+    lessons_by_pair = {
+        (row["class_group_id"], row["subject_id"]): row["cnt"]
+        for row in LessonAttendance.objects.filter(
+            academic_year=academic_year,
+            teacher=profile,
+        )
+        .values("class_group_id", "subject_id")
+        .annotate(cnt=Count("id"))
+    }
+
+    assess_qs = Assessment.objects.filter(
+        academic_year=academic_year,
+        class_group_id__in=cg_ids,
+        subject_id__in=sub_ids,
+    ).select_related("examination")
+    if active_term:
+        assess_qs = assess_qs.filter(Q(academic_term=active_term) | Q(academic_term__isnull=True))
+
+    assessments_by_pair: Dict[Tuple[Any, Any], Assessment] = {}
+    for ass in assess_qs:
+        key = (ass.class_group_id, ass.subject_id)
+        if key not in assessments_by_pair or ass.academic_term_id == (
+            active_term.pk if active_term else None
+        ):
+            assessments_by_pair[key] = ass
+
+    assess_ids = [a.pk for a in assessments_by_pair.values()]
+    cw_counts = {
+        row["assessment_id"]: row["cnt"]
+        for row in ClassWork.objects.filter(assessment_id__in=assess_ids)
+        .values("assessment_id")
+        .annotate(cnt=Count("id"))
+    } if assess_ids else {}
+    cw_mark_counts = {
+        row["classwork__assessment_id"]: row["cnt"]
+        for row in ClassWorkMark.objects.filter(classwork__assessment_id__in=assess_ids)
+        .values("classwork__assessment_id")
+        .annotate(cnt=Count("id"))
+    } if assess_ids else {}
+    exam_mark_counts = {
+        row["examination__assessment_id"]: row["cnt"]
+        for row in ExamMark.objects.filter(examination__assessment_id__in=assess_ids)
+        .values("examination__assessment_id")
+        .annotate(cnt=Count("id"))
+    } if assess_ids else {}
+
+    assignment_cards: List[Dict[str, Any]] = []
+    for tc in assignments:
+        enrolled = enrolled_by_class.get(tc.class_group_id, 0)
+        ass = assessments_by_pair.get((tc.class_group_id, tc.subject_id))
+        exercises_count = cw_counts.get(ass.pk, 0) if ass else 0
+        cw_marks = cw_mark_counts.get(ass.pk, 0) if ass else 0
+        exam_marks = exam_mark_counts.get(ass.pk, 0) if ass else 0
+        marks_expected = enrolled * (exercises_count + 1) if enrolled > 0 else 0
+        marks_entered = cw_marks + exam_marks
+        completion_pct = (
+            min(100, round((marks_entered / marks_expected) * 100))
+            if marks_expected > 0
+            else 0
+        )
+        assignment_cards.append(
+            {
+                "classification": tc,
+                "enrolled_count": enrolled,
+                "lessons_logged": lessons_by_pair.get(
+                    (tc.class_group_id, tc.subject_id), 0
+                ),
+                "sba_exercises_count": exercises_count,
+                "cw_marks_entered": cw_marks,
+                "exam_marks_entered": exam_marks,
+                "marks_entered": marks_entered,
+                "marks_expected": marks_expected,
+                "mark_completion_pct": completion_pct,
+            }
+        )
+
+    reminders = list(
+        AssessmentReminder.objects.filter(
+            academic_year=academic_year,
+            teacher=profile,
+        )
+        .select_related("class_group", "subject", "created_by")
+        .order_by("is_completed", "due_date", "-created_at")
+    )
+    active_reminders = [r for r in reminders if not r.is_completed]
+    completed_reminders = [r for r in reminders if r.is_completed][:8]
+    overdue_reminders_count = sum(1 for r in active_reminders if r.is_overdue)
+
+    att_counts = {"Present": 0, "Late": 0, "Absent": 0, "OfficialDuty": 0, "total": 0}
+    for row in (
+        TeacherAttendance.objects.filter(
+            academic_year=academic_year,
+            teacher=profile,
+            schedule__isnull=True,
+        )
+        .values("status")
+        .annotate(cnt=Count("id"))
+    ):
+        att_counts[row["status"]] = row["cnt"]
+        att_counts["total"] += row["cnt"]
+
+    return {
+        "assignment_cards": assignment_cards,
+        "active_reminders": active_reminders,
+        "completed_reminders": completed_reminders,
+        "overdue_reminders_count": overdue_reminders_count,
+        "my_attendance_counts": att_counts,
+    }
+

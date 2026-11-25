@@ -39,6 +39,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from core.models import (
@@ -278,6 +279,17 @@ def configure_yearly_bell_schedule(
       -> generates 8 lesson periods/day (`1ST`..`8TH` = 40 periods/week), with
          `CLOSING` bookend automatically shifted to `16:00-17:00`.
     """
+    prev_lessons_start = (
+        _parse_time_value(timetable.lessons_start_time)
+        if timetable.lessons_start_time
+        else None
+    )
+    prev_lessons_end = (
+        _parse_time_value(timetable.lessons_end_time)
+        if timetable.lessons_end_time
+        else None
+    )
+
     if lessons_start_time is not None:
         timetable.lessons_start_time = _parse_time_value(lessons_start_time)
     if lessons_end_time is not None:
@@ -390,16 +402,97 @@ def configure_yearly_bell_schedule(
             )
         )
 
-    TimeSlot.objects.filter(timetable=timetable).delete()
-    for idx, (label, start_t, end_t, slot_type) in enumerate(raw_definitions, start=1):
-        TimeSlot.objects.create(
-            timetable=timetable,
-            order=idx,
-            label=label,
-            start=start_t,
-            end=end_t,
-            type=slot_type,
+    # Reconcile TimeSlot rows in place so surviving slots retain their PKs and
+    # keep attached ReservedPeriods, Periods, Schedules, and TeacherPreferences.
+    existing_slots = list(
+        TimeSlot.objects.filter(timetable=timetable).order_by("order", "start")
+    )
+    TimeSlot.objects.filter(timetable=timetable).update(can_be_double_with=None)
+
+    matched_by_def_idx: Dict[int, TimeSlot] = {}
+    matched_slot_ids: Set[Any] = set()
+
+    # Pass 1: exact normalized (SlotType, label) match
+    for def_idx, (label, _start_t, _end_t, slot_type) in enumerate(raw_definitions):
+        norm_label = (label or "").strip().upper()
+        for slot in existing_slots:
+            if slot.pk in matched_slot_ids or slot.type != slot_type:
+                continue
+            if (slot.label or "").strip().upper() == norm_label:
+                matched_by_def_idx[def_idx] = slot
+                matched_slot_ids.add(slot.pk)
+                break
+
+    # Pass 2: positional/role fallback within the same SlotType
+    for def_idx, (_label, start_t, end_t, slot_type) in enumerate(raw_definitions):
+        if def_idx in matched_by_def_idx:
+            continue
+        if slot_type in (TimeSlot.SlotType.LESSON, TimeSlot.SlotType.BREAK):
+            for slot in existing_slots:
+                if slot.pk in matched_slot_ids or slot.type != slot_type:
+                    continue
+                matched_by_def_idx[def_idx] = slot
+                matched_slot_ids.add(slot.pk)
+                break
+        elif slot_type == TimeSlot.SlotType.PREP:
+            is_morning_def = end_t <= timetable.lessons_start_time
+            for slot in existing_slots:
+                if slot.pk in matched_slot_ids or slot.type != TimeSlot.SlotType.PREP:
+                    continue
+                role_matches = (
+                    (prev_lessons_start is not None and slot.end <= prev_lessons_start)
+                    if is_morning_def
+                    else (prev_lessons_end is not None and slot.start >= prev_lessons_end)
+                )
+                if role_matches:
+                    matched_by_def_idx[def_idx] = slot
+                    matched_slot_ids.add(slot.pk)
+                    break
+
+    obsolete_ids = [s.pk for s in existing_slots if s.pk not in matched_slot_ids]
+    if obsolete_ids:
+        TimeSlot.objects.filter(timetable=timetable, pk__in=obsolete_ids).delete()
+
+    # Shift surviving slot order values out of 1..N before re-indexing so
+    # unique_timeslot_order_per_timetable never collides when bookends/breaks shift order.
+    if matched_slot_ids:
+        max_existing_order = max(
+            (s.order for s in existing_slots if s.pk in matched_slot_ids),
+            default=0,
         )
+        offset = max(max_existing_order, len(raw_definitions)) + 100
+        TimeSlot.objects.filter(timetable=timetable).update(order=F("order") + offset)
+
+    for def_idx, (label, start_t, end_t, slot_type) in enumerate(raw_definitions):
+        idx = def_idx + 1
+        matched_slot = matched_by_def_idx.get(def_idx)
+        if matched_slot is not None:
+            matched_slot.order = idx
+            matched_slot.label = label
+            matched_slot.start = start_t
+            matched_slot.end = end_t
+            matched_slot.type = slot_type
+            matched_slot.can_be_double_with = None
+            matched_slot.save(
+                update_fields=[
+                    "order",
+                    "label",
+                    "start",
+                    "end",
+                    "type",
+                    "can_be_double_with",
+                    "updated_at",
+                ]
+            )
+        else:
+            TimeSlot.objects.create(
+                timetable=timetable,
+                order=idx,
+                label=label,
+                start=start_t,
+                end=end_t,
+                type=slot_type,
+            )
 
     sync_timetable_periods(timetable)
     return list(TimeSlot.objects.filter(timetable=timetable).order_by("order"))
@@ -539,6 +632,17 @@ def assign_teacher_to_subject_class(
     """
     Assign or re-assign a teacher to a (Subject, ClassGroup) for an AcademicYear.
     """
+    if teacher.role in {
+        StaffRole.UNASSIGNED,
+        StaffRole.ADMIN,
+        StaffRole.GATE_OFFICER,
+        StaffRole.MEDICAL,
+        StaffRole.COUNSELLOR,
+    } or not teacher.is_teaching_staff:
+        raise ValidationError(
+            "Only staff members marked as a Classroom / Subject Teacher can be assigned to teach a subject."
+        )
+
     if assigned_by is not None and getattr(assigned_by, "is_authenticated", False):
         actor_profile = get_user_profile(assigned_by)
         if not (
@@ -552,8 +656,6 @@ def assign_teacher_to_subject_class(
             headed_ids = set(
                 Department.objects.filter(head=actor_profile).values_list("id", flat=True)
             )
-            if actor_profile.department_id:
-                headed_ids.add(actor_profile.department_id)
             if subject.department_id not in headed_ids:
                 raise PermissionDenied(
                     f"As HOD, you can only assign subjects within your department ({subject.department.name})."
@@ -649,7 +751,7 @@ def notify_assigned_teachers_for_year(
             kind=StaffNotification.Kind.TEACHING_ASSIGNMENT,
             title=f"Teaching Assignments for {academic_year.name}",
             message=message,
-            url="/teachers/dashboard/",
+            url="/teaching/",
         )
         created_notifications.append(notif)
 

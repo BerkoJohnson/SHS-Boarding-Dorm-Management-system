@@ -1,5 +1,5 @@
 from django.urls import path
-from . import teacher_views, views
+from . import teacher_views, timetable_views, views
 from .services.guardian_decisions import DECISION_PATH_PREFIX
 
 app_name = "core"
@@ -8,10 +8,33 @@ urlpatterns = [
     path("login/", views.StaffLoginView.as_view(), name="login"),
     path("webhooks/whatsapp/", views.whatsapp_webhook_view, name="whatsapp_webhook"),
     path("", views.dashboard_view, name="dashboard"),
+    path("workspace/switch/", teacher_views.switch_workspace_view, name="switch_workspace"),
     path("teacher/students/", teacher_views.student_lookup, name="teacher_student_lookup"),
     path("teacher/incidents/", teacher_views.incident_list, name="teacher_incident_list"),
     path("teacher/incidents/new/", teacher_views.incident_create, name="teacher_incident_create"),
     path("teacher/incidents/<uuid:pk>/", teacher_views.incident_detail, name="teacher_incident_detail"),
+    # Timetable Studio & Print Views
+    path("timetable/", timetable_views.timetable_dashboard_view, name="timetable_dashboard"),
+    path("timetable/curriculum/", timetable_views.curriculum_setup_view, name="timetable_curriculum"),
+    path("timetable/settings/", timetable_views.timetable_settings_view, name="timetable_settings"),
+    path("timetable/generate/", timetable_views.timetable_generate_view, name="timetable_generate"),
+    path("timetable/notify-teachers/", timetable_views.timetable_notify_teachers_view, name="timetable_notify_teachers"),
+    path("timetable/class/<uuid:class_pk>/", timetable_views.classroom_timetable_view, name="classroom_timetable"),
+    path("timetable/class/<uuid:class_pk>/slot/", timetable_views.timetable_update_slot_view, name="timetable_update_slot"),
+    path("timetable/teacher/<uuid:teacher_pk>/", timetable_views.teacher_timetable_view, name="teacher_timetable"),
+    path("timetable/print/class/<uuid:class_pk>/", timetable_views.print_classroom_timetable_view, name="print_classroom_timetable"),
+    path("timetable/print/teacher/<uuid:teacher_pk>/", timetable_views.print_teacher_timetable_view, name="print_teacher_timetable"),
+    path("timetable/print/all/", timetable_views.print_all_timetables_view, name="print_all_timetables"),
+    # Teaching & Learning / Governance Workspaces
+    path("teaching/", teacher_views.teaching_hub_view, name="teaching_hub"),
+    path("teachers/dashboard/", teacher_views.teaching_hub_view, name="teachers_dashboard_alias"),
+    path("teaching/preferences/", teacher_views.teacher_preferences_view, name="teacher_preferences"),
+    path("teaching/hod/", teacher_views.hod_dashboard_view, name="hod_dashboard"),
+    path("teaching/academic-head/", teacher_views.academic_head_dashboard_view, name="academic_head_dashboard"),
+    path("academics/form-master/", teacher_views.form_master_dashboard_view, name="form_master_dashboard"),
+    path("teaching/form-master/<uuid:class_pk>/", teacher_views.form_master_detail_view, name="form_master_detail"),
+    path("teaching/class/<uuid:class_pk>/subject/<uuid:subject_pk>/attendance/", teacher_views.lesson_attendance_view, name="lesson_attendance"),
+    path("teaching/class/<uuid:class_pk>/subject/<uuid:subject_pk>/assessment/", teacher_views.subject_assessment_view, name="subject_assessment"),
     path("exeats/", views.exeat_list_view, name="exeat_list"),
     path(
         "exeats/pending-approvals/",

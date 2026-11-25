@@ -1,6 +1,6 @@
 <!-- TOP COMMAND BAR: LOGGED-IN USER OPTIONS MENU -->
 <div class="relative"
-     x-data="{ userMenuOpen: false, themeMode: document.documentElement.dataset.themeMode || 'system' }"
+     x-data="{ userMenuOpen: false, themeMode: document.documentElement.dataset.themeMode || 'system', modalPositionMode: document.documentElement.dataset.modalPositionMode || 'popover' }"
      @click.outside="userMenuOpen = false"
      @keydown.escape.window="userMenuOpen = false">
     
@@ -55,14 +55,19 @@
 
             <!-- Role & Jurisdiction Badges -->
             <div class="mt-2.5 flex items-center gap-1.5 flex-wrap">
-                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-brand-50 text-brand-700 border border-brand-200">
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-brand-50 text-brand-700 border border-brand-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-800">
                     <span class="w-1.5 h-1.5 rounded-full bg-brand-500"></span>
                     {{ user_role_display|default:"Senior Housemaster" }}
                 </span>
                 {% if user_assigned_house %}
-                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-700 border border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700">
                     {{ user_assigned_house.name }}{% if user_assigned_dormitory %} • {{ user_assigned_dormitory.name }}{% endif %}
                 </span>
+                {% endif %}
+                {% if user_profile and user_profile.additional_role_labels %}
+                  {% for sr_label in user_profile.additional_role_labels %}
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800">{{ sr_label }}</span>
+                  {% endfor %}
                 {% endif %}
             </div>
 
@@ -73,6 +78,27 @@
                 <span class="truncate">{{ user_jurisdiction_scope }}</span>
             </div>
         </div>
+
+        {% if available_workspaces|length > 1 %}
+        <!-- Section: Multi-Role Workspace Switcher -->
+        <div class="py-2 px-3 border-b border-slate-100 dark:border-slate-800">
+            <div class="pb-1.5 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                Switch Active Role
+            </div>
+            <div class="space-y-1">
+                {% for ws in available_workspaces %}
+                <form method="post" action="{% url 'core:switch_workspace' %}" class="m-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="workspace" value="{{ ws.key }}">
+                    <button type="submit" class="w-full flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer {% if ws.key == active_workspace %}bg-slate-900 text-white dark:bg-sky-600{% else %}text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800{% endif %}">
+                        <span>{{ ws.label }}</span>
+                        {% if ws.key == active_workspace %}<span class="text-[10px] text-emerald-300">Active</span>{% endif %}
+                    </button>
+                </form>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
 
         <!-- Section: Campus Management -->
         <div class="py-1">
@@ -172,6 +198,19 @@
             </select>
             <p class="mt-1.5 text-[10px] text-slate-500">
                 System follows this device’s appearance setting.
+            </p>
+            <label for="modal-position-mode" class="block mt-3 mb-1.5 text-[10px] font-semibold text-slate-500 uppercase tracking-wider">
+                Small Dialogs
+            </label>
+            <select id="modal-position-mode"
+                    x-model="modalPositionMode"
+                    @change="modalPositionMode = $event.target.value; window.setModalPositionMode(modalPositionMode)"
+                    class="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-700 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100">
+                <option value="popover">Near button (Popover)</option>
+                <option value="centered">Always center on screen</option>
+            </select>
+            <p class="mt-1.5 text-[10px] text-slate-500">
+                Compact prompts open at your click; large forms stay centered.
             </p>
         </div>
 

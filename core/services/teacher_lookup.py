@@ -12,14 +12,14 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
-from core.models import AcademicTerm, Exeat, ExeatReconciliation, HouseMaster, StaffRole, get_user_profile
+from core.models import AcademicTerm, Exeat, ExeatReconciliation, HouseMaster, StaffRole
+from core.permissions import can_submit_classroom_conduct
 from core.services.occupancy import active_students
 
 
 def teacher_students(user):
-    profile = get_user_profile(user)
     if not user.is_authenticated or not user.is_active or not (
-        user.is_superuser or (profile and profile.role == StaffRole.TEACHER)
+        user.is_superuser or can_submit_classroom_conduct(user)
     ):
         raise PermissionDenied("Teacher student lookup is not available to this account.")
     # School isolation is provided by the current tenant schema, not a house bypass.

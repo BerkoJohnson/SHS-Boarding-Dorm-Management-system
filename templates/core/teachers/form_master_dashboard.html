@@ -1,0 +1,243 @@
+{% extends "base.html" %}
+
+{% block title %}{% if class_group %}{{ class_group.name }} Form Master Workspace{% else %}Form Master Workspace{% endif %} | SHS Management System{% endblock %}
+
+{% block content %}
+<div class="mx-auto max-w-7xl space-y-6">
+  <header class="flex flex-col gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between dark:border-slate-700/80 dark:bg-[#131b2e]">
+    <div>
+      <div class="flex items-center gap-2">
+        <span class="rounded-full bg-brand-50 px-2.5 py-0.5 text-[11px] font-semibold text-brand-700 dark:bg-sky-950/60 dark:text-sky-300">Form Master Dashboard</span>
+        {% if selected_year %}<span class="text-xs text-slate-500 dark:text-slate-400">{{ selected_year.name }}{% if active_term %} · {{ active_term.get_term_display }}{% endif %}</span>{% endif %}
+      </div>
+      <h1 class="mt-1 text-base font-bold text-slate-900 dark:text-white sm:text-lg">
+        {% if class_group %}{{ class_group.name }}{% if class_group.programme %} · {{ class_group.programme.name }}{% endif %}{% else %}My Form Master Classes{% endif %}
+      </h1>
+      <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+        {% if overview %}Form Master: {% if overview.form_master %}{{ overview.form_master.user.get_full_name|default:overview.form_master.user.username }}{% else %}Unassigned{% endif %} · {{ overview.students_count }} enrolled student{{ overview.students_count|pluralize }}{% else %}Mark daily class attendance and report student conduct for your assigned class.{% endif %}
+      </p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      {% if class_group %}
+      <a href="{% url 'core:classroom_timetable' class_group.pk %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 transition">Full Class Timetable</a>
+      {% endif %}
+      {% if can_access_teaching_workspace %}
+      <a href="{% url 'core:teaching_hub' %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 transition">&larr; Teaching Hub</a>
+      {% endif %}
+    </div>
+  </header>
+
+  {% if managed_classes|length > 1 %}
+  <div class="flex flex-wrap items-center gap-2">
+    <span class="text-xs font-semibold text-slate-500 dark:text-slate-400">Class:</span>
+    {% for cg in managed_classes %}
+    <a href="?class_group={{ cg.pk }}&attendance_date={{ attendance_date_iso }}" class="rounded-lg border px-3 py-1.5 text-xs font-semibold {% if class_group and class_group.pk == cg.pk %}border-brand-500 bg-brand-50 text-brand-700 dark:bg-sky-950/60 dark:text-sky-300{% else %}border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#131b2e] dark:text-slate-300{% endif %}">{{ cg.name }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  {% if class_group and overview and daily_sheet %}
+  <!-- KPI Strip -->
+  <section class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <div class="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Enrolled Students</div>
+      <div class="mt-2 text-lg font-bold text-slate-900 dark:text-white">{{ overview.students_count }}</div>
+      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ overview.class_attendance_sessions_count }} register session(s) saved</p>
+    </div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <div class="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Register ({{ daily_sheet.target_date|date:"d M" }})</div>
+      <div class="mt-2 text-lg font-bold {% if daily_sheet.is_marked %}text-emerald-600 dark:text-emerald-400{% else %}text-amber-600 dark:text-amber-400{% endif %}">{% if daily_sheet.is_marked %}Marked{% else %}Pending{% endif %}</div>
+      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ daily_sheet.present_count }} present · {{ daily_sheet.absent_count }} absent · {{ daily_sheet.late_count }} late</p>
+    </div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <div class="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Active Exeat / Sick Bay</div>
+      <div class="mt-2 text-lg font-bold text-sky-600 dark:text-sky-400">{{ daily_sheet.exeat_count }} / {{ daily_sheet.infirmary_count }}</div>
+      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">On exeat vs. Infirmary</p>
+    </div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <div class="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">Class Conduct Reports</div>
+      <div class="mt-2 text-lg font-bold text-slate-900 dark:text-white">{{ overview.class_conduct_reports|length }}</div>
+      <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">{{ overview.class_disciplinary_records|length }} official conduct log(s)</p>
+    </div>
+  </section>
+
+  <!-- Main Workspace: Daily Class Register + Conduct Report -->
+  <div class="grid gap-6 lg:grid-cols-3">
+    <!-- Daily Class Attendance Register -->
+    <section class="lg:col-span-2 rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3 dark:border-slate-800">
+        <div>
+          <h2 class="text-sm font-bold text-slate-900 dark:text-white">Daily Class Attendance Register ({{ class_group.name }})</h2>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">Students currently out on an approved Exeat or in Sick Bay are automatically flagged.</p>
+        </div>
+        <form method="get" class="flex items-center gap-2 text-xs">
+          {% if managed_classes|length > 1 %}<input type="hidden" name="class_group" value="{{ class_group.pk }}">{% endif %}
+          <input type="date" name="attendance_date" value="{{ attendance_date_iso }}" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+          <button type="submit" class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">Load Date</button>
+        </form>
+      </div>
+
+      <form method="post" class="mt-3 space-y-3 text-xs">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="save_class_attendance">
+        <input type="hidden" name="class_group" value="{{ class_group.pk }}">
+        <input type="hidden" name="attendance_date" value="{{ attendance_date_iso }}">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead class="border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-[#0f172a]/60 dark:text-slate-400">
+              <tr>
+                <th class="px-3 py-2">Student</th>
+                <th class="px-3 py-2">Live Status</th>
+                <th class="px-3 py-2">Attendance</th>
+                <th class="px-3 py-2">Remarks</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+              {% for row in daily_sheet.rows %}
+              <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+                <td class="px-3 py-2">
+                  <div class="font-bold text-slate-900 dark:text-white">{{ row.student.full_name }}</div>
+                  <div class="text-[10px] text-slate-500 dark:text-slate-400">{{ row.student.admission_no }} · {{ row.student.get_residency_display }}</div>
+                </td>
+                <td class="px-3 py-2">
+                  {% if row.is_on_exeat %}
+                  <span class="inline-flex rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">Out on Exeat</span>
+                  {% elif row.is_in_infirmary %}
+                  <span class="inline-flex rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">In Sick Bay</span>
+                  {% else %}
+                  <span class="text-[11px] text-slate-400">Regular</span>
+                  {% endif %}
+                </td>
+                <td class="px-3 py-2">
+                  <select name="status_{{ row.student.pk }}" class="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+                    {% for val, label in class_attendance_statuses %}
+                    <option value="{{ val }}" {% if row.status == val %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                  </select>
+                </td>
+                <td class="px-3 py-2">
+                  <input type="text" name="remarks_{{ row.student.pk }}" value="{{ row.remarks }}" placeholder="Optional note" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+                </td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="4" class="px-3 py-6 text-center text-slate-500">No enrolled students found in this class group.</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if daily_sheet.rows %}
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200 dark:border-slate-800">
+          <input type="text" name="notes" value="{% if daily_sheet.session %}{{ daily_sheet.session.notes }}{% endif %}" placeholder="Daily register notes (optional)" class="flex-1 min-w-[200px] rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+          <button type="submit" class="px-4 py-2 text-xs font-semibold text-white rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">Save Daily Register</button>
+        </div>
+        {% endif %}
+      </form>
+    </section>
+
+    <!-- Report Student Conduct & Recent Class Conduct Feed -->
+    <section class="space-y-4">
+      {% if can_report_conduct %}
+      <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+        <h2 class="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 pb-2 dark:border-slate-800">Report Class Student Conduct</h2>
+        <form method="post" class="mt-3 space-y-3 text-xs">
+          {% csrf_token %}
+          <input type="hidden" name="action" value="report_student_conduct">
+          <input type="hidden" name="class_group" value="{{ class_group.pk }}">
+          <input type="hidden" name="attendance_date" value="{{ attendance_date_iso }}">
+          <div>
+            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Student</label>
+            <select name="student" required class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+              {% for row in daily_sheet.rows %}<option value="{{ row.student.pk }}">{{ row.student.full_name }} ({{ row.student.admission_no }})</option>{% endfor %}
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Conduct Category</label>
+            <select name="code" required class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+              {% for code in disciplinary_codes %}<option value="{{ code.pk }}">{{ code.name }} ({{ code.severity }})</option>{% endfor %}
+            </select>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Observed Incident</label>
+            <textarea name="description" rows="3" required placeholder="Describe what happened in class or during form oversight..." class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white"></textarea>
+          </div>
+          <div>
+            <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Immediate Action Taken (Optional)</label>
+            <input type="text" name="immediate_action" maxlength="200" placeholder="e.g., Counselled student & seated near front" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-[#0f172a]/60 dark:text-white">
+          </div>
+          <button type="submit" class="w-full px-3.5 py-2 text-xs font-semibold text-white rounded-lg bg-rose-600 hover:bg-rose-700 transition">Submit Conduct Report</button>
+        </form>
+      </div>
+      {% endif %}
+
+      <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+        <h2 class="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 pb-2 dark:border-slate-800">Recent Class Conduct Reports</h2>
+        <div class="mt-3 space-y-2 text-xs">
+          {% for rep in overview.class_conduct_reports %}
+          <a href="{% url 'core:teacher_incident_detail' rep.pk %}" class="block rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 hover:border-brand-400 transition dark:border-slate-700 dark:bg-[#0f172a]/50">
+            <div class="flex items-center justify-between gap-2">
+              <span class="font-bold text-slate-900 dark:text-white">{{ rep.student.full_name }}</span>
+              <span class="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300">{{ rep.get_status_display }}</span>
+            </div>
+            <div class="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">{{ rep.offense }} · {{ rep.severity }}</div>
+          </a>
+          {% empty %}
+          <p class="text-slate-500 dark:text-slate-400">No conduct reports logged for {{ class_group.name }} yet.</p>
+          {% endfor %}
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Enrolled Students Academic & Attendance Table -->
+  <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+    <h2 class="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 pb-2 dark:border-slate-800">Enrolled Students: Class Register, Lesson Attendance &amp; SBA Averages</h2>
+    <div class="mt-3 overflow-x-auto">
+      <table class="w-full text-left text-xs">
+        <thead class="border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-[#0f172a]/60 dark:text-slate-400">
+          <tr>
+            <th class="px-3 py-2">Student</th>
+            <th class="px-3 py-2">Admission No</th>
+            <th class="px-3 py-2">Daily Class Rate</th>
+            <th class="px-3 py-2">Lesson Attendance Rate</th>
+            <th class="px-3 py-2">Subjects Assessed</th>
+            <th class="px-3 py-2">Overall Average</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
+          {% for row in overview.student_summaries %}
+          <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+            <td class="px-3 py-2 font-bold text-slate-900 dark:text-white">{{ row.student.full_name }}</td>
+            <td class="px-3 py-2 text-slate-500 dark:text-slate-400">{{ row.student.admission_no }}</td>
+            <td class="px-3 py-2 font-semibold {% if row.class_attendance_rate >= 80 %}text-emerald-600 dark:text-emerald-400{% else %}text-amber-600 dark:text-amber-400{% endif %}">{{ row.class_attendance_rate }}%</td>
+            <td class="px-3 py-2 font-semibold {% if row.attendance_rate >= 80 %}text-emerald-600 dark:text-emerald-400{% else %}text-amber-600 dark:text-amber-400{% endif %}">{{ row.attendance_rate }}%</td>
+            <td class="px-3 py-2">{{ row.subjects_assessed }}</td>
+            <td class="px-3 py-2 font-bold text-slate-900 dark:text-white">{{ row.average_score }}%</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="6" class="px-3 py-6 text-center text-slate-500">No enrolled students in this class group.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  {% if overview.subject_allocations %}
+  <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+    <h2 class="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 pb-2 dark:border-slate-800">Assigned Subject Teachers</h2>
+    <div class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+      {% for tc in overview.subject_allocations %}
+      <div class="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-[#0f172a]/50">
+        <div class="font-bold text-slate-900 dark:text-white">{{ tc.subject.name }}</div>
+        <div class="text-slate-500 dark:text-slate-400">{{ tc.teacher.user.get_full_name|default:tc.teacher.user.username }}</div>
+      </div>
+      {% endfor %}
+    </div>
+  </section>
+  {% endif %}
+  {% else %}
+  <div class="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 dark:border-slate-700/80 dark:bg-[#131b2e] dark:text-slate-400">
+    No Form Master class group is currently assigned to your account for {{ selected_year.name }}. Contact the Academic Headmaster.
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
