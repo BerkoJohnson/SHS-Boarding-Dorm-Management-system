@@ -151,25 +151,69 @@ def generate_programme_class_groups(
     """
     Create or retrieve ClassGroups for a Programme across one or more form levels.
     """
-    code = (short_code_override or programme.code or "").strip()
+    if not programme.pk:
+        raise ValidationError("Save the programme before generating class groups.")
+    if isinstance(form_levels, (str, bytes)):
+        raise ValidationError("Form levels must be provided as a list.")
+    try:
+        levels = [int(form_level) for form_level in form_levels]
+        divisions_count = int(divisions_count)
+    except (TypeError, ValueError):
+        raise ValidationError("Form levels and division count must be valid integers.")
+    if not levels or any(level not in {1, 2, 3} for level in levels):
+        raise ValidationError("Select one or more valid form levels (1, 2, or 3).")
+    if len(set(levels)) != len(levels):
+        raise ValidationError("Form levels cannot be repeated.")
+    if not 1 <= divisions_count <= 30:
+        raise ValidationError("Divisions count must be between 1 and 30.")
+
+    code = (short_code_override or programme.code or "").strip().upper()
+    if not code:
+        raise ValidationError("Programme code cannot be empty.")
+
+    names_to_create: List[str] = []
+    for form_level in levels:
+        try:
+            names_to_create.extend(
+                build_class_group_names_for_programme(
+                    programme_code=code,
+                    form_level=form_level,
+                    divisions_count=divisions_count,
+                    separator=separator,
+                )
+            )
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+    if any(len(name) > 20 for name in names_to_create):
+        raise ValidationError("Generated class group names cannot exceed 20 characters.")
+
+    existing_programmes = dict(
+        ClassGroup.objects.filter(name__in=names_to_create)
+        .exclude(programme__isnull=True)
+        .values_list("name", "programme_id")
+    )
+    conflicts = [
+        name
+        for name, existing_programme_id in existing_programmes.items()
+        if existing_programme_id != programme.pk
+    ]
+    if conflicts:
+        raise ValidationError(
+            "These class group names already belong to another programme: "
+            + ", ".join(sorted(conflicts))
+        )
+
     created_or_found: List[ClassGroup] = []
 
-    for form_level in form_levels:
-        names = build_class_group_names_for_programme(
-            programme_code=code,
-            form_level=int(form_level),
-            divisions_count=int(divisions_count),
-            separator=separator,
+    for name in names_to_create:
+        cg, _ = ClassGroup.objects.get_or_create(
+            name=name,
+            defaults={"programme": programme},
         )
-        for name in names:
-            cg, _ = ClassGroup.objects.get_or_create(
-                name=name,
-                defaults={"programme": programme},
-            )
-            if cg.programme_id is None:
-                cg.programme = programme
-                cg.save(update_fields=["programme", "updated_at"])
-            created_or_found.append(cg)
+        if cg.programme_id is None:
+            cg.programme = programme
+            cg.save(update_fields=["programme", "updated_at"])
+        created_or_found.append(cg)
 
     return created_or_found
 
@@ -189,10 +233,17 @@ def default_breaks_config() -> List[Dict[str, str]]:
 
 def _parse_time_value(value: Any) -> time:
     if isinstance(value, time):
+        if value.tzinfo is not None:
+            raise ValueError("Time values must not include a timezone.")
         return value
     if isinstance(value, str):
-        parts = [int(p) for p in value.strip().split(":")]
-        return time(parts[0], parts[1] if len(parts) > 1 else 0)
+        parts = value.strip().split(":")
+        if len(parts) not in {2, 3}:
+            raise ValueError(f"Invalid time value: {value!r}")
+        try:
+            return time(*(int(part) for part in parts))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid time value: {value!r}") from exc
     raise ValueError(f"Unsupported time value: {value!r}")
 
 
@@ -279,6 +330,99 @@ def configure_yearly_bell_schedule(
       -> generates 8 lesson periods/day (`1ST`..`8TH` = 40 periods/week), with
          `CLOSING` bookend automatically shifted to `16:00-17:00`.
     """
+    try:
+        start_time = _parse_time_value(
+            lessons_start_time
+            if lessons_start_time is not None
+            else timetable.lessons_start_time
+        )
+        end_time = _parse_time_value(
+            lessons_end_time if lessons_end_time is not None else timetable.lessons_end_time
+        )
+        period_minutes = int(
+            period_duration_minutes
+            if period_duration_minutes is not None
+            else timetable.period_duration_minutes
+        )
+        close_minutes = int(
+            closing_duration_minutes
+            if closing_duration_minutes is not None
+            else timetable.closing_duration_minutes
+        )
+        prep_start = (
+            _parse_time_value(morning_prep_start)
+            if morning_prep_start is not None
+            else (
+                _parse_time_value(timetable.morning_prep_start)
+                if timetable.morning_prep_start
+                else None
+            )
+        )
+    except (TypeError, ValueError) as exc:
+        raise ValidationError(f"Invalid bell schedule value: {exc}") from exc
+
+    if start_time >= end_time:
+        raise ValidationError("Lessons end time must be after lessons start time.")
+    if not 20 <= period_minutes <= 180:
+        raise ValidationError("Period duration must be between 20 and 180 minutes.")
+    if not 10 <= close_minutes <= 180:
+        raise ValidationError("Closing duration must be between 10 and 180 minutes.")
+    include_prep = (
+        bool(include_bookends)
+        if include_bookends is not None
+        else bool(timetable.include_bookends)
+    )
+    if include_prep and prep_start is not None and prep_start >= start_time:
+        raise ValidationError("Morning prep must start before the first lesson.")
+
+    requested_breaks = (
+        breaks
+        if breaks is not None
+        else (timetable.breaks_config or default_breaks_config())
+    )
+    if isinstance(requested_breaks, (str, bytes)) or not isinstance(
+        requested_breaks, Sequence
+    ):
+        raise ValidationError("Breaks must be provided as a list of time ranges.")
+    normalized_breaks: List[Dict[str, str]] = []
+    parsed_breaks: List[Tuple[time, time, str]] = []
+    for index, break_config in enumerate(requested_breaks, start=1):
+        if not isinstance(break_config, dict):
+            raise ValidationError(f"Break {index} must contain a start and end time.")
+        try:
+            break_start = _parse_time_value(break_config["start"])
+            break_end = _parse_time_value(break_config["end"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValidationError(
+                f"Break {index} must contain valid start and end times."
+            ) from exc
+        label = str(break_config.get("label") or "BREAK").strip() or "BREAK"
+        if not start_time <= break_start < break_end <= end_time:
+            raise ValidationError(
+                f"Break '{label}' must be within lesson hours and end after it starts."
+            )
+        parsed_breaks.append((break_start, break_end, label))
+        normalized_breaks.append(
+            {
+                "label": label,
+                "start": break_start.strftime("%H:%M"),
+                "end": break_end.strftime("%H:%M"),
+            }
+        )
+    parsed_breaks.sort(key=lambda item: item[0])
+    for previous, current in zip(parsed_breaks, parsed_breaks[1:]):
+        if current[0] < previous[1]:
+            raise ValidationError(
+                f"Break '{current[2]}' overlaps another configured break."
+            )
+
+    if include_prep:
+        closing_end = datetime.combine(date.today(), end_time) + timedelta(
+            minutes=close_minutes
+        )
+        if closing_end.date() != date.today():
+            raise ValidationError("Closing bookend must end before midnight.")
+
     prev_lessons_start = (
         _parse_time_value(timetable.lessons_start_time)
         if timetable.lessons_start_time
@@ -290,45 +434,32 @@ def configure_yearly_bell_schedule(
         else None
     )
 
-    if lessons_start_time is not None:
-        timetable.lessons_start_time = _parse_time_value(lessons_start_time)
-    if lessons_end_time is not None:
-        timetable.lessons_end_time = _parse_time_value(lessons_end_time)
-    if period_duration_minutes is not None:
-        timetable.period_duration_minutes = int(period_duration_minutes)
-    if breaks is not None:
-        timetable.breaks_config = list(breaks)
-    elif not timetable.breaks_config:
-        timetable.breaks_config = default_breaks_config()
+    timetable.lessons_start_time = start_time
+    timetable.lessons_end_time = end_time
+    timetable.period_duration_minutes = period_minutes
+    timetable.breaks_config = normalized_breaks
     if include_bookends is not None:
         timetable.include_bookends = bool(include_bookends)
-    if morning_prep_start is not None:
-        timetable.morning_prep_start = _parse_time_value(morning_prep_start)
+    if prep_start is not None:
+        timetable.morning_prep_start = prep_start
     if morning_prep_label is not None:
-        timetable.morning_prep_label = morning_prep_label
-    if closing_duration_minutes is not None:
-        timetable.closing_duration_minutes = int(closing_duration_minutes)
+        timetable.morning_prep_label = morning_prep_label.strip()
+    timetable.closing_duration_minutes = close_minutes
     if closing_label is not None:
-        timetable.closing_label = closing_label
+        timetable.closing_label = closing_label.strip()
 
     timetable.save()
 
     ref_date = date.today()
     start_dt = datetime.combine(ref_date, timetable.lessons_start_time)
     end_dt = datetime.combine(ref_date, timetable.lessons_end_time)
-    if end_dt <= start_dt:
-        raise ValidationError("Lessons end time must be after lessons start time.")
 
     slot_delta = timedelta(minutes=int(timetable.period_duration_minutes or 60))
 
-    parsed_breaks: List[Tuple[datetime, datetime, str]] = []
-    for brk in timetable.breaks_config or []:
-        b_start = datetime.combine(ref_date, _parse_time_value(brk["start"]))
-        b_end = datetime.combine(ref_date, _parse_time_value(brk["end"]))
-        b_label = (brk.get("label") or "BREAK").strip()
-        if start_dt <= b_start < b_end <= end_dt:
-            parsed_breaks.append((b_start, b_end, b_label))
-    parsed_breaks.sort(key=lambda item: item[0])
+    parsed_breaks = [
+        (datetime.combine(ref_date, break_start), datetime.combine(ref_date, break_end), label)
+        for break_start, break_end, label in parsed_breaks
+    ]
 
     raw_definitions: List[Tuple[str, time, time, str]] = []
 
@@ -556,6 +687,8 @@ def validate_timetable_capacity(timetable: TimeTable) -> Dict[str, Any]:
 
     class_reports: Dict[str, Dict[str, Any]] = {}
     over_allocated_classes: List[str] = []
+    invalid_subject_loads: List[Dict[str, Any]] = []
+    configuration_issues: List[Dict[str, Any]] = []
 
     for cg, tcs in sorted(classifications_by_class.items(), key=lambda x: x[0].name):
         reserved_pids = {
@@ -568,22 +701,92 @@ def validate_timetable_capacity(timetable: TimeTable) -> Dict[str, Any]:
 
         form_lvl = str(extract_class_group_form_level(cg) or "1")
         subject_slots: Dict[Any, int] = {}
+        tc_by_subject: Dict[Any, TeacherClassification] = {}
+        class_issues: List[Dict[str, Any]] = []
         for tc in tcs:
             req = allocations_map.get(
                 (str(tc.subject_id), form_lvl), tc.subject.default_weekly_slots
             )
             subject_slots[tc.subject_id] = req
+            tc_by_subject[tc.subject_id] = tc
+            if not 1 <= req <= 4:
+                issue = {
+                    "class_group": cg.name,
+                    "subject": tc.subject.display_label,
+                    "required_slots": req,
+                    "message": "A subject must be allocated between 1 and 4 periods per week.",
+                }
+                invalid_subject_loads.append(issue)
+                class_issues.append(issue)
 
         # Account for intra-class parallel subject groups sharing the same periods
         parallel_covered: Set[Any] = set()
         required_total = 0
         for pg in parallel_by_class.get(cg.pk, []):
-            pg_sub_ids = [
-                s.pk for s in pg.subjects.all() if s.pk in subject_slots
-            ]
+            pg_sub_ids = [s.pk for s in pg.subjects.all() if s.pk in subject_slots]
             if len(pg_sub_ids) >= 2:
+                overlap = parallel_covered.intersection(pg_sub_ids)
+                if overlap:
+                    issue = {
+                        "class_group": cg.name,
+                        "group": pg.name,
+                        "message": "A subject cannot belong to multiple parallel groups in the same class and year.",
+                    }
+                    configuration_issues.append(issue)
+                    class_issues.append(issue)
+                    for sid in pg_sub_ids:
+                        if sid not in parallel_covered:
+                            required_total += subject_slots[sid]
+                            parallel_covered.add(sid)
+                    continue
+                loads = {subject_slots[sid] for sid in pg_sub_ids}
+                if len(loads) != 1:
+                    issue = {
+                        "class_group": cg.name,
+                        "group": pg.name,
+                        "message": "Parallel subjects must have equal weekly loads.",
+                    }
+                    configuration_issues.append(issue)
+                    class_issues.append(issue)
+                teachers = [tc_by_subject[sid].teacher_id for sid in pg_sub_ids]
+                if len(set(teachers)) != len(teachers):
+                    issue = {
+                        "class_group": cg.name,
+                        "group": pg.name,
+                        "message": "A teacher cannot teach multiple subjects in the same parallel group.",
+                    }
+                    configuration_issues.append(issue)
+                    class_issues.append(issue)
                 required_total += max(subject_slots[sid] for sid in pg_sub_ids)
                 parallel_covered.update(pg_sub_ids)
+
+        alternative_groups: Dict[str, List[Any]] = defaultdict(list)
+        for tc in tcs:
+            if tc.subject_id not in parallel_covered and tc.subject.alternative_group:
+                alternative_groups[tc.subject.alternative_group].append(tc.subject_id)
+        for group_name, subject_ids in alternative_groups.items():
+            if len(subject_ids) < 2:
+                continue
+            loads = {subject_slots[sid] for sid in subject_ids}
+            if len(loads) != 1:
+                issue = {
+                    "class_group": cg.name,
+                    "group": group_name,
+                    "message": "Alternative subjects must have equal weekly loads.",
+                }
+                configuration_issues.append(issue)
+                class_issues.append(issue)
+            teachers = [tc_by_subject[sid].teacher_id for sid in subject_ids]
+            if len(set(teachers)) != len(teachers):
+                issue = {
+                    "class_group": cg.name,
+                    "group": group_name,
+                    "message": "A teacher cannot teach multiple alternative subjects at the same time.",
+                }
+                configuration_issues.append(issue)
+                class_issues.append(issue)
+            required_total += max(subject_slots[sid] for sid in subject_ids)
+            parallel_covered.update(subject_ids)
 
         for sid, slots_count in subject_slots.items():
             if sid not in parallel_covered:
@@ -592,6 +795,10 @@ def validate_timetable_capacity(timetable: TimeTable) -> Dict[str, Any]:
         is_over = required_total > net_available
         if is_over:
             over_allocated_classes.append(cg.name)
+        if class_issues:
+            configuration_issues.extend(
+                issue for issue in class_issues if issue not in configuration_issues
+            )
 
         class_reports[cg.name] = {
             "total_weekly_lesson_periods": total_weekly_lesson_periods,
@@ -601,6 +808,8 @@ def validate_timetable_capacity(timetable: TimeTable) -> Dict[str, Any]:
             "free_periods": max(0, net_available - required_total),
             "deficit_periods": max(0, required_total - net_available),
             "is_over_allocated": is_over,
+            "is_valid": not is_over and not class_issues,
+            "configuration_issues": class_issues,
         }
 
     return {
@@ -608,8 +817,12 @@ def validate_timetable_capacity(timetable: TimeTable) -> Dict[str, Any]:
         "lessons_end_time": timetable.lessons_end_time.strftime("%H:%M"),
         "daily_lesson_periods": total_weekly_lesson_periods // 5 if total_weekly_lesson_periods else 0,
         "total_weekly_lesson_periods": total_weekly_lesson_periods,
-        "is_valid": len(over_allocated_classes) == 0,
+        "is_valid": not over_allocated_classes
+        and not invalid_subject_loads
+        and not configuration_issues,
         "over_allocated_classes": over_allocated_classes,
+        "invalid_subject_loads": invalid_subject_loads,
+        "configuration_issues": configuration_issues,
         "classes": class_reports,
     }
 
@@ -632,6 +845,13 @@ def assign_teacher_to_subject_class(
     """
     Assign or re-assign a teacher to a (Subject, ClassGroup) for an AcademicYear.
     """
+    if not all(
+        getattr(instance, "pk", None)
+        for instance in (academic_year, teacher, subject, class_group)
+    ):
+        raise ValidationError(
+            "Academic year, teacher, subject, and class group must be saved before assignment."
+        )
     if teacher.role in {
         StaffRole.UNASSIGNED,
         StaffRole.ADMIN,
@@ -642,6 +862,34 @@ def assign_teacher_to_subject_class(
         raise ValidationError(
             "Only staff members marked as a Classroom / Subject Teacher can be assigned to teach a subject."
         )
+    if teacher.user_id and not teacher.user.is_active:
+        raise ValidationError("Inactive staff members cannot be assigned to teach.")
+
+    if class_group.programme_id and subject.programmes.exists():
+        if not subject.programmes.filter(pk=class_group.programme_id).exists():
+            raise ValidationError(
+                f"{subject.display_label} is not offered by the {class_group.programme.name} programme."
+            )
+
+    form_level = extract_class_group_form_level(class_group)
+    allocated_slots = (
+        SubjectAllocation.objects.filter(
+            academic_year=academic_year,
+            subject=subject,
+            form=str(form_level),
+        )
+        .values_list("required_slots", flat=True)
+        .first()
+    )
+    required_slots = (
+        subject.default_weekly_slots if allocated_slots is None else allocated_slots
+    )
+    if required_slots > 4:
+        raise ValidationError(
+            f"{subject.display_label} cannot be allocated more than 4 periods per week."
+        )
+    if len((joint_group or "").strip()) > 60:
+        raise ValidationError("Joint group labels cannot exceed 60 characters.")
 
     if assigned_by is not None and getattr(assigned_by, "is_authenticated", False):
         actor_profile = get_user_profile(assigned_by)
@@ -835,8 +1083,13 @@ def resolve_block_durations(
     - `2 = [2]`
     - `1 = [1]`
     """
-    rand = rng or random
-    slots = max(0, int(required_slots))
+    rand = rng if rng is not None else random
+    try:
+        slots = int(required_slots)
+    except (TypeError, ValueError) as exc:
+        raise ValidationError("Weekly subject load must be an integer.") from exc
+    if slots < 0 or slots > 4:
+        raise ValidationError("Weekly subject load cannot exceed 4 periods.")
     if slots == 0:
         return []
 
@@ -955,9 +1208,7 @@ class GeneticTimetableGeneratorV2:
         max_repair_iterations: int = 120,
         random_seed: Optional[int] = None,
     ):
-        if random_seed is not None:
-            random.seed(random_seed)
-
+        self.rng = random.Random(random_seed)
         self.academic_year = academic_year
         self.population_size = max(4, int(population_size))
         self.generations = max(1, int(generations))
@@ -1006,6 +1257,7 @@ class GeneticTimetableGeneratorV2:
         self._allocations_cache: Dict[Tuple[str, str], SubjectAllocation] = {}
         self._parallel_groups_by_class: Dict[str, List[ParallelSubjectGroup]] = defaultdict(list)
         self._teacher_total_load: Dict[Any, int] = defaultdict(int)
+        self._configuration_errors: List[str] = []
         self._preload_curriculum_requirements()
 
         self.reserved_by_class: Dict[str, Dict[str, ReservedPeriod]] = (
@@ -1056,6 +1308,130 @@ class GeneticTimetableGeneratorV2:
                 seen_joint.add(jkey)
             slots, _ = self._get_allocation_for(tc.subject, tc.class_group)
             self._teacher_total_load[tc.teacher_id] += slots
+
+        self._validate_group_configurations()
+
+    def _validate_group_configurations(self) -> None:
+        for tc in self._all_classifications:
+            required, _ = self._get_allocation_for(tc.subject, tc.class_group)
+            if not 1 <= required <= 4:
+                self._configuration_errors.append(
+                    f"{tc.subject.display_label} in {tc.class_group.name} must have "
+                    "between 1 and 4 periods per week."
+                )
+
+        for class_pk, class_tcs in self._classifications_by_class.items():
+            tc_by_subject = {tc.subject_id: tc for tc in class_tcs}
+            grouped_subject_ids: Set[Any] = set()
+
+            for group in self._parallel_groups_by_class.get(class_pk, []):
+                subjects = [
+                    subject
+                    for subject in group.subjects.all()
+                    if subject.pk in tc_by_subject
+                ]
+                if len(subjects) < 2:
+                    continue
+                subject_ids = {subject.pk for subject in subjects}
+                if grouped_subject_ids.intersection(subject_ids):
+                    self._configuration_errors.append(
+                        f"Parallel groups for {self._class_by_id[class_pk].name} overlap subjects."
+                    )
+                grouped_subject_ids.update(subject_ids)
+                slots = {
+                    self._get_allocation_for(
+                        subject, self._class_by_id[class_pk]
+                    )[0]
+                    for subject in subjects
+                }
+                if len(slots) != 1:
+                    self._configuration_errors.append(
+                        f"Parallel group '{group.name}' for {self._class_by_id[class_pk].name} "
+                        "must have equal weekly subject loads."
+                    )
+                strategies = {
+                    self._get_allocation_for(
+                        subject, self._class_by_id[class_pk]
+                    )[1]
+                    for subject in subjects
+                }
+                double_preferences = {
+                    subject.is_double_period_preferred for subject in subjects
+                }
+                if len(strategies) != 1 or len(double_preferences) != 1:
+                    self._configuration_errors.append(
+                        f"Parallel group '{group.name}' for {self._class_by_id[class_pk].name} "
+                        "must use compatible block-splitting settings."
+                    )
+                teachers = [tc_by_subject[subject.pk].teacher_id for subject in subjects]
+                if len(set(teachers)) != len(teachers):
+                    self._configuration_errors.append(
+                        f"Parallel group '{group.name}' for {self._class_by_id[class_pk].name} "
+                        "assigns one teacher to multiple simultaneous subjects."
+                    )
+
+            alternative_groups: Dict[str, List[TeacherClassification]] = defaultdict(list)
+            for tc in class_tcs:
+                if (
+                    tc.subject_id not in grouped_subject_ids
+                    and tc.subject.alternative_group
+                ):
+                    alternative_groups[tc.subject.alternative_group].append(tc)
+            for group_name, members in alternative_groups.items():
+                if len(members) < 2:
+                    continue
+                loads = {
+                    self._get_allocation_for(member.subject, member.class_group)[0]
+                    for member in members
+                }
+                if len(loads) != 1:
+                    self._configuration_errors.append(
+                        f"Alternative group '{group_name}' for "
+                        f"{self._class_by_id[class_pk].name} must have equal weekly subject loads."
+                    )
+                strategies = {
+                    self._get_allocation_for(member.subject, member.class_group)[1]
+                    for member in members
+                }
+                double_preferences = {
+                    member.subject.is_double_period_preferred for member in members
+                }
+                if len(strategies) != 1 or len(double_preferences) != 1:
+                    self._configuration_errors.append(
+                        f"Alternative group '{group_name}' for "
+                        f"{self._class_by_id[class_pk].name} must use compatible "
+                        "block-splitting settings."
+                    )
+                if len({member.teacher_id for member in members}) != len(members):
+                    self._configuration_errors.append(
+                        f"Alternative group '{group_name}' for "
+                        f"{self._class_by_id[class_pk].name} assigns one teacher to "
+                        "multiple simultaneous subjects."
+                    )
+
+        joint_groups: Dict[Tuple[Any, Any, str], List[TeacherClassification]] = defaultdict(list)
+        for tc in self._all_classifications:
+            if tc.joint_group:
+                joint_groups[(tc.teacher_id, tc.subject_id, tc.joint_group)].append(tc)
+        for (_, _, group_name), members in joint_groups.items():
+            if len(members) < 2:
+                continue
+            loads = {
+                self._get_allocation_for(member.subject, member.class_group)[0]
+                for member in members
+            }
+            if len(loads) != 1:
+                self._configuration_errors.append(
+                    f"Joint group '{group_name}' must have equal weekly subject loads in every class."
+                )
+            strategies = {
+                self._get_allocation_for(member.subject, member.class_group)[1]
+                for member in members
+            }
+            if len(strategies) != 1:
+                self._configuration_errors.append(
+                    f"Joint group '{group_name}' must use the same block-splitting strategy in every class."
+                )
 
     def _load_reserved_periods_by_class(self) -> Dict[str, Dict[str, ReservedPeriod]]:
         reserved_map: Dict[str, Dict[str, ReservedPeriod]] = defaultdict(dict)
@@ -1173,13 +1549,17 @@ class GeneticTimetableGeneratorV2:
                 subject, primary_tc.class_group
             )
             durations = resolve_block_durations(
-                slots_needed, strategy, subject.is_double_period_preferred
+                slots_needed,
+                strategy,
+                subject.is_double_period_preferred,
+                rng=self.rng,
             )
             can_morph = (
                 slots_needed == 4
                 and durations == [2, 2]
                 and strategy in (Subject.SplitStrategy.AUTO, Subject.SplitStrategy.TWO_ONE_ONE)
             )
+            morph_group_uid = uuid.uuid4().hex[:16] if can_morph else ""
             for duration in durations:
                 blocks.append(
                     {
@@ -1191,6 +1571,7 @@ class GeneticTimetableGeneratorV2:
                         "duration": duration,
                         "total_subject_slots": slots_needed,
                         "can_morph_to_singles": can_morph,
+                        "morph_group_uid": morph_group_uid,
                         "joint_group": joint_tag,
                         "is_parallel": False,
                         "teacher_saturation": self._teacher_saturation_for_block([teacher]),
@@ -1216,7 +1597,9 @@ class GeneticTimetableGeneratorV2:
             # 2a. Explicit ParallelSubjectGroups for this class
             for pg in self._parallel_groups_by_class.get(c_pk, []):
                 pg_subjects = [
-                    s for s in pg.subjects.all() if s.pk in tc_by_subject
+                    s
+                    for s in pg.subjects.all()
+                    if s.pk in tc_by_subject and s.pk not in used_subject_ids
                 ]
                 if len(pg_subjects) < 2:
                     continue
@@ -1233,12 +1616,14 @@ class GeneticTimetableGeneratorV2:
                     max_slots,
                     strategy,
                     all(s.is_double_period_preferred for s in pg_subjects),
+                    rng=self.rng,
                 )
                 can_morph = (
                     max_slots == 4
                     and durations == [2, 2]
                     and strategy in (Subject.SplitStrategy.AUTO, Subject.SplitStrategy.TWO_ONE_ONE)
                 )
+                morph_group_uid = uuid.uuid4().hex[:16] if can_morph else ""
                 pg_teachers = [tc_by_subject[s.pk].teacher for s in pg_subjects]
                 for duration in durations:
                     blocks.append(
@@ -1251,6 +1636,7 @@ class GeneticTimetableGeneratorV2:
                             "duration": duration,
                             "total_subject_slots": max_slots,
                             "can_morph_to_singles": can_morph,
+                            "morph_group_uid": morph_group_uid,
                             "joint_group": "",
                             "is_parallel": True,
                             "teacher_saturation": self._teacher_saturation_for_block(pg_teachers),
@@ -1283,12 +1669,14 @@ class GeneticTimetableGeneratorV2:
                     max_slots,
                     strategy,
                     all(s.is_double_period_preferred for s in alt_subjects),
+                    rng=self.rng,
                 )
                 can_morph = (
                     max_slots == 4
                     and durations == [2, 2]
                     and strategy in (Subject.SplitStrategy.AUTO, Subject.SplitStrategy.TWO_ONE_ONE)
                 )
+                morph_group_uid = uuid.uuid4().hex[:16] if can_morph else ""
                 for duration in durations:
                     blocks.append(
                         {
@@ -1300,6 +1688,7 @@ class GeneticTimetableGeneratorV2:
                             "duration": duration,
                             "total_subject_slots": max_slots,
                             "can_morph_to_singles": can_morph,
+                            "morph_group_uid": morph_group_uid,
                             "joint_group": "",
                             "is_parallel": True,
                             "teacher_saturation": self._teacher_saturation_for_block(alt_teachers),
@@ -1318,12 +1707,14 @@ class GeneticTimetableGeneratorV2:
                     slots_needed,
                     strategy,
                     tc.subject.is_double_period_preferred,
+                    rng=self.rng,
                 )
                 can_morph = (
                     slots_needed == 4
                     and durations == [2, 2]
                     and strategy in (Subject.SplitStrategy.AUTO, Subject.SplitStrategy.TWO_ONE_ONE)
                 )
+                morph_group_uid = uuid.uuid4().hex[:16] if can_morph else ""
                 for duration in durations:
                     blocks.append(
                         {
@@ -1335,6 +1726,7 @@ class GeneticTimetableGeneratorV2:
                             "duration": duration,
                             "total_subject_slots": slots_needed,
                             "can_morph_to_singles": can_morph,
+                            "morph_group_uid": morph_group_uid,
                             "joint_group": "",
                             "is_parallel": False,
                             "teacher_saturation": self._teacher_saturation_for_block([tc.teacher]),
@@ -1438,7 +1830,7 @@ class GeneticTimetableGeneratorV2:
                         soft_score = self._soft_score_for_candidate(
                             block, day, pids, teacher_day_load
                         )
-                        candidates.append((soft_score, random.random(), day, pids))
+                        candidates.append((soft_score, self.rng.random(), day, pids))
         else:
             for day, periods in self._lesson_periods_by_day.items():
                 for p in periods:
@@ -1455,7 +1847,7 @@ class GeneticTimetableGeneratorV2:
                         soft_score = self._soft_score_for_candidate(
                             block, day, pids, teacher_day_load
                         )
-                        candidates.append((soft_score, random.random(), day, pids))
+                        candidates.append((soft_score, self.rng.random(), day, pids))
 
         candidates.sort(key=lambda item: (item[0], item[1]), reverse=True)
         return [(c[0], c[2], c[3]) for c in candidates]
@@ -1612,7 +2004,8 @@ class GeneticTimetableGeneratorV2:
 
         # 2. Build all blocks and schedule with DSATUR + MRV heuristic
         unplaced_blocks = self._build_all_scheduling_blocks()
-        random.shuffle(unplaced_blocks)
+        self.rng.shuffle(unplaced_blocks)
+        morph_attempts: Dict[str, Dict[str, Any]] = {}
 
         while unplaced_blocks:
             scored: List[
@@ -1632,7 +2025,7 @@ class GeneticTimetableGeneratorV2:
                 sat_rank = -blk.get("teacher_saturation", 0)
                 scored.append(
                     (
-                        (type_rank, dur_rank, len(cands), sat_rank, random.random()),
+                        (type_rank, dur_rank, len(cands), sat_rank, self.rng.random()),
                         idx,
                         cands,
                     )
@@ -1648,7 +2041,7 @@ class GeneticTimetableGeneratorV2:
                 best_tier = [
                     c for c in top_candidates if abs(c[0] - best_score) <= 1.5
                 ]
-                _, chosen_day, chosen_pids = random.choice(best_tier)
+                _, chosen_day, chosen_pids = self.rng.choice(best_tier)
 
                 # Log if an advisory teacher preference had to be overridden for this block
                 for t in block["teachers"]:
@@ -1688,7 +2081,13 @@ class GeneticTimetableGeneratorV2:
                 continue
 
             # Tier 3: Adaptive `4: [2, 2] -> [2, 1, 1]*` Double-to-Single Morphing
-            if block["duration"] == 2 and block.get("can_morph_to_singles"):
+            morph_group_uid = block.get("morph_group_uid")
+            if (
+                block["duration"] == 2
+                and block.get("can_morph_to_singles")
+                and morph_group_uid
+                and morph_group_uid not in morph_attempts
+            ):
                 single_a = copy.copy(block)
                 single_a["block_uid"] = uuid.uuid4().hex[:16]
                 single_a["duration"] = 1
@@ -1701,13 +2100,13 @@ class GeneticTimetableGeneratorV2:
 
                 unplaced_blocks.insert(0, single_b)
                 unplaced_blocks.insert(0, single_a)
-                chrom.resolution_log.append(
-                    {
-                        "action": "double_to_single_morph",
-                        "block": self._describe_block(block),
-                        "reason": "Consecutive double slots saturated; adaptively morphed 4-credit pattern from [2, 2] to [2, 1, 1]* across distinct days.",
-                    }
-                )
+                morph_attempts[morph_group_uid] = {
+                    "block": self._describe_block(block),
+                    "reason": (
+                        "A four-period subject's [2, 2] pattern was split into "
+                        "one double and two singles for placement."
+                    ),
+                }
                 continue
 
             logger.debug(
@@ -1716,6 +2115,21 @@ class GeneticTimetableGeneratorV2:
                 block["type"],
                 block["duration"],
             )
+
+        for morph_group_uid, attempt in morph_attempts.items():
+            group_blocks = [
+                info["block"]
+                for info in chrom.blocks.values()
+                if info["block"].get("morph_group_uid") == morph_group_uid
+            ]
+            if sorted(block_info["duration"] for block_info in group_blocks) == [1, 1, 2]:
+                chrom.resolution_log.append(
+                    {
+                        "action": "double_to_single_morph",
+                        **attempt,
+                        "result": "applied",
+                    }
+                )
 
         return chrom
 
@@ -1738,7 +2152,7 @@ class GeneticTimetableGeneratorV2:
         duration: int = block["duration"]
 
         days = list(self._lesson_periods_by_day.keys())
-        random.shuffle(days)
+        self.rng.shuffle(days)
 
         for day in days:
             if any(
@@ -1756,7 +2170,7 @@ class GeneticTimetableGeneratorV2:
                 for p in self._lesson_periods_by_day.get(day, []):
                     slot_sequences.append([str(p.pk)])
 
-            random.shuffle(slot_sequences)
+            self.rng.shuffle(slot_sequences)
 
             for pids in slot_sequences:
                 impossible = False
@@ -2157,7 +2571,7 @@ class GeneticTimetableGeneratorV2:
         if len(class_blocks) < 2:
             return False
 
-        b1_info, b2_info = random.sample(class_blocks, 2)
+        b1_info, b2_info = self.rng.sample(class_blocks, 2)
         b1, b2 = b1_info["block"], b2_info["block"]
         if b1["duration"] != b2["duration"]:
             return False
@@ -2248,12 +2662,115 @@ class GeneticTimetableGeneratorV2:
             ]
         return True
 
+    def _attempt_block_move_to_free_slot(
+        self, chrom: Chromosome, class_pk: Optional[str] = None
+    ) -> bool:
+        candidate_uids = [
+            uid
+            for uid, info in chrom.blocks.items()
+            if class_pk is None or class_pk in info["block"]["class_pks"]
+        ]
+        self.rng.shuffle(candidate_uids)
+
+        for block_uid in candidate_uids:
+            trial = chrom.copy()
+            placed_info = trial.blocks.get(block_uid)
+            if not placed_info:
+                continue
+
+            global_teacher_busy: Dict[str, Set[Any]] = defaultdict(set)
+            class_subject_days: Dict[str, Dict[Any, Set[str]]] = defaultdict(
+                lambda: defaultdict(set)
+            )
+            teacher_day_load: Dict[Any, Dict[str, int]] = defaultdict(
+                lambda: defaultdict(int)
+            )
+            for c_pk, period_map in trial.genes.items():
+                for pid, entries in period_map.items():
+                    period = self._period_by_id.get(pid)
+                    if period is None:
+                        continue
+                    for entry in entries:
+                        if entry.get("is_fixed"):
+                            continue
+                        teacher = entry.get("teacher")
+                        subject = entry.get("subject")
+                        if teacher:
+                            global_teacher_busy[pid].add(teacher.pk)
+                        if subject:
+                            class_subject_days[c_pk][subject.pk].add(period.day)
+            for info in trial.blocks.values():
+                for teacher in info["block"]["teachers"]:
+                    if teacher:
+                        teacher_day_load[teacher.pk][info["day"]] += len(
+                            info["period_ids"]
+                        )
+
+            old_day = placed_info["day"]
+            old_period_ids = list(placed_info["period_ids"])
+            removed = self._remove_block_from_chromosome(
+                trial,
+                block_uid,
+                global_teacher_busy,
+                class_subject_days,
+                teacher_day_load,
+            )
+            if not removed:
+                continue
+
+            block = removed["block"]
+            candidates = self._candidate_placements_for_block(
+                block,
+                trial,
+                global_teacher_busy,
+                class_subject_days,
+                teacher_day_load,
+            )
+            destination = next(
+                (
+                    (day, period_ids)
+                    for _, day, period_ids in candidates
+                    if day != old_day or period_ids != old_period_ids
+                ),
+                None,
+            )
+            if destination is None:
+                continue
+
+            new_day, new_period_ids = destination
+            self._commit_block_to_chromosome(
+                trial,
+                block,
+                new_day,
+                new_period_ids,
+                global_teacher_busy,
+                class_subject_days,
+                teacher_day_load,
+            )
+            trial.resolution_log.append(
+                {
+                    "action": "free_slot_relocation",
+                    "block": self._describe_block(block),
+                    "from": self._describe_periods(old_period_ids),
+                    "to": self._describe_periods(new_period_ids),
+                }
+            )
+            chrom.genes = trial.genes
+            chrom.blocks = trial.blocks
+            chrom.resolution_log = trial.resolution_log
+            return True
+
+        return False
+
     def _mutate(self, chrom: Chromosome) -> Chromosome:
-        if random.random() > self.mutation_rate or not self.class_groups:
+        if self.rng.random() > self.mutation_rate or not self.class_groups:
             return chrom
         mutated = chrom.copy()
-        cg = random.choice(self.class_groups)
-        self._attempt_block_swap_in_class(mutated, str(cg.pk))
+        cg = self.rng.choice(self.class_groups)
+        if self.rng.random() < 0.5:
+            self._attempt_block_move_to_free_slot(mutated, str(cg.pk))
+        else:
+            self._attempt_block_swap_in_class(mutated, str(cg.pk))
         return mutated
 
     def _local_search_preference_optimization(
@@ -2267,8 +2784,14 @@ class GeneticTimetableGeneratorV2:
 
         for _ in range(iterations):
             trial = best.copy()
-            cg = random.choice(self.class_groups)
-            if self._attempt_block_swap_in_class(trial, str(cg.pk)):
+            cg = self.rng.choice(self.class_groups)
+            if self.rng.random() < 0.5:
+                changed = self._attempt_block_move_to_free_slot(
+                    trial, str(cg.pk)
+                )
+            else:
+                changed = self._attempt_block_swap_in_class(trial, str(cg.pk))
+            if changed:
                 trial.fitness = self._calculate_fitness(trial)
                 if trial.fitness > best.fitness:
                     best = trial
@@ -2284,9 +2807,41 @@ class GeneticTimetableGeneratorV2:
         triggered_by: Any = None,
         progress_callback: Optional[Callable[..., None]] = None,
     ) -> Dict[str, Any]:
+        if self._configuration_errors:
+            raise ValidationError(self._configuration_errors)
+        if self.timetable.status == TimeTable.Status.ARCHIVED:
+            raise ValidationError("Archived timetables cannot be regenerated.")
+
+        with transaction.atomic():
+            locked_timetable = TimeTable.objects.select_for_update().get(
+                pk=self.timetable.pk
+            )
+            if locked_timetable.status == TimeTable.Status.GENERATING:
+                raise ValidationError("Timetable generation is already in progress.")
+            if locked_timetable.status == TimeTable.Status.ARCHIVED:
+                raise ValidationError("Archived timetables cannot be regenerated.")
+            previous_status = locked_timetable.status
+            locked_timetable.status = TimeTable.Status.GENERATING
+            locked_timetable.save(update_fields=["status", "updated_at"])
+            self.timetable = locked_timetable
+
+        try:
+            return self._generate_claimed(
+                triggered_by=triggered_by,
+                progress_callback=progress_callback,
+            )
+        finally:
+            TimeTable.objects.filter(
+                pk=self.timetable.pk,
+                status=TimeTable.Status.GENERATING,
+            ).update(status=previous_status, updated_at=timezone.now())
+
+    def _generate_claimed(
+        self,
+        triggered_by: Any = None,
+        progress_callback: Optional[Callable[..., None]] = None,
+    ) -> Dict[str, Any]:
         start_time = timezone.now()
-        self.timetable.status = TimeTable.Status.GENERATING
-        self.timetable.save(update_fields=["status", "updated_at"])
 
         if not self.periods:
             if not self.timeslots:
@@ -2348,7 +2903,7 @@ class GeneticTimetableGeneratorV2:
             while len(next_gen) < len(population):
                 sample_k = min(3, len(population))
                 parent = max(
-                    random.sample(population, sample_k), key=lambda c: c.fitness
+                    self.rng.sample(population, sample_k), key=lambda c: c.fitness
                 )
                 child = self._mutate(parent)
                 child.fitness = self._calculate_fitness(child)
@@ -2412,18 +2967,15 @@ class GeneticTimetableGeneratorV2:
         end_time = timezone.now()
         duration_secs = max(0, int((end_time - start_time).total_seconds()))
 
-        self.timetable.status = (
-            TimeTable.Status.PUBLISHED if is_success else TimeTable.Status.DRAFT
-        )
-        self.timetable.last_generated_at = end_time
-        self.timetable.save(
-            update_fields=["status", "last_generated_at", "updated_at"]
-        )
-
         repairs_count = sum(
             1
             for item in best_ever.resolution_log
-            if item.get("action") in ("block_relocation_repair", "double_to_single_morph")
+            if item.get("action")
+            in (
+                "block_relocation_repair",
+                "double_to_single_morph",
+                "free_slot_relocation",
+            )
         )
 
         report = TimetableGenerationReport.objects.create(
@@ -2449,6 +3001,14 @@ class GeneticTimetableGeneratorV2:
             started_at=start_time,
             completed_at=end_time,
             duration_seconds=duration_secs,
+        )
+
+        self.timetable.status = (
+            TimeTable.Status.PUBLISHED if is_success else TimeTable.Status.DRAFT
+        )
+        self.timetable.last_generated_at = end_time
+        self.timetable.save(
+            update_fields=["status", "last_generated_at", "updated_at"]
         )
 
         return {
