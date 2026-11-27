@@ -22,6 +22,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
+from tenancy.entitlements import tenant_feature_required
 
 from core.forms import (
     BulkClassGroupGeneratorForm,
@@ -57,6 +58,7 @@ from core.permissions import (
     TIMETABLE_MANAGEMENT_ROLES,
     can_access_teaching_workspace,
     can_manage_timetable,
+    get_hod_eligible_profiles_queryset,
     get_teaching_eligible_profiles_queryset,
     is_academic_head_or_admin,
     is_form_master_for_class,
@@ -185,6 +187,7 @@ def _build_classroom_grid_context(
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @role_required(*TIMETABLE_MANAGEMENT_ROLES)
 @require_GET
 def timetable_dashboard_view(request):
@@ -283,6 +286,7 @@ def timetable_dashboard_view(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @role_required(*TIMETABLE_MANAGEMENT_ROLES)
 @require_POST
 def timetable_generate_view(request):
@@ -319,6 +323,7 @@ def timetable_generate_view(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @role_required(*TIMETABLE_MANAGEMENT_ROLES)
 @require_POST
 def timetable_notify_teachers_view(request):
@@ -348,6 +353,7 @@ def timetable_notify_teachers_view(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @role_required(*TIMETABLE_MANAGEMENT_ROLES)
 @require_http_methods(["GET", "POST"])
 def curriculum_setup_view(request):
@@ -358,7 +364,7 @@ def curriculum_setup_view(request):
     selected_year = _resolve_selected_year(request)
     class_group_form = ClassGroupForm()
     dept_form = DepartmentForm()
-    dept_form.fields["head"].queryset = get_teaching_eligible_profiles_queryset()
+    dept_form.fields["head"].queryset = get_hod_eligible_profiles_queryset()
     subject_form = SubjectForm(
         initial={"is_double_period_preferred": True, "is_examinable": True}
     )
@@ -431,7 +437,7 @@ def curriculum_setup_view(request):
         elif action in ("save_department", "create_department"):
             instance = get_object_or_404(Department, pk=record_uid) if record_uid else None
             dept_form = DepartmentForm(request.POST, instance=instance)
-            dept_form.fields["head"].queryset = get_teaching_eligible_profiles_queryset()
+            dept_form.fields["head"].queryset = get_hod_eligible_profiles_queryset()
             if dept_form.is_valid():
                 if "programmes" in request.POST:
                     dept = dept_form.save()
@@ -632,6 +638,7 @@ def curriculum_setup_view(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @role_required(*TIMETABLE_MANAGEMENT_ROLES)
 @require_http_methods(["GET", "POST"])
 def timetable_settings_view(request):
@@ -693,29 +700,37 @@ def timetable_settings_view(request):
                 breaks = []
                 bf_start = (request.POST.get("breakfast_start") or "").strip()
                 bf_end = (request.POST.get("breakfast_end") or "").strip()
+                if bool(bf_start) != bool(bf_end):
+                    raise ValidationError(
+                        "Breakfast break must include both a start and end time."
+                    )
                 if bf_start and bf_end:
                     breaks.append(
                         {
                             "label": (
                                 request.POST.get("breakfast_label") or "BREAK FAST"
                             ).strip(),
-                            "start": bf_start[:5],
-                            "end": bf_end[:5],
+                            "start": bf_start,
+                            "end": bf_end,
                         }
                     )
                 lu_start = (request.POST.get("lunch_start") or "").strip()
                 lu_end = (request.POST.get("lunch_end") or "").strip()
+                if bool(lu_start) != bool(lu_end):
+                    raise ValidationError(
+                        "Lunch break must include both a start and end time."
+                    )
                 if lu_start and lu_end:
                     breaks.append(
                         {
                             "label": (
                                 request.POST.get("lunch_label") or "LUNCH"
                             ).strip(),
-                            "start": lu_start[:5],
-                            "end": lu_end[:5],
+                            "start": lu_start,
+                            "end": lu_end,
                         }
                     )
-                if not breaks and not bf_start and not lu_start:
+                if not breaks and not (bf_start or bf_end or lu_start or lu_end):
                     breaks = timetable.breaks_config or default_breaks_config()
 
                 prior_reserved = [
@@ -873,6 +888,7 @@ def timetable_settings_view(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_GET
 def classroom_timetable_view(request, class_pk):
     """Display interactive weekly timetable grid for a ClassGroup."""
@@ -930,6 +946,7 @@ def classroom_timetable_view(request, class_pk):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @role_required(*TIMETABLE_MANAGEMENT_ROLES)
 @require_POST
 def timetable_update_slot_view(request, class_pk):
@@ -1036,6 +1053,7 @@ def timetable_update_slot_view(request, class_pk):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_GET
 def teacher_timetable_view(request, teacher_pk):
     """Display weekly teaching timetable for a classroom teacher."""
@@ -1121,6 +1139,7 @@ def teacher_timetable_view(request, teacher_pk):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_GET
 def print_classroom_timetable_view(request, class_pk):
     """Printable aSc-style A4 landscape timetable sheet for one ClassGroup."""
@@ -1164,6 +1183,7 @@ def print_classroom_timetable_view(request, class_pk):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_GET
 def print_teacher_timetable_view(request, teacher_pk):
     """Printable aSc-style A4 landscape timetable sheet for one Teacher."""
@@ -1232,6 +1252,7 @@ def print_teacher_timetable_view(request, teacher_pk):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @role_required(*TIMETABLE_MANAGEMENT_ROLES)
 @require_GET
 def print_all_timetables_view(request):

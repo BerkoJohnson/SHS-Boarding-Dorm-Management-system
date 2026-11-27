@@ -32,6 +32,7 @@ BOOLEAN_FEATURES = {
     "roster_import": "Bulk student roster import (CSV/Excel)",
     "advanced_reports": "Advanced operational reports and audit exports",
     "priority_support": "Priority business-hours SLA support",
+    "academic_features": "Academic timetable, teaching workspace, and curriculum management",
 }
 
 LIMIT_FEATURES = {

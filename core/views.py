@@ -193,9 +193,11 @@ from .permissions import (
     EXEAT_OVERRIDE_ROLES,
     EXEAT_CREATE_ROLES,
     CONDUCT_ROLES,
+    CONDUCT_MANAGEMENT_ROLES,
     DISPUTE_ROLES,
     REPORT_ROLES,
     STUDENT_MANAGEMENT_ROLES,
+    STUDENT_REGISTRY_ROLES,
     STUDENT_RECORD_ROLES,
     can_access_report_type,
     filter_queryset_by_house,
@@ -205,6 +207,7 @@ from .permissions import (
     get_gate_house_scope,
     get_roll_call_dormitories,
     get_available_workspaces,
+    is_active_workspace,
 )
 from .services.student_progression import (
     promote_student_cohort,
@@ -343,6 +346,27 @@ class StaffLoginView(auth_views.LoginView):
             )
         return super().post(request, *args, **kwargs)
 
+    def form_valid(self, form):
+        response = super().form_valid(form)
+        user = self.request.user
+        if user.is_authenticated and not user.is_superuser:
+            if not feature_enabled("academic_features"):
+                profile = get_user_profile(user)
+                if profile and (
+                    profile.role in (
+                        StaffRole.ACADEMIC_HEAD,
+                        StaffRole.HOD,
+                        StaffRole.FORM_MASTER,
+                        StaffRole.TEACHER,
+                    )
+                    or getattr(profile, "is_teacher", False)
+                ):
+                    messages.warning(
+                        self.request,
+                        "Academic and timetable features are currently disabled for your school. Please contact your administrator.",
+                    )
+        return response
+
 
 def paginate_queryset(queryset, request, page_parameter="page", per_page=10):
     """Paginate a queryset while retaining the request's other query parameters."""
@@ -430,6 +454,27 @@ def confirmed_out_exeat_filter():
     )
 
 
+def _academic_head_scope_roles(request):
+    return (
+        (StaffRole.ACADEMIC_HEAD,)
+        if is_active_workspace(request, "academic_head")
+        else ()
+    )
+
+
+def _require_academic_head_workspace(request, other_roles=()):
+    profile = get_user_profile(request.user)
+    if (
+        profile
+        and profile.has_role(StaffRole.ACADEMIC_HEAD)
+        and not (other_roles and profile.has_role(*other_roles))
+        and not is_active_workspace(request, "academic_head")
+    ):
+        raise PermissionDenied(
+            "Academic Head access requires the Academic Head workspace."
+        )
+
+
 @login_required
 def dashboard_view(request):
     """
@@ -439,16 +484,22 @@ def dashboard_view(request):
     active_ws = request.session.get("active_workspace")
     if active_ws == "teacher":
         active_ws = "teaching"
-    valid_ws = {w["key"] for w in get_available_workspaces(request.user)}
-    effective_ws = active_ws if active_ws in valid_ws else None
-    if not request.GET.get("stay") and effective_ws:
-        if effective_ws == "academic_head":
+    workspaces = get_available_workspaces(request.user)
+    valid_ws = {w["key"] for w in workspaces}
+    effective_ws = (
+        active_ws
+        if active_ws in valid_ws
+        else (workspaces[0]["key"] if workspaces else None)
+    )
+    academic_features_enabled = feature_enabled("academic_features")
+    if effective_ws:
+        if effective_ws == "academic_head" and academic_features_enabled:
             return redirect("core:academic_head_dashboard")
-        if effective_ws == "hod":
+        if effective_ws == "hod" and academic_features_enabled:
             return redirect("core:hod_dashboard")
-        if effective_ws == "form_master":
+        if effective_ws == "form_master" and academic_features_enabled:
             return redirect("core:form_master_dashboard")
-        if effective_ws == "teaching" and (
+        if effective_ws == "teaching" and academic_features_enabled and (
             len(valid_ws) > 1 or not profile or profile.role != StaffRole.TEACHER
         ):
             return redirect("core:teaching_hub")
@@ -462,21 +513,24 @@ def dashboard_view(request):
     if profile and profile.role == StaffRole.MEDICAL:
         return redirect("core:exeat_list")
     if (
-        profile
+        academic_features_enabled
+        and profile
         and profile.role == StaffRole.ACADEMIC_HEAD
         and not request.user.is_superuser
         and effective_ws != "teaching"
     ):
         return redirect("core:academic_head_dashboard")
     if (
-        profile
+        academic_features_enabled
+        and profile
         and profile.role == StaffRole.HOD
         and not request.user.is_superuser
         and effective_ws != "teaching"
     ):
         return redirect("core:hod_dashboard")
     if (
-        profile
+        academic_features_enabled
+        and profile
         and profile.role == StaffRole.FORM_MASTER
         and not request.user.is_superuser
         and effective_ws != "teaching"
@@ -497,7 +551,8 @@ def dashboard_view(request):
             },
         )
     if (
-        profile
+        academic_features_enabled
+        and profile
         and profile.role == StaffRole.TEACHER
         and not request.user.is_superuser
         and effective_ws != "boarding"
@@ -550,7 +605,25 @@ def dashboard_view(request):
         or (profile and profile.roll_call_dormitories.exists())
     )
     if not has_dashboard_scope:
-        return render(request, "core/access_pending.html")
+        pending_reason = None
+        if not academic_features_enabled and profile and (
+            profile.role in (
+                StaffRole.ACADEMIC_HEAD,
+                StaffRole.HOD,
+                StaffRole.FORM_MASTER,
+                StaffRole.TEACHER,
+            )
+            or getattr(profile, "is_teacher", False)
+        ):
+            pending_reason = (
+                "Academic and timetable features are currently disabled for your school. "
+                "Please contact your administrator."
+            )
+        return render(
+            request,
+            "core/access_pending.html",
+            {"pending_reason": pending_reason},
+        )
     if (
         profile
         and profile.has_role(StaffRole.HOUSE_TUTOR)
@@ -846,7 +919,7 @@ def exeat_confirmation_view(request, pk):
 
 
 @login_required
-@role_required(*EXEAT_ROLES)
+@role_required(*EXEAT_ROLES, StaffRole.FORM_MASTER)
 @tenant_feature_required("exeat_gate")
 def exeat_list_view(request):
     """Lists all exeats with multi-parameter HTMX search and filtering."""
@@ -876,6 +949,7 @@ def exeat_list_view(request):
         .order_by("-created_at")
     )
     exeats = filter_exeats_for_user(request.user, exeats)
+    exeats = _scope_exeats_to_requester_workspace(request, exeats)
 
     # 1. Text Search Filter
     if query:
@@ -953,6 +1027,7 @@ def exeat_list_view(request):
     elif status_filter:
         exeats = exeats.filter(status=status_filter)
 
+    exeats = _scope_exeats_to_requester_workspace(request, exeats)
     is_htmx = bool(request.htmx)
     profile = get_user_profile(request.user)
     active_filters_count = sum(1 for v in [exeat_type, status_filter, house_id] if v)
@@ -977,7 +1052,10 @@ def exeat_list_view(request):
 
         # Quick chip counts (two-step workflow chips in list header). Uses base counts
         # (before text/type/house filters apply) so chips always reflect stable totals.
-        base_qs = filter_exeats_for_user(request.user, Exeat.objects.all())
+        base_qs = _scope_exeats_to_requester_workspace(
+            request,
+            filter_exeats_for_user(request.user, Exeat.objects.all()),
+        )
         count_pending_approvals = get_approvable_pending_for_user(request.user).count()
         confirmed_out_q = (
             Q(status=Exeat.Status.APPROVED) & confirmed_out_exeat_filter()
@@ -1047,6 +1125,14 @@ def exeat_list_view(request):
         return render(request, "core/exeats/partials/exeat_table.html", context)
 
     return render(request, "core/exeats/list.html", context)
+
+
+def _scope_exeats_to_requester_workspace(request, queryset):
+    if is_active_workspace(request, "teaching") or is_active_workspace(
+        request, "form_master"
+    ):
+        return queryset.filter(created_by=request.user)
+    return queryset
 
 
 @login_required
@@ -1464,8 +1550,12 @@ def house_list_view(request):
 
 
 @login_required
-@role_required(*STUDENT_MANAGEMENT_ROLES)
+@role_required(*STUDENT_REGISTRY_ROLES)
 def student_registry_view(request):
+    _require_academic_head_workspace(
+        request, other_roles=STUDENT_MANAGEMENT_ROLES
+    )
+    profile = get_user_profile(request.user)
     query = request.GET.get("q", "").strip()
     filter_values = {
         name: request.GET.get(name, "").strip()
@@ -1573,7 +1663,13 @@ def student_registry_view(request):
         ),
         "search_too_short": 0 < len(query) < 2,
         "active_filters_count": sum(bool(value) for value in filter_values.values()),
-        "student_id_cards_enabled": feature_enabled("student_id_cards"),
+        "student_id_cards_enabled": (
+            feature_enabled("student_id_cards")
+            and (
+                request.user.is_superuser
+                or bool(profile and profile.has_role(*STUDENT_MANAGEMENT_ROLES))
+            )
+        ),
     }
     template = (
         "core/students/partials/registry_table.html"
@@ -3050,8 +3146,20 @@ def house_bunk_chart_view(request, house_pk):
 
 
 @login_required
-@role_required(*STUDENT_MANAGEMENT_ROLES)
+@role_required(*STUDENT_REGISTRY_ROLES)
 def student_registration_view(request, student_pk=None):
+    profile = get_user_profile(request.user)
+    _require_academic_head_workspace(
+        request, other_roles=STUDENT_MANAGEMENT_ROLES
+    )
+    if (
+        student_pk is None
+        and not request.user.is_superuser
+        and not (profile and profile.has_role(*STUDENT_MANAGEMENT_ROLES))
+    ):
+        raise PermissionDenied(
+            "Academic Heads may edit existing students but cannot register students."
+        )
     student = (
         get_object_or_404(
             Student.objects.select_related(
@@ -3191,9 +3299,12 @@ def student_promotion_view(request):
 
 
 @login_required
-@role_required(*STUDENT_MANAGEMENT_ROLES)
+@role_required(*STUDENT_REGISTRY_ROLES)
 @require_GET
 def student_registration_options_view(request):
+    _require_academic_head_workspace(
+        request, other_roles=STUDENT_MANAGEMENT_ROLES
+    )
     option_type = request.GET.get("type")
     if option_type == "class_groups":
         try:
@@ -3447,6 +3558,10 @@ def student_import_template_view(request):
 @login_required
 @role_required(*STUDENT_RECORD_ROLES)
 def student_record_view(request, student_pk):
+    _require_academic_head_workspace(
+        request, other_roles=STUDENT_RECORD_ROLES[:-1]
+    )
+    profile = get_user_profile(request.user)
     students = Student.all_objects.select_related(
         "programme",
         "house",
@@ -3456,7 +3571,12 @@ def student_record_view(request, student_pk):
         "guardian",
         "secondary_guardian",
     )
-    students = filter_queryset_by_house(request.user, students, "house_id")
+    students = filter_queryset_by_house(
+        request.user,
+        students,
+        "house_id",
+        school_wide_roles=_academic_head_scope_roles(request),
+    )
     student = get_object_or_404(students, pk=student_pk)
 
     exeats = student.exeats.select_related(
@@ -3510,7 +3630,13 @@ def student_record_view(request, student_pk):
             entry__student=student,
             status=RollCallAbsenceFollowUp.Status.PENDING,
         ).count(),
-        "student_id_cards_enabled": feature_enabled("student_id_cards"),
+        "student_id_cards_enabled": (
+            feature_enabled("student_id_cards")
+            and (
+                request.user.is_superuser
+                or bool(profile and profile.has_role(*STUDENT_MANAGEMENT_ROLES))
+            )
+        ),
     }
     return render(request, "core/students/record.html", context)
 
@@ -3533,6 +3659,14 @@ def _student_photo_response(student, etag=None):
 @role_required(*STUDENT_RECORD_ROLES, StaffRole.GATE_OFFICER, StaffRole.TEACHER)
 def student_photo_view(request, student_pk):
     user_profile = get_user_profile(request.user)
+    _require_academic_head_workspace(
+        request,
+        other_roles=(
+            *STUDENT_RECORD_ROLES[:-1],
+            StaffRole.GATE_OFFICER,
+            StaffRole.TEACHER,
+        ),
+    )
     photo_fields = ("id", "photo", "updated_at", "house_id")
     if user_profile and user_profile.role == StaffRole.GATE_OFFICER:
         student = get_object_or_404(active_students().only(*photo_fields), pk=student_pk)
@@ -3543,7 +3677,10 @@ def student_photo_view(request, student_pk):
     else:
         student = get_object_or_404(
             filter_queryset_by_house(
-                request.user, Student.objects.only(*photo_fields), "house_id"
+                request.user,
+                Student.objects.only(*photo_fields),
+                "house_id",
+                school_wide_roles=_academic_head_scope_roles(request),
             ),
             pk=student_pk,
         )
@@ -3852,7 +3989,12 @@ def _get_conduct_filtered_queryset(request):
         .all()
         .order_by("-created_at")
     )
-    records_qs = filter_queryset_by_house(request.user, records_qs, "student__house_id")
+    records_qs = filter_queryset_by_house(
+        request.user,
+        records_qs,
+        "student__house_id",
+        school_wide_roles=_academic_head_scope_roles(request),
+    )
 
     # 1. Text Search Filter
     if query:
@@ -3936,13 +4078,16 @@ def _get_conduct_filtered_queryset(request):
     )
 
 
-@role_required(*CONDUCT_ROLES)
+@role_required(*CONDUCT_MANAGEMENT_ROLES)
 def conduct_list_view(request):
     """
     Displays disciplinary records with search filtering, severity breakdowns,
     repeat-offender annotations, source tracking, and HTMX live partial reload.
     """
-    house_scope = get_house_scope(request.user)
+    house_scope = get_house_scope(
+        request.user,
+        school_wide_roles=_academic_head_scope_roles(request),
+    )
     records_qs, filter_meta = _get_conduct_filtered_queryset(request)
 
     query = filter_meta["query"]
@@ -3962,6 +4107,7 @@ def conduct_list_view(request):
         request.user,
         DisciplinaryRecord.objects.filter(corrected_at__isnull=True),
         "student__house_id",
+        school_wide_roles=_academic_head_scope_roles(request),
     )
     if period_term is not None:
         all_records = all_records.filter(academic_term=period_term)
@@ -4039,7 +4185,11 @@ def conduct_list_view(request):
         is_super = request.user.is_superuser
         can_review_teacher_incidents = (
             is_super
-            or (profile and profile.role in ADMIN_ROLES)
+            or (
+                profile
+                and profile.role
+                in (*ADMIN_ROLES, StaffRole.ACADEMIC_HEAD)
+            )
             or (house_scope is not None and profile and profile.role == StaffRole.HOUSEMASTER)
         )
         pending_teacher_reports_count = 0
@@ -4155,7 +4305,7 @@ def _sanitize_csv_cell(value):
 
 
 @login_required
-@role_required(*CONDUCT_ROLES)
+@role_required(*CONDUCT_MANAGEMENT_ROLES)
 def conduct_export_view(request):
     """
     Exports filtered disciplinary records to CSV, respecting active query,
@@ -4235,13 +4385,14 @@ def conduct_export_view(request):
 
 
 @login_required
-@role_required(*CONDUCT_ROLES)
+@role_required(*CONDUCT_MANAGEMENT_ROLES)
 def incident_create_view(request):
     """
     Records a student disciplinary incident with severity level and sanction actions.
     Supports in-page HTMX modal submission and standard page response.
     """
-    get_house_scope(request.user)
+    school_wide_roles = _academic_head_scope_roles(request)
+    get_house_scope(request.user, school_wide_roles=school_wide_roles)
     is_modal = request.GET.get("modal") == "1" or request.headers.get("HX-Target") == "incident-modal-content"
     selected_student_id = request.GET.get("student_id") or request.POST.get("student")
     selected_student_id = parse_uuid_parameter(
@@ -4259,6 +4410,7 @@ def incident_create_view(request):
                     status=Student.EnrollmentStatus.COMPLETED
                 ).select_related("house", "dormitory", "class_group", "guardian"),
                 "house_id",
+                school_wide_roles=school_wide_roles,
             )
             .filter(pk=selected_student_id)
             .first()
@@ -4270,6 +4422,7 @@ def incident_create_view(request):
             request.user,
             Student.objects.exclude(status=Student.EnrollmentStatus.COMPLETED),
             "house_id",
+            school_wide_roles=school_wide_roles,
         )
         if form.is_valid():
             record = form.save(commit=False)
@@ -4298,7 +4451,10 @@ def incident_create_view(request):
             initial_data["student"] = selected_student.id
         form = DisciplinaryRecordForm(initial=initial_data)
         form.fields["student"].queryset = filter_queryset_by_house(
-            request.user, form.fields["student"].queryset, "house_id"
+            request.user,
+            form.fields["student"].queryset,
+            "house_id",
+            school_wide_roles=school_wide_roles,
         )
 
     disciplinary_codes = DisciplinaryCode.objects.filter(is_active=True).order_by(
@@ -4313,6 +4469,7 @@ def incident_create_view(request):
             request.user,
             HouseMaster.objects.select_related("house").all(),
             "house_id",
+            school_wide_roles=school_wide_roles,
         ),
         "is_modal": is_modal,
     }
@@ -4322,7 +4479,7 @@ def incident_create_view(request):
 
 
 @login_required
-@role_required(*CONDUCT_ROLES)
+@role_required(*CONDUCT_MANAGEMENT_ROLES)
 def incident_detail_view(request, pk):
     """
     HTMX drawer endpoint returning the full detail of a single disciplinary
@@ -4347,6 +4504,7 @@ def incident_detail_view(request, pk):
                 "teacher_incident_report__reported_by",
             ),
             "student__house_id",
+            school_wide_roles=_academic_head_scope_roles(request),
         ),
         pk=pk,
     )
@@ -4590,6 +4748,16 @@ def exeat_create_view(request):
                     )
             # Redirect to list so submitter sees their freshly-submitted PENDING entry,
             # alongside the rest of the register (not the dashboard).
+            if request.htmx:
+                if is_active_workspace(request, "form_master"):
+                    redirect_url = reverse("core:form_master_dashboard")
+                elif is_active_workspace(request, "teaching"):
+                    redirect_url = reverse("core:teaching_hub")
+                else:
+                    redirect_url = reverse("core:exeat_list")
+                response = HttpResponse(status=204)
+                response["HX-Redirect"] = redirect_url
+                return response
             return redirect("core:exeat_list")
         else:
             messages.error(
@@ -4638,8 +4806,14 @@ def exeat_create_view(request):
         "workflow_mode": "request",
         "routing_target": routing_target,
         "user_house_scope": house_scope,
+        "modal_mode": bool(request.htmx),
     }
-    return render(request, "core/exeats/create.html", context)
+    template_name = (
+        "core/exeats/partials/create_form.html"
+        if request.htmx
+        else "core/exeats/create.html"
+    )
+    return render(request, template_name, context)
 
 
 def _delivery_channel_label(deliveries) -> str:
@@ -4670,32 +4844,31 @@ def _guardian_consent_permissions(user, exeat):
 
 
 @login_required
-@role_required(*EXEAT_ROLES)
+@role_required(*EXEAT_ROLES, StaffRole.FORM_MASTER)
 @tenant_feature_required("exeat_gate")
 def exeat_detail_view(request, pk):
     """
     Renders the official details and printable exeat pass slip for a student.
     """
-    exeat = get_object_or_404(
-        filter_exeats_for_user(
-            request.user,
-            Exeat.objects.select_related(
-                "category",
-                "student__house",
-                "student__dormitory",
-                "student__class_group",
-                "student__guardian",
-                "student__secondary_guardian",
-                "academic_term",
-                "movement",
-                "reconciliation",
-                "approved_by",
-                "approved_by_user",
-                "created_by",
-            ),
+    exeats = filter_exeats_for_user(
+        request.user,
+        Exeat.objects.select_related(
+            "category",
+            "student__house",
+            "student__dormitory",
+            "student__class_group",
+            "student__guardian",
+            "student__secondary_guardian",
+            "academic_term",
+            "movement",
+            "reconciliation",
+            "approved_by",
+            "approved_by_user",
+            "created_by",
         ),
-        pk=pk,
     )
+    exeats = _scope_exeats_to_requester_workspace(request, exeats)
+    exeat = get_object_or_404(exeats, pk=pk)
     can_approve_exeat = can_approve_exeat_check(request.user, exeat)
     can_manage_guardian_consent, can_update_guardian_decision = (
         _guardian_consent_permissions(request.user, exeat)
@@ -5049,6 +5222,18 @@ def exeat_reconcile_view(request, pk):
     )
 
 
+def _redirect_to_safe_referer(request, fallback="core:dashboard"):
+    """Redirect to HTTP_REFERER only when it passes Django's same-host check."""
+    referer = request.META.get("HTTP_REFERER")
+    if referer and url_has_allowed_host_and_scheme(
+        referer,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return redirect(referer)
+    return redirect(fallback)
+
+
 @login_required
 @role_required(*EXEAT_ROLES)
 @require_POST
@@ -5064,7 +5249,7 @@ def exeat_action_view(request, pk, action):
     """
     if action not in {"departure", "return", "approve", "reject", "cancel"}:
         messages.error(request, "Unknown exeat action.")
-        return redirect("core:dashboard")
+        return _redirect_to_safe_referer(request)
 
     exeat = get_object_or_404(
         filter_exeats_for_user(
@@ -5287,14 +5472,7 @@ def exeat_action_view(request, pk, action):
 
         invalidate_header_context_cache(request.user, request=request)
 
-    referer = request.META.get("HTTP_REFERER")
-    if referer and url_has_allowed_host_and_scheme(
-        referer,
-        allowed_hosts={request.get_host()},
-        require_https=request.is_secure(),
-    ):
-        return redirect(referer)
-    return redirect("core:dashboard")
+    return _redirect_to_safe_referer(request)
 
 
 @require_POST
@@ -5329,6 +5507,9 @@ def global_search_view(request):
         Rendered partial 'components/search_results.html'
     """
     query = request.GET.get("q", "").strip()
+    profile = get_user_profile(request.user)
+    role = profile.role if profile else None
+    is_admin_search = request.user.is_superuser or role in ADMIN_ROLES
 
     if len(query) < 2:
         return render(
@@ -5337,6 +5518,7 @@ def global_search_view(request):
             {
                 "query": query,
                 "is_short": True,
+                "is_admin_search": is_admin_search,
                 "students": [],
                 "exeats": [],
                 "houses": [],
@@ -5346,66 +5528,54 @@ def global_search_view(request):
                 "total_results": 0,
             },
         )
-    profile = get_user_profile(request.user)
-    role = profile.role if profile else None
-    is_medical = role == StaffRole.MEDICAL
-    is_gate = role == StaffRole.GATE_OFFICER
-    is_teacher = role == StaffRole.TEACHER and not request.user.is_superuser
-    house_scope = None if (is_medical or is_gate or is_teacher) else get_house_scope(request.user)
-    teacher_results = lookup_teacher_students(
-        request.user, query, include_passes=feature_enabled("exeat_gate"), limit=5,
-    ) if is_teacher else []
+    house_scope = None
+    if not is_admin_search and role in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR):
+        housemaster = getattr(request.user, "housemaster", None)
+        if housemaster and housemaster.house_id:
+            house_scope = housemaster.house
+        elif profile:
+            assigned_dormitory = (
+                profile.roll_call_dormitories.select_related("house").first()
+            )
+            if assigned_dormitory:
+                house_scope = assigned_dormitory.house
+    teacher_results = []
 
-    # 1. Search Students. The medical role is deliberately scoped to medical
-    # exeats and must not search the student registry. Gate officers see
-    # school-wide students with housemaster and guardian prefetch for read-only basic info.
+    # All authenticated users can find basic student details. House-scoped staff
+    # remain restricted to their house; other operational roles see no private details.
     student_results = Student.objects.filter(
         Q(full_name__icontains=query)
         | Q(admission_no__icontains=query)
         | Q(index_number__icontains=query)
-    ).select_related("house", "dormitory", "programme", "class_group", "guardian")
-    if is_medical or is_teacher:
-        student_results = student_results.none()
-    elif is_gate:
-        student_results = student_results.prefetch_related("house__housemasters")
-    else:
-        student_results = filter_queryset_by_house(
-            request.user, student_results, "house_id"
+    ).select_related(
+        "house", "dormitory", "programme", "class_group"
+    ).order_by("full_name", "pk")
+    if role == StaffRole.TEACHER and not request.user.is_superuser:
+        teacher_matches = lookup_teacher_students(
+            request.user,
+            query,
+            include_passes=False,
+            limit=5,
         )
+        student_results = student_results.filter(
+            pk__in=[student["id"] for student in teacher_matches]
+        )
+    if house_scope is not None:
+        student_results = student_results.filter(house_id=house_scope.pk)
     students = list(student_results[:5])
 
-    if is_gate and students:
-        student_ids = [s.pk for s in students]
-        currently_out_ids = set(
-            ExeatMovement.objects.filter(
-                exeat__student_id__in=student_ids,
-                actual_departure__isnull=False,
-                actual_return__isnull=True,
-            ).values_list("exeat__student_id", flat=True)
-        )
-        for s in students:
-            s.is_currently_out = s.pk in currently_out_ids
-            s.status_label = (
-                "Currently Out (On Exeat)"
-                if s.is_currently_out
-                else (
-                    "Boarder (On Campus)"
-                    if s.residency == Student.ResidencyStatus.BOARDING
-                    else "Day Student"
-                )
-            )
-
     # 2. Search Exeat Passes
-    exeat_results = Exeat.objects.filter(
-        Q(exeat_number__icontains=query)
-        | Q(destination__icontains=query)
-        | Q(student__full_name__icontains=query)
-        | Q(student__admission_no__icontains=query)
-    ).select_related("student", "student__house", "movement")
-    exeat_results = filter_exeats_for_user(request.user, exeat_results)
-    if is_teacher and not feature_enabled("exeat_gate"):
-        exeat_results = exeat_results.none()
-    exeats = list(exeat_results[:5])
+    if is_admin_search:
+        exeat_results = Exeat.objects.filter(
+            Q(exeat_number__icontains=query)
+            | Q(destination__icontains=query)
+            | Q(student__full_name__icontains=query)
+            | Q(student__admission_no__icontains=query)
+        ).select_related("student", "student__house", "movement")
+        exeat_results = filter_exeats_for_user(request.user, exeat_results)
+        exeats = list(exeat_results[:5])
+    else:
+        exeats = []
     is_super = request.user.is_superuser
 
     # 3. Search Houses & Dormitories (Restricted to administration roles)
@@ -5425,7 +5595,7 @@ def global_search_view(request):
 
     # 4. Search Disciplinary Records (Restricted to conduct roles)
     conduct_records = []
-    if is_super or role in CONDUCT_ROLES:
+    if is_admin_search and (is_super or role in CONDUCT_ROLES):
         conduct_results = DisciplinaryRecord.objects.filter(
             Q(offense__icontains=query)
             | Q(student__full_name__icontains=query)
@@ -5457,7 +5627,7 @@ def global_search_view(request):
         },
     ]
 
-    if is_super or role in EXEAT_CREATE_ROLES:
+    if is_admin_search and (is_super or role in EXEAT_CREATE_ROLES):
         system_quick_actions.append(
             {
                 "title": "New Exeat Request",
@@ -5670,6 +5840,7 @@ def global_search_view(request):
     context = {
         "query": query,
         "is_short": False,
+        "is_admin_search": is_admin_search,
         "students": students,
         "teacher_students": teacher_results,
         "exeats": exeats,
@@ -9129,7 +9300,12 @@ def save_configuration_entity_view(request, entity, entity_id=None):
             if not data.get("password"):
                 messages.error(request, "Add a starting password for the new staff account.")
                 return redirect("core:configuration")
-        _save_staff_account(request, data, user=user)
+        try:
+            _save_staff_account(request, data, user=user)
+        except ValidationError as error:
+            for message in error.messages:
+                messages.error(request, message)
+            return redirect("core:configuration")
         messages.success(request, "Staff account saved.")
         return redirect("core:configuration")
 

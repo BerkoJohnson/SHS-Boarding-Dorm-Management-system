@@ -6,7 +6,56 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-24
+**Last updated:** 2026-11-27
+
+## Academic Features & Timetable Tenant Entitlement (2026-11-27)
+- `academic_features` is registered as a boolean tenant feature flag in `tenancy/feature_defaults.py:PLAN_DEFAULTS` (`False` on Free/Starter, `True` on Standard/Premium/Pilot/Enterprise) and `tenancy/management/commands/tenant_features.py:BOOLEAN_FEATURES`, automatically exposing toggle actions to `tenant_wizard` and `tenant_features --enable=academic_features` / `--disable=academic_features`.
+- **View & Endpoint Access:** All Timetable views (`core/timetable_views.py`) and Teaching/Learning views (`core/teacher_views.py`, including `form_master_dashboard_view`) enforce `@tenant_feature_required("academic_features")`. Requests while disabled raise HTTP 403 `PermissionDenied`.
+- **Workspaces & Permissions:** `core/permissions.py` (`can_manage_timetable`, `can_access_teaching_workspace`, `is_hod_user`, `is_form_master_user`, `is_subject_teacher_user`, `can_submit_classroom_conduct`) and `get_available_workspaces` evaluate `feature_enabled("academic_features")`, omitting academic workspaces (`"academic_head"`, `"hod"`, `"form_master"`, `"teaching"`) when disabled.
+- **Login Notice & Safe Landing:** `StaffLoginView.form_valid` checks if `academic_features` is disabled for the school; if the authenticating staff member holds an academic role (`ACADEMIC_HEAD`, `HOD`, `FORM_MASTER`, `TEACHER`, or `is_teacher=True`), it dispatches a `messages.warning` alert instructing them to contact their administrator. `dashboard_view` avoids redirects into disabled dashboards; pure academic staff land on `templates/core/access_pending.html` with an explanatory message, while dual-role staff smoothly fall back to non-academic workspaces (e.g. `boarding`).
+- **UI & Navigation:** `core/context_processors.py` exposes `academic_features_enabled`, and `templates/base.html` suppresses Timetable Studio, Teaching Hub, HOD, Form Master, and Academic Head links when disabled.
+- **Verification:** System check passed (`manage.py check` 0 issues); `npm run test:js` passed 49/49; focused suite `core.test_academic_feature_entitlement` passed (15/15 OK); `tenancy.test_entitlements` passed (8/8 OK).
+
+## Teacher/Form Master Exeat Requests
+- Teachers and Form Masters can create Exeats from a dashboard modal that reuses `templates/core/exeats/partials/create_form.html`; the full-page route still renders through `templates/core/exeats/create.html`. `templates/core/exeats/partials/requester_dashboard.html` shows each user's recent requests and own history link.
+- In the active Teaching/Form Master workspace, Exeat list and detail queries are limited to requests created by the signed-in user. Form Master is allowed explicitly on list/detail, not added to broad `EXEAT_ROLES`; approval and gate roles remain unchanged. Teacher/Form Master workspaces no longer show the school-wide Exeats & Movement sidebar link or header create shortcut.
+- **Verification:** isolated `core.test_teacher_workspace`, `core.test_role_authorization.TeachingRoleExeatActionAuthorizationTests`, and three existing `ExeatCreateViewTests` passed (36 tests); `manage.py check` passed; `npm run test:js` passed 49/49; Tailwind built to a temporary output file. A broader `ExeatCreateViewTests` run still has one unrelated failure in `test_reconciled_student_out_can_be_logged_back_in_without_fake_departure` (expected “Staff-reported” text absent).
+
+## Shared Client-Side Record-Table Pagination
+- `static/js/table_pagination.js` registers the shared Alpine `tablePagination(rowCount, pageSize=10)` component; `templates/core/partials/client_table_pagination.html` supplies accessible range/page status and previous/next controls. Interactive variable-length record tables use `data-table-pagination-index` plus `rowIsVisible(index)`. Print, fixed-layout, summary, and dry-run preview tables remain unchanged.
+- Form tables keep every row/control in the POST form while hiding off-page rows. If native validation targets a hidden-page control, pagination switches to that page and reports the control's validity.
+- **Verification:** Form Master pagination regression passed (1/1); cross-template page-render tests for group SMS, SMS opt-out, gate visitors, room allocation, and scheduled reports passed (14/14); `npm run test:js` passed 47/47; `manage.py check` passed; Tailwind compiled to a temporary output file. The broader teaching/dashboard module reported 2 already-documented unrelated failures: missing `SCI` fixture and HOD workflow 403.
+- **Local preview:** `collectstatic` copied the new JS into this repo's `STATIC_ROOT`, but the browser preview at `atebubushs.localhost:9001` still returns 404 for it and Alpine reports the paginator undefined. No local listener or matching server process was exposed to this shell, so it could not be restarted; the preview's static root appears separate or stale.
+
+## Role Dashboard Navigation
+- Academic Head, HOD, and Teacher dashboards group their existing content into role-specific tab panels. `static/js/dashboard_tabs.js` enhances the templates' anchor navigation into accessible tabs with arrow-key, Home, and End navigation; without JavaScript, the links still navigate to visible panel content.
+- Dashboard actions and filters remain unchanged except for the HOD role boundary documented below. The Academic Head read-only HOD-work summary uses the shared client-side paginator.
+- **Verification:** The focused Academic Head/HOD and Teacher dashboard workflows passed (2 tests), `manage.py check` passed, `npm run test:js` passed 49/49, and Tailwind built successfully to a temporary CSS output.
+
+## Active Workspace Enforcement (2026-11-25)
+- `core/permissions.py` maps named core routes and their action endpoints to the workspace(s) that may use them. `core.middleware.ActiveWorkspaceMiddleware` checks the selected session workspace on every mapped request, including POSTs; when there is no valid selection, the user's primary workspace is the default. Existing role checks still decide whether the account has the underlying permission; superusers retain their established bypass.
+- `templates/base.html` shows role-specific navigation and Exeat actions only for the active workspace. A user with multiple workspaces must switch before opening another workspace's mapped pages, including through a direct URL.
+- **Verification:** active-workspace authorization, admin configuration, sidebar, and teaching-workspace regressions passed (10 distinct focused tests); `manage.py check` reported no issues, `npm run test:js` passed 47/47, and Tailwind compiled to a temporary output file. A separate broader multi-role dashboard test still encounters the previously documented HOD 403 before reaching its workspace-switch assertions.
+
+## HOD Operational Dashboard Boundary
+- `hod_dashboard_view` requires `UserProfile.is_hod` or an administrator/superuser; Academic Head oversight alone does not grant HOD operational access. Non-admin HODs remain scoped to departments they head, including users who also hold the Academic Head role. Dual-role staff must select the HOD workspace before using its mapped route.
+- The Academic Head dashboard exposes department allocation and notification counts as a read-only HOD work summary and does not link to HOD operational actions.
+- **Verification:** Django system checks passed; `npm run test:js` passed 49/49; `npm run build -- --output <temporary-file>` compiled successfully; Python test-source syntax and Academic Head template compilation passed. The focused Django regression did not complete: the isolated test command remained silent for over 15 minutes and was stopped, and VS Code test discovery did not register this module.
+
+## Academic Head Operational Separation (2026-11-26)
+- The Academic Head workspace can manage student conduct, review/decide Teacher Reports, and edit existing student records—including class reassignment—but cannot register, import, promote, or remove students. `STUDENT_MANAGEMENT_ROLES` remains unchanged; existing admin and house-management permissions are preserved.
+- `core/permissions.py` maps registry, conduct, and report-review routes to the Academic Head workspace. `core/views.py` and `core/teacher_views.py` additionally enforce active-workspace checks and grant school-wide Academic Head scope only while that workspace is active. Teacher Report submission remains unavailable to Academic Heads.
+- Executive Admin and Assistant Headmaster (Academics) are distinct positions. Only actual Academic Heads receive the Academic Head workspace; Administrators retain their elevated permissions within the Executive Admin workspace. The responsive switcher is a POST-backed workspace popover, not a modal or a ranking of roles.
+- `core/forms.py` enables class reassignment for Academic Head edits while preserving the existing disabled class field for other editors. `templates/base.html`, `templates/core/students/registry.html`, and `templates/core/students/record.html` expose the edit-only registry and approved review workflows, hide student-creation actions and ID-card actions, and label Academic Head, HOD, Form Master, and Teaching landing links as “Dashboard”.
+- **Verification:** `manage.py check` reported no issues; `npm run test:js` passed 49/49; Tailwind built successfully to a temporary output file; changed templates compiled. Three focused Django regressions passed in an isolated test database, covering the Admin/Academic Head workspace separation, active-workspace enforcement, and multi-role switching. The earlier, broader operational-separation test batch remained silent and was stopped.
+
+## Role-Aware Global Search & Form Master Responsive UI (2026-11-25)
+- **Global search** (`core/views.py`, `templates/components/global_search.html`, `templates/components/search_results.html`): Authenticated staff can find basic student details by name, admission number, or index number. Teacher matches remain limited to the active students available through `lookup_teacher_students(..., include_passes=False)`; Housemasters and House Tutors remain house-scoped. Only administrator search roles receive privileged student details and Exeat, conduct, or management results/actions; other roles get read-only basic student information and no Exeat results. The search input has a persistent accessible label and uses a search landmark rather than mismatched combobox semantics.
+- **Form Master dashboard** (`templates/core/teachers/form_master_dashboard.html`): Multiple assigned classes are selected through a labeled native `<select>` and submit button. The attendance table sits in a keyboard-focusable, named horizontal-scroll region on small screens, with a caption and scoped column headers.
+- **Attendance marking** (`templates/core/teachers/form_master_dashboard.html`, `templates/core/operations/partials/entry_row.html`): The Form Master register uses accessible native radio groups for all six class statuses and describes the neutral live status as “No active exception” (no active Exeat or open Sick Bay visit). Roll-call rows provide direct labeled SVG buttons for all six statuses while preserving the existing POST and HTMX update behavior.
+- **Form Master register and picker** (`templates/core/teachers/form_master_dashboard.html`): The daily register shows 10 rows per client-side page while keeping all attendance controls in the same POST form. The conduct picker shows five full suggestions in a scrollable window; keyboard highlighting scrolls the active option into view.
+- **Pagination/picker verification:** `core.test_timetable_teaching_learning.TimetableAndTeachingViewsTests.test_form_master_dashboard_tabs_and_conduct_dialog` passed. `manage.py check` and `npm run test:js` passed; a live browser check on a 41-student class confirmed pages 1-5, a one-row final page, five visible picker suggestions, keyboard scrolling, and all 41 status and remarks fields remaining in the form on the last page. Tailwind compiled to a temporary output file to avoid overwriting the already-modified generated CSS.
+- **Verification:** Focused search regressions and the Form Master selector workflow passed in isolated scratch test settings; `manage.py check` reported no issues, `npm run test:js` passed 44/44, and `npm run build` regenerated `static/css/output.css`. The broader four-module Django run also surfaced an unrelated missing `SCI` department fixture and a 403 in an HOD workflow; keep those separate from these changes unless independently reproduced.
 
 ## Academic Dashboards, Single-Teacher Dual-Hat Model & View Isolation — Phase 3 (2026-11-25)
 - **Roles, Single Teacher Checkbox & View Isolation (`core/models.py`, `core/migrations/0085_userprofile_is_teacher_and_form_master_role.py`, `core/permissions.py`, `core/forms.py`, `core/views.py`, `templates/core/config/hub.html`):**
@@ -20,7 +69,7 @@ Do not use this as a second task plan or copy unrelated task details into it.
   - **Academic Head (`/teaching/academic-head/`, `academic_head_dashboard_view`):** School-wide `TeacherAttendance` register (`TeacherAttendance`), student daily class & lesson attendance rates (`ClassAttendance` / `LessonAttendance`), SBA count per class, recent classroom conduct reports, and yearly Form Master assignment/carry-over across `get_form_master_eligible_profiles_queryset()`.
   - **HOD (`/teaching/hod/`, `hod_dashboard_view`):** Department subject-class allocations across `get_teaching_eligible_profiles_queryset()`, department `TeacherAttendance` & lesson-log compliance (`get_department_teacher_attendance_summary`), and `AssessmentReminder` dispatch (`StaffNotification.Kind.ASSESSMENT_REMINDER`).
   - **Form Master (`/academics/form-master/`, `form_master_dashboard_view` & `/teaching/form-master/<uuid:class_pk>/`, `form_master_detail_view`):** Daily `ClassAttendance` / `ClassAttendanceRecord` register (`get_class_attendance_sheet`, `record_daily_class_attendance`) auto-flagging active unreturned gate departures (`On Exeat`) and open `SickBayVisit` admissions (`checked_out_at__isnull=True` -> `Infirmary`), plus inline student conduct reporting (`TeacherIncidentReport`).
-  - **Teacher (`/teaching/`, `teaching_hub_view`):** Teaching slot preferences, lesson attendance, personal/HOD `AssessmentReminder` management (`create_assessment_reminder`, `toggle_assessment_reminder`), and SBA/Exam marking progress (`get_teacher_workspace_overview`).
+  - **Teacher (`/teaching/`, `teaching_hub_view`):** Teaching slot preferences, lesson attendance, personal/HOD `AssessmentReminder` management (`create_assessment_reminder`, `toggle_assessment_reminder`), SBA/Exam marking progress (`get_teacher_workspace_overview`), and personal Exeat request creation/tracking in the fourth Teaching Hub tab.
 - **Bell Schedule Rebuild Preservation (`core/services/timetable.py`, `core/timetable_views.py`):**
   - `configure_yearly_bell_schedule` reconciles surviving `TimeSlot` rows in place (using temporary order offsets to avoid `unique_timeslot_order_per_timetable` collisions) so `"Save & Rebuild Bell Schedule"` preserves `ReservedPeriod` events on matching lesson slots and warns when shortened hours remove a reserved slot.
 - **Structured Class Group Naming (`core/models.py`, `core/forms.py`, `core/timetable_views.py`, `templates/core/timetable/curriculum_setup.html`, `templates/core/config/hub.html`, `templates/core/config/partials/classgroups_panel.html`):**
@@ -387,10 +436,18 @@ Do not use this as a second task plan or copy unrelated task details into it.
   global search; only the student's assigned housemaster contact is returned.
 - When a student has no valid approved pass at the checked time (or current time), a
   one-click "Report absence" button appears in the teacher student lookup results.
-  It opens `/teacher/incidents/new/?student_id=<id>&category=absent`, pre-selecting
-  the student and the seeded minor conduct category "Absent from class" (`code="absent"`).
+  "Report absence" and "Record incident" load the preselected form into a compact native
+  dialog anchored to the clicked action (or centered when the modal preference/mobile
+  viewport requires it); absence retains `category=absent`. Validation stays in the dialog,
+  successful submission preserves the existing incident-detail destination, and the
+  full-page `/teacher/incidents/new/` route remains available.
+  The seeded minor conduct category is "Absent from class" (`code="absent"`).
   Migration `0072_seed_absent_from_class_conduct_category` idempotently provisions this
   category with default action if not already present.
+- **Verified 2026-11-27:** `core.test_teacher_workspace.TeacherLookupTests` (32 tests) passed with
+  `--settings=schoolsystem.settings.test --keepdb`; `manage.py check` reported no issues;
+  `npm run test:js` passed (49/49); Tailwind built successfully to a temporary output so the
+  existing generated `static/css/output.css` worktree change remained untouched.
 - `core.views.student_photo_view` restricts Gate Officers to `active_students()`, matching
   Teacher photo authorization and returning 404 for completed students.
 - **Verified 2026-11-17:** `core.test_teacher_workspace` (28 tests), `core.test_teacher_conduct`

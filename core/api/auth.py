@@ -29,6 +29,7 @@ FEATURE_KEYS = (
     "roster_import",
     "advanced_reports",
     "priority_support",
+    "academic_features",
 )
 
 

@@ -246,8 +246,8 @@ class TenantSubscription(models.Model):
         help_text=(
             "Feature flags and limits. Keys: roll_call (bool), exeat_gate (bool), "
             "student_id_cards (bool), sms_dispatch (bool), roster_import (bool), "
-            "advanced_reports (bool), priority_support (bool), max_students (int), "
-            "max_staff (int), max_dormitories (int), max_sms_monthly (int)."
+            "advanced_reports (bool), priority_support (bool), academic_features (bool), "
+            "max_students (int), max_staff (int), max_dormitories (int), max_sms_monthly (int)."
         ),
     )
 

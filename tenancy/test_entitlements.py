@@ -26,6 +26,7 @@ class TenantEntitlementTests(SimpleTestCase):
     )
     def test_missing_override_uses_plan_defaults(self, _subscription, _schema):
         self.assertTrue(feature_enabled("sms_dispatch"))
+        self.assertTrue(feature_enabled("academic_features"))
         self.assertEqual(entitlement_value("max_students"), 2000)
 
     @override_settings(TENANCY_ENABLED=True)
@@ -33,7 +34,7 @@ class TenantEntitlementTests(SimpleTestCase):
     @patch(
         "tenancy.entitlements._subscription",
         return_value=SimpleNamespace(
-            features={"sms_dispatch": False},
+            features={"sms_dispatch": False, "academic_features": False},
             plan_tier="pilot",
         ),
     )
@@ -41,6 +42,7 @@ class TenantEntitlementTests(SimpleTestCase):
         self, _subscription, _schema
     ):
         self.assertFalse(feature_enabled("sms_dispatch"))
+        self.assertFalse(feature_enabled("academic_features"))
 
     @override_settings(TENANCY_ENABLED=True)
     @patch("tenancy.entitlements._current_schema_name", return_value="school")

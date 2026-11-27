@@ -10,6 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Q
+from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -30,6 +31,7 @@ from core.models import (
     DisciplinaryCode,
     Examination,
     ExamMark,
+    Exeat,
     FormMasterAssignment,
     LessonAttendance,
     LessonAttendanceRecord,
@@ -55,8 +57,8 @@ from core.permissions import (
     get_form_master_eligible_profiles_queryset,
     get_teaching_eligible_profiles_queryset,
     is_academic_head_or_admin,
+    is_active_workspace,
     is_form_master_user,
-    is_hod_user,
     role_required,
 )
 from core.services.teacher_conduct import (
@@ -70,6 +72,7 @@ from core.services.teacher_lookup import (
     validate_lookup_at,
 )
 from core.services.teaching_learning import (
+    REPORT_PERIOD_CHOICES,
     assign_or_reassign_form_master,
     carry_over_form_masters_to_year,
     create_assessment_reminder,
@@ -77,6 +80,7 @@ from core.services.teaching_learning import (
     get_class_attendance_sheet,
     get_department_teacher_attendance_summary,
     get_form_master_class_overview,
+    get_lesson_attendance_sheet,
     get_teacher_workspace_overview,
     recalculate_total_assessments,
     record_classwork_marks,
@@ -94,7 +98,24 @@ from core.services.timetable import (
     notify_assigned_teachers_for_year,
     submit_teacher_slot_preferences,
 )
-from tenancy.entitlements import feature_enabled
+from tenancy.entitlements import feature_enabled, tenant_feature_required
+
+
+def _requester_exeats_context(user):
+    enabled = feature_enabled("exeat_gate")
+    requests = (
+        list(
+            Exeat.objects.filter(created_by=user)
+            .select_related("student", "category")
+            .order_by("-created_at")[:5]
+        )
+        if enabled
+        else []
+    )
+    return {
+        "show_exeat_requests": enabled,
+        "my_exeat_requests": requests,
+    }
 
 
 TEACHER_REPORT_ROLES = (
@@ -118,6 +139,7 @@ def _bind_service_errors(form, error):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_GET
 def student_lookup(request):
     if not can_submit_classroom_conduct(request.user):
@@ -167,6 +189,18 @@ def incident_list(request):
     reports = teacher_incidents_for_user(request.user).select_related(
         "student", "student__house", "reported_by", "reviewed_by",
     ).order_by("-created_at", "-pk")
+    profile = get_user_profile(request.user)
+    if (
+        profile
+        and profile.role == StaffRole.ACADEMIC_HEAD
+        and not request.user.is_superuser
+        and not is_active_workspace(request, "academic_head")
+    ):
+        if not can_submit_classroom_conduct(request.user):
+            raise PermissionDenied(
+                "Teacher reports require the Academic Head workspace."
+            )
+        reports = reports.filter(reported_by=request.user)
     query = request.GET.get("q", "").strip()
     status = request.GET.get("status", "")
     if query:
@@ -225,14 +259,29 @@ def incident_create(request):
             _bind_service_errors(form, error)
         else:
             messages.success(request, "Incident recorded." if report.status == TeacherIncidentReport.Status.RECORDED else "Report submitted for leadership review.")
+            if request.htmx:
+                return HttpResponse(
+                    status=204,
+                    headers={
+                        "HX-Redirect": reverse(
+                            "core:teacher_incident_detail", args=(report.pk,),
+                        ),
+                    },
+                )
             return redirect("core:teacher_incident_detail", pk=report.pk)
     query = request.GET.get("q", "").strip()
-    return render(request, "core/teachers/incident_create.html", {
+    context = {
         "form": form, "selected_student": selected_student, "query": query,
         "query_too_short": bool(query) and len(query) < 2,
         "students": lookup_teacher_students(request.user, query, include_passes=False) if not selected_student else [],
         "select_student": True,
-    })
+    }
+    template = (
+        "core/teachers/partials/incident_create_modal.html"
+        if request.htmx
+        else "core/teachers/incident_create.html"
+    )
+    return render(request, template, context)
 
 
 @never_cache
@@ -240,16 +289,34 @@ def incident_create(request):
 @role_required(*TEACHER_REPORT_ROLES)
 @require_http_methods(["GET", "POST"])
 def incident_detail(request, pk):
-    report = get_object_or_404(teacher_incidents_for_user(request.user).select_related(
+    reports = teacher_incidents_for_user(request.user)
+    profile = get_user_profile(request.user)
+    academic_head_workspace = is_active_workspace(request, "academic_head")
+    if (
+        profile
+        and profile.role == StaffRole.ACADEMIC_HEAD
+        and not request.user.is_superuser
+        and not academic_head_workspace
+    ):
+        if not can_submit_classroom_conduct(request.user):
+            raise PermissionDenied(
+                "Teacher reports require the Academic Head workspace."
+            )
+        reports = reports.filter(reported_by=request.user)
+    report = get_object_or_404(reports.select_related(
         "student", "student__house", "academic_term", "reported_by", "reviewed_by",
     ), pk=pk)
-    profile = get_user_profile(request.user)
     is_reviewer = bool(
         request.user.is_superuser
         or (
             profile
-            and profile.role
-            in (*ADMIN_ROLES, StaffRole.HOUSEMASTER, StaffRole.ACADEMIC_HEAD)
+            and (
+                profile.role in (*ADMIN_ROLES, StaffRole.HOUSEMASTER)
+                or (
+                    profile.role == StaffRole.ACADEMIC_HEAD
+                    and academic_head_workspace
+                )
+            )
         )
     ) and report.reported_by_id != request.user.pk
     form = TeacherIncidentReviewForm(request.POST if request.method == "POST" else None)
@@ -367,6 +434,7 @@ def switch_workspace_view(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_http_methods(["GET", "POST"])
 def teaching_hub_view(request):
     """Unified Teaching & Learning hub for assigned classes, preferences, reminders, and Form Master duties."""
@@ -465,8 +533,9 @@ def teaching_hub_view(request):
         if (timetable and profile)
         else None
     )
+    report_period = (request.GET.get("period") or "weekly").strip().lower()
     teacher_overview = get_teacher_workspace_overview(
-        selected_year, active_term, profile
+        selected_year, active_term, profile, report_period=report_period
     )
     can_submit_conduct = can_submit_classroom_conduct(request.user)
     my_incident_count = (
@@ -490,8 +559,11 @@ def teaching_hub_view(request):
             "my_preference": my_preference,
             "teacher_matrix": teacher_matrix,
             "teacher_overview": teacher_overview,
+            "report_period": teacher_overview["period_report"]["key"],
+            "report_period_choices": REPORT_PERIOD_CHOICES,
             "can_submit_conduct": can_submit_conduct,
             "my_incident_count": my_incident_count,
+            **_requester_exeats_context(request.user),
             "today_iso": timezone.localdate().isoformat(),
             "is_preference_window_open": (
                 timetable.is_preference_submission_open() if timetable else False
@@ -502,6 +574,7 @@ def teaching_hub_view(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_http_methods(["GET", "POST"])
 def teacher_preferences_view(request):
     """Allow notified/assigned teachers to issue advisory day and timeslot preferences."""
@@ -595,18 +668,19 @@ def teacher_preferences_view(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_http_methods(["GET", "POST"])
 def hod_dashboard_view(request):
     """HOD workspace to allocate department teachers, track teacher attendance, and send reminders."""
-    if not is_hod_user(request.user):
-        messages.error(request, "Access denied: HOD or Academic Head role required.")
+    profile = get_user_profile(request.user)
+    is_admin = bool(request.user.is_superuser or (profile and profile.is_admin))
+    if not (is_admin or (profile and profile.is_hod)):
+        messages.error(request, "Access denied: HOD or Administrator role required.")
         return redirect("core:dashboard")
 
-    profile = get_user_profile(request.user)
     selected_year, active_term = _resolve_active_year_and_term(request)
-    is_senior = is_academic_head_or_admin(request.user)
 
-    if is_senior:
+    if is_admin:
         scoped_departments = list(Department.objects.order_by("name"))
     else:
         scoped_departments = list(
@@ -619,7 +693,7 @@ def hod_dashboard_view(request):
         next((d for d in scoped_departments if dept_uid and d.pk == dept_uid), None)
         or (scoped_departments[0] if scoped_departments else None)
     )
-    if not is_senior and dept_uid and (not active_department or active_department.pk != dept_uid):
+    if not is_admin and dept_uid and (not active_department or active_department.pk != dept_uid):
         raise PermissionDenied("As HOD, you may only access departments you head.")
     target_date = _parse_iso_date(
         request.GET.get("attendance_date") or request.POST.get("attendance_date")
@@ -642,7 +716,7 @@ def hod_dashboard_view(request):
             department=active_department,
             target_date=target_date,
         )
-        if selected_year and (is_senior or active_department is not None)
+        if selected_year and (is_admin or active_department is not None)
         else None
     )
 
@@ -702,7 +776,7 @@ def hod_dashboard_view(request):
                 messages.error(request, "Allocation record not found.")
                 return _redirect_with_year(request, "core:hod_dashboard", selected_year, extra_params=redirect_params)
             allowed_dept_ids = {d.pk for d in scoped_departments}
-            if is_senior or tc.subject.department_id in allowed_dept_ids:
+            if is_admin or tc.subject.department_id in allowed_dept_ids:
                 tc.delete()
                 messages.success(request, "Subject-class teacher assignment removed.")
             else:
@@ -710,10 +784,10 @@ def hod_dashboard_view(request):
             return _redirect_with_year(request, "core:hod_dashboard", selected_year, extra_params=redirect_params)
 
         elif action == "notify_department":
-            target_dept = active_department if not is_senior else (
+            target_dept = active_department if not is_admin else (
                 Department.objects.filter(pk=dept_uid).first() if dept_uid else None
             )
-            if not is_senior and target_dept is None:
+            if not is_admin and target_dept is None:
                 messages.error(request, "No department is currently assigned to your HOD account.")
                 return _redirect_with_year(request, "core:hod_dashboard", selected_year, extra_params=redirect_params)
             outcome = notify_assigned_teachers_for_year(
@@ -808,7 +882,7 @@ def hod_dashboard_view(request):
     allowed_dept_ids = [d.pk for d in scoped_departments]
     if not allowed_dept_ids:
         subjects = []
-    elif (active_department and not is_senior) or (is_senior and active_department and dept_id):
+    elif (active_department and not is_admin) or (is_admin and active_department and dept_id):
         subjects = list(
             Subject.objects.filter(department=active_department)
             .select_related("department")
@@ -822,7 +896,7 @@ def hod_dashboard_view(request):
         )
 
     dept_ids_for_query = (
-        [active_department.pk] if (active_department and (dept_id or not is_senior)) else allowed_dept_ids
+        [active_department.pk] if (active_department and (dept_id or not is_admin)) else allowed_dept_ids
     )
     allocations = (
         list(
@@ -878,6 +952,7 @@ def hod_dashboard_view(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_http_methods(["GET", "POST"])
 def academic_head_dashboard_view(request):
     """Academic Head school-wide oversight: teacher/student attendance, SBA, conduct & Form Masters."""
@@ -1084,7 +1159,7 @@ def _handle_form_master_workspace(
     route_kwargs: Optional[dict] = None,
 ):
     if not is_form_master_user(request.user):
-        messages.error(request, "Access denied: Form Master or Academic Head assignment required.")
+        messages.error(request, "Access denied: Assigned Form Master role required.")
         return redirect("core:dashboard")
 
     profile = get_user_profile(request.user)
@@ -1093,31 +1168,24 @@ def _handle_form_master_workspace(
         messages.error(request, "No active Academic Year found.")
         return redirect("core:dashboard")
 
-    if is_academic_head_or_admin(request.user):
-        managed_classes = list(
-            ClassGroup.objects.select_related("programme", "form_master__user").order_by("name")
-        )
-    else:
-        assigned_ids = set(
-            FormMasterAssignment.objects.filter(
-                academic_year=selected_year,
-                teacher=profile,
-                is_active=True,
-            ).values_list("class_group_id", flat=True)
-        )
-        direct_ids = set(
-            ClassGroup.objects.filter(form_master=profile).values_list("pk", flat=True)
-        )
-        managed_classes = list(
-            ClassGroup.objects.filter(pk__in=(assigned_ids | direct_ids))
-            .select_related("programme", "form_master__user")
-            .order_by("name")
-        )
+    assigned_ids = set(
+        FormMasterAssignment.objects.filter(
+            academic_year=selected_year,
+            teacher=profile,
+            is_active=True,
+        ).values_list("class_group_id", flat=True)
+    )
+    direct_ids = set(
+        ClassGroup.objects.filter(form_master=profile).values_list("pk", flat=True)
+    )
+    managed_classes = list(
+        ClassGroup.objects.filter(pk__in=(assigned_ids | direct_ids))
+        .select_related("programme", "form_master__user")
+        .order_by("name")
+    )
 
     if class_group is not None:
-        if not is_academic_head_or_admin(request.user) and all(
-            c.pk != class_group.pk for c in managed_classes
-        ):
+        if all(c.pk != class_group.pk for c in managed_classes):
             raise PermissionDenied(
                 "You may only access class groups assigned to you as Form Master."
             )
@@ -1127,7 +1195,7 @@ def _handle_form_master_workspace(
         )
         if cg_uid:
             class_group = next((c for c in managed_classes if c.pk == cg_uid), None)
-            if class_group is None and not is_academic_head_or_admin(request.user):
+            if class_group is None:
                 raise PermissionDenied(
                     "You may only access class groups assigned to you as Form Master."
                 )
@@ -1154,6 +1222,7 @@ def _handle_form_master_workspace(
                 "disciplinary_codes": [],
                 "class_matrix": None,
                 "can_report_conduct": can_submit_classroom_conduct(request.user),
+                **_requester_exeats_context(request.user),
             },
         )
 
@@ -1265,12 +1334,15 @@ def _handle_form_master_workspace(
                 **(route_kwargs or {}),
             )
 
+    report_period = (request.GET.get("period") or "weekly").strip().lower()
     try:
         overview = get_form_master_class_overview(
             academic_year=selected_year,
             class_group=class_group,
             actor=request.user,
             target_date=target_date,
+            report_period=report_period,
+            active_term=active_term,
         )
     except PermissionDenied as err:
         messages.error(request, str(err))
@@ -1291,6 +1363,8 @@ def _handle_form_master_workspace(
             "active_term": active_term,
             "overview": overview,
             "daily_sheet": overview["daily_sheet"],
+            "report_period": overview["period_report"]["key"],
+            "report_period_choices": REPORT_PERIOD_CHOICES,
             "class_group": class_group,
             "managed_classes": managed_classes,
             "class_attendance_statuses": ClassAttendanceRecord.Status.choices,
@@ -1300,12 +1374,14 @@ def _handle_form_master_workspace(
             ),
             "class_matrix": class_matrix,
             "can_report_conduct": can_submit_classroom_conduct(request.user),
+            **_requester_exeats_context(request.user),
         },
     )
 
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_http_methods(["GET", "POST"])
 def form_master_dashboard_view(request):
     """Dedicated Form Master workspace: daily class attendance, conduct reporting & academic oversight."""
@@ -1318,6 +1394,7 @@ def form_master_dashboard_view(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_http_methods(["GET", "POST"])
 def form_master_detail_view(request, class_pk):
     """Form Master class affairs oversight view (daily register, conduct, lesson attendance, SBA, timetable)."""
@@ -1335,6 +1412,7 @@ def form_master_detail_view(request, class_pk):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_http_methods(["GET", "POST"])
 def lesson_attendance_view(request, class_pk, subject_pk):
     """Record per-student lesson attendance for a (ClassGroup, Subject)."""
@@ -1358,28 +1436,28 @@ def lesson_attendance_view(request, class_pk, subject_pk):
         ).order_by("full_name")
     )
 
-    if request.method == "POST" and selected_year:
-        date_raw = (request.POST.get("attendance_date") or "").strip()
-        try:
-            att_date = (
-                datetime.strptime(date_raw, "%Y-%m-%d").date()
-                if date_raw
-                else timezone.localdate()
-            )
-        except ValueError:
-            att_date = timezone.localdate()
+    target_date = _parse_iso_date(
+        request.GET.get("attendance_date") or request.POST.get("attendance_date")
+    )
+    selected_period_uid = _uuid_or_none(
+        request.GET.get("period_id") or request.POST.get("period_id")
+    )
+    selected_period = (
+        Period.objects.filter(pk=selected_period_uid).first()
+        if selected_period_uid
+        else None
+    )
 
+    if request.method == "POST" and selected_year:
         topic_taught = request.POST.get("topic_taught", "")
         session_remarks = request.POST.get("remarks", "")
-        period_uid = _uuid_or_none(request.POST.get("period_id"))
-        period = Period.objects.filter(pk=period_uid).first() if period_uid else None
 
         status_map = {}
         remarks_map = {}
         for st in students:
-            status_map[st.pk] = request.POST.get(
-                f"status_{st.pk}", LessonAttendanceRecord.Status.PRESENT
-            )
+            st_val = (request.POST.get(f"status_{st.pk}") or "").strip()
+            if st_val:
+                status_map[st.pk] = st_val
             remarks_map[st.pk] = request.POST.get(f"remarks_{st.pk}", "")
 
         record_lesson_attendance(
@@ -1390,22 +1468,35 @@ def lesson_attendance_view(request, class_pk, subject_pk):
             teacher=profile,
             status_by_student_id=status_map,
             remarks_by_student_id=remarks_map,
-            attendance_date=att_date,
-            period=period,
+            attendance_date=target_date,
+            period=selected_period,
             topic_taught=topic_taught,
             remarks=session_remarks,
         )
         messages.success(
             request,
-            f"Lesson attendance saved for {class_group.name} — {subject.display_label} ({att_date}).",
+            f"Lesson attendance saved for {class_group.name} — {subject.display_label} ({target_date}).",
         )
+        extra_params = {"attendance_date": target_date.isoformat()}
+        if selected_period:
+            extra_params["period_id"] = str(selected_period.pk)
         return _redirect_with_year(
             request,
             "core:lesson_attendance",
             selected_year,
+            extra_params=extra_params,
             class_pk=class_group.pk,
             subject_pk=subject.pk,
         )
+
+    lesson_sheet = get_lesson_attendance_sheet(
+        academic_year=selected_year,
+        class_group=class_group,
+        subject=subject,
+        teacher=profile,
+        target_date=target_date,
+        period=selected_period,
+    )
 
     recent_sessions = (
         list(
@@ -1447,16 +1538,19 @@ def lesson_attendance_view(request, class_pk, subject_pk):
             "class_group": class_group,
             "subject": subject,
             "students": students,
+            "lesson_sheet": lesson_sheet,
             "status_choices": LessonAttendanceRecord.Status.choices,
             "recent_sessions": recent_sessions,
             "periods": periods,
-            "today_iso": timezone.localdate().isoformat(),
+            "selected_period": selected_period,
+            "today_iso": target_date.isoformat(),
         },
     )
 
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_http_methods(["GET", "POST"])
 def subject_assessment_view(request, class_pk, subject_pk):
     """Manage SBA ClassWork exercises, Terminal Exam marks, and WASSCE grading."""

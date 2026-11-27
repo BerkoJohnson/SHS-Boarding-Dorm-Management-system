@@ -40,6 +40,7 @@ from core.permissions import (
     can_submit_classroom_conduct,
     can_access_teaching_workspace,
     get_available_workspaces,
+    is_active_workspace,
     resolve_active_workspace,
 )
 
@@ -217,6 +218,7 @@ def _guest_context(school_configuration: SchoolConfiguration) -> Dict[str, Any]:
         "can_view_config": False,
         "can_view_config_audit": False,
         "can_manage_students": False,
+        "can_access_student_registry": False,
         "can_view_student_records": False,
         "can_manage_placement": False,
         "unassigned_room_count": 0,
@@ -241,6 +243,7 @@ def _guest_context(school_configuration: SchoolConfiguration) -> Dict[str, Any]:
         "is_hod_user": False,
         "is_form_master_user": False,
         "can_access_teaching_workspace": False,
+        "academic_features_enabled": False,
         "available_workspaces": [],
         "active_workspace": "",
         "active_workspace_label": "",
@@ -717,6 +720,10 @@ def header_context(request) -> Dict[str, Any]:
 
     can_view_conduct = is_super or (
         has_house_scope and bool(profile and profile.has_role(*CONDUCT_ROLES))
+    ) or bool(
+        profile
+        and profile.has_role(StaffRole.ACADEMIC_HEAD)
+        and is_active_workspace(request, "academic_head")
     )
     can_view_exeats = (
         is_super
@@ -754,16 +761,42 @@ def header_context(request) -> Dict[str, Any]:
     can_view_config = is_super or bool(profile and profile.has_role(StaffRole.ADMIN))
     can_view_config_audit = is_super or bool(profile and profile.has_role(*ADMIN_ROLES))
     can_manage_students = is_super or bool(profile and profile.has_role(*STUDENT_MANAGEMENT_ROLES))
+    can_access_student_registry = can_manage_students or bool(
+        profile
+        and profile.has_role(StaffRole.ACADEMIC_HEAD)
+        and is_active_workspace(request, "academic_head")
+    )
     can_view_student_records = is_super or (
         has_house_scope and bool(profile and profile.has_role(*STUDENT_RECORD_ROLES))
+    ) or bool(
+        profile
+        and profile.has_role(StaffRole.ACADEMIC_HEAD)
+        and is_active_workspace(request, "academic_head")
     )
     can_review_teacher_incidents = (
         is_super
-        or bool(profile and profile.has_role(*ADMIN_ROLES, StaffRole.ACADEMIC_HEAD))
+        or bool(profile and profile.has_role(*ADMIN_ROLES))
+        or bool(
+            profile
+            and profile.has_role(StaffRole.ACADEMIC_HEAD)
+            and is_active_workspace(request, "academic_head")
+        )
         or (has_house_scope and bool(profile and profile.has_role(StaffRole.HOUSEMASTER)))
     )
-    can_create_exeat = is_super or (
-        has_house_scope and bool(profile and profile.has_role(*EXEAT_CREATE_ROLES))
+    can_create_exeat = is_super or bool(
+        profile
+        and profile.has_role(*EXEAT_CREATE_ROLES)
+        and (
+            has_house_scope
+            or (
+                profile.has_role(StaffRole.TEACHER)
+                and is_active_workspace(request, "teaching")
+            )
+            or (
+                profile.role == StaffRole.FORM_MASTER
+                and is_active_workspace(request, "form_master")
+            )
+        )
     )
     can_approve_exeat = (
         is_super
@@ -794,13 +827,14 @@ def header_context(request) -> Dict[str, Any]:
     can_view_disputes = can_view_roll_call_corrections
     can_manage_gate_duty = can_view_exeat_reviews
     can_manage_capacity_exceptions = can_view_exeat_reviews
+    academic_features_enabled = feature_enabled("academic_features")
     try:
-        can_manage_timetable_flag = can_manage_timetable(user)
-        is_academic_head_or_admin_flag = is_academic_head_or_admin(user)
-        is_hod_user_flag = is_hod_user(user)
-        is_form_master_flag = is_form_master_user(user)
-        can_access_teaching_workspace_flag = can_access_teaching_workspace(user)
-        can_submit_conduct_flag = can_submit_classroom_conduct(user)
+        can_manage_timetable_flag = can_manage_timetable(user) if academic_features_enabled else False
+        is_academic_head_or_admin_flag = is_academic_head_or_admin(user) if academic_features_enabled else False
+        is_hod_user_flag = is_hod_user(user) if academic_features_enabled else False
+        is_form_master_flag = is_form_master_user(user) if academic_features_enabled else False
+        can_access_teaching_workspace_flag = can_access_teaching_workspace(user) if academic_features_enabled else False
+        can_submit_conduct_flag = can_submit_classroom_conduct(user) if academic_features_enabled else False
         can_lookup_teacher_students = can_submit_conduct_flag
         can_submit_teacher_incident = can_submit_conduct_flag
         available_workspaces = [] if is_partial else get_available_workspaces(user)
@@ -872,6 +906,7 @@ def header_context(request) -> Dict[str, Any]:
         "can_view_config": can_view_config,
         "can_view_config_audit": can_view_config_audit,
         "can_manage_students": can_manage_students,
+        "can_access_student_registry": can_access_student_registry,
         "can_view_student_records": can_view_student_records,
         "can_lookup_teacher_students": can_lookup_teacher_students,
         "can_submit_teacher_incident": can_submit_teacher_incident,
@@ -893,6 +928,7 @@ def header_context(request) -> Dict[str, Any]:
         "is_hod_user": is_hod_user_flag,
         "is_form_master_user": is_form_master_flag,
         "can_access_teaching_workspace": can_access_teaching_workspace_flag,
+        "academic_features_enabled": academic_features_enabled,
         "available_workspaces": available_workspaces,
         "active_workspace": active_workspace,
         "active_workspace_label": active_workspace_label,
