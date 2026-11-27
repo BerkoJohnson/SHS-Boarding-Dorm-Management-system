@@ -139,7 +139,7 @@
   </div>
 
   <!-- Visitors List Table -->
-  <div class="bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-700/80 rounded-xl overflow-hidden shadow-xs">
+  <div x-data="tablePagination({{ visitors|length }})" class="bg-white dark:bg-[#131b2e] border border-slate-200 dark:border-slate-700/80 rounded-xl overflow-hidden shadow-xs">
     <div class="overflow-x-auto">
       <table class="w-full text-left text-xs border-collapse">
         <thead class="bg-slate-50 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:bg-[#0f172a]/60 dark:text-slate-400 border-b border-slate-200 dark:border-slate-800">
@@ -155,7 +155,7 @@
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80">
           {% for visitor in visitors %}
-          <tr class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
+          <tr data-table-pagination-index="{{ forloop.counter0 }}" x-show="rowIsVisible({{ forloop.counter0 }})" class="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition">
             <td class="py-3 px-4">
               <div class="font-bold text-slate-900 dark:text-white">{{ visitor.visitor_name }}</div>
               <div class="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
@@ -254,6 +254,7 @@
         </tbody>
       </table>
     </div>
+    {% include "core/partials/client_table_pagination.html" %}
   </div>
 
   <!-- Check In Modal -->

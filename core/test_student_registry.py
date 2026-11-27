@@ -293,6 +293,82 @@ class StudentRegistryTests(TestCase):
             200,
         )
 
+    def test_academic_head_can_edit_and_reassign_but_cannot_register_students(self):
+        student = self.create_boarding_student("AH-EDIT-001")
+        next_class = ClassGroup.objects.create(
+            name="1A2",
+            programme=self.programme,
+        )
+        admin_form = StudentRegistrationForm(instance=student, actor=self.user)
+        self.assertTrue(admin_form.fields["class_group"].disabled)
+
+        academic_head = get_user_model().objects.create_user(
+            username="student-academic-head",
+            password="password123",
+        )
+        UserProfile.objects.update_or_create(
+            user=academic_head,
+            defaults={"role": StaffRole.ACADEMIC_HEAD},
+        )
+        self.client.force_login(academic_head)
+
+        registry_response = self.client.get(reverse("core:student_registry"))
+
+        self.assertEqual(registry_response.status_code, 200)
+        self.assertContains(
+            registry_response,
+            reverse("core:student_edit", args=[student.pk]),
+        )
+        self.assertNotContains(registry_response, "Register Student")
+        self.assertNotContains(registry_response, "Import CSV / Excel")
+        self.assertNotContains(registry_response, "Promote cohort")
+        self.assertNotContains(registry_response, "ID Card")
+
+        edit_url = reverse("core:student_edit", args=[student.pk])
+        edit_response = self.client.get(edit_url)
+        self.assertEqual(edit_response.status_code, 200)
+        self.assertFalse(edit_response.context["form"].fields["class_group"].disabled)
+
+        edit_response = self.client.post(
+            edit_url,
+            {
+                "admission_no": student.admission_no,
+                "index_number": student.index_number,
+                "full_name": "Updated Registry Student",
+                "gender": student.gender,
+                "date_of_birth": "",
+                "programme": str(self.programme.pk),
+                "class_group": str(next_class.pk),
+                "residency": student.residency,
+                "house": str(self.house.pk),
+                "dormitory": str(self.male_dorm.pk),
+                "room": "",
+                "bed_number": "",
+                "guardian_name": "",
+                "guardian_phone": "",
+                "guardian_alt_phone": "",
+                "secondary_guardian_name": "",
+                "secondary_guardian_phone": "",
+            },
+        )
+
+        self.assertRedirects(edit_response, reverse("core:student_registry"))
+        student.refresh_from_db()
+        self.assertEqual(student.full_name, "Updated Registry Student")
+        self.assertEqual(student.class_group, next_class)
+
+        student_count = Student.objects.count()
+        create_response = self.client.post(
+            reverse("core:student_create"),
+            {
+                "admission_no": "AH-CREATE-001",
+                "index_number": "AH-CREATE-IDX-001",
+                "full_name": "Unauthorized New Student",
+            },
+        )
+        self.assertNotEqual(create_response.status_code, 200)
+        self.assertEqual(Student.objects.count(), student_count)
+
     def create_boarding_student(
         self,
         admission_no,

@@ -45,73 +45,62 @@
             hx-post="{% url 'core:roll_call_update_entry' entry.id %}"
             hx-target="#entry-row-{{ entry.id }}"
             hx-swap="outerHTML"
-            class="flex items-center gap-1.5 w-full flex-wrap sm:flex-nowrap">
+            class="grid w-full grid-cols-3 gap-1.5">
         {% csrf_token %}
-        <!-- One-Tap Present Pill -->
         <button type="submit"
                 name="status"
                 value="Present"
-                title="Mark Present"
-                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[44px] flex items-center justify-center gap-1 cursor-pointer
+                aria-label="Mark Present"
+                class="flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1 text-[10px] font-semibold transition cursor-pointer
                   {% if entry.status == 'Present' %}bg-emerald-600 text-white border-emerald-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800{% endif %}">
-          <span>✓</span>
+          <svg aria-hidden="true" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" stroke-linejoin="round" d="m8 12 2.5 2.5L16 9"/></svg>
           <span>Present</span>
         </button>
-
-        <!-- One-Tap Absent Pill -->
         <button type="submit"
                 name="status"
                 value="Absent"
-                title="Mark Absent"
-                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[44px] flex items-center justify-center gap-1 cursor-pointer
+                aria-label="Mark Absent"
+                class="flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1 text-[10px] font-semibold transition cursor-pointer
                   {% if entry.status == 'Absent' %}bg-rose-600 text-white border-rose-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-800{% endif %}">
-          <span>✕</span>
+          <svg aria-hidden="true" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="m9 9 6 6m0-6-6 6"/></svg>
           <span>Absent</span>
         </button>
-
-        <!-- One-Tap Sickbay Pill -->
         <button type="submit"
                 name="status"
                 value="Infirmary"
-                title="Mark Sickbay"
-                class="flex-1 py-1.5 px-2 text-xs font-semibold rounded-lg border transition text-center min-h-[44px] flex items-center justify-center gap-1 cursor-pointer
+                aria-label="Mark Sick Bay"
+                class="flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1 text-[10px] font-semibold transition cursor-pointer
                   {% if entry.status == 'Infirmary' %}bg-sky-600 text-white border-sky-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-sky-50 hover:border-sky-300 hover:text-sky-800{% endif %}">
-          <span>+</span>
-          <span>Sick</span>
+          <svg aria-hidden="true" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" d="M12 4v16M4 12h16"/></svg>
+          <span>Sick Bay</span>
         </button>
-
-        <!-- Secondary Menu for Rare Statuses -->
-        <div class="relative shrink-0" x-data="{ open: false }">
-          <button type="button"
-                  @click="open = !open"
-                  class="py-1.5 px-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 min-h-[44px] flex items-center justify-center cursor-pointer"
-                  title="More attendance options">
-            ···
-          </button>
-          <div x-show="open" 
-               @click.outside="open = false" 
-               x-cloak
-               class="absolute right-0 top-full mt-1 w-36 bg-white rounded-lg shadow-lg border border-slate-200 py-1 z-20 text-xs">
-            <button type="submit"
-                    name="status"
-                    value="Activity"
-                    class="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700 cursor-pointer {% if entry.status == 'Activity' %}font-bold text-brand-600{% endif %}">
-              Official Activity
-            </button>
-            <button type="submit"
-                    name="status"
-                    value="On Exeat"
-                    class="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-700 cursor-pointer {% if entry.status == 'On Exeat' %}font-bold text-brand-600{% endif %}">
-              On Exeat
-            </button>
-            <button type="submit"
-                    name="status"
-                    value="Unmarked"
-                    class="w-full text-left px-3 py-1.5 hover:bg-slate-50 text-slate-500 cursor-pointer">
-              Reset Unmarked
-            </button>
-          </div>
-        </div>
+        <button type="submit"
+                name="status"
+                value="Activity"
+                aria-label="Mark Official Activity"
+                class="flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1 text-[10px] font-semibold transition cursor-pointer
+                  {% if entry.status == 'Activity' %}bg-indigo-600 text-white border-indigo-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-indigo-50 hover:border-indigo-300 hover:text-indigo-800{% endif %}">
+          <svg aria-hidden="true" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M12 3v4m0 10v4M3 12h4m10 0h4M5.6 5.6l2.8 2.8m7.2 7.2 2.8 2.8m0-12-2.8 2.8m-7.2 7.2-2.8 2.8"/></svg>
+          <span>Activity</span>
+        </button>
+        <button type="submit"
+                name="status"
+                value="On Exeat"
+                aria-label="Mark On Exeat"
+                class="flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1 text-[10px] font-semibold transition cursor-pointer
+                  {% if entry.status == 'On Exeat' %}bg-purple-600 text-white border-purple-600 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-purple-50 hover:border-purple-300 hover:text-purple-800{% endif %}">
+          <svg aria-hidden="true" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 3H5v18h5M14 8l4 4-4 4m4-4H9"/></svg>
+          <span>On Exeat</span>
+        </button>
+        <button type="submit"
+                name="status"
+                value="Unmarked"
+                aria-label="Reset to Unmarked"
+                class="flex min-h-[44px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-lg border px-1.5 py-1 text-[10px] font-semibold transition cursor-pointer
+                  {% if entry.status == 'Unmarked' %}bg-amber-500 text-white border-amber-500 shadow-2xs font-bold{% else %}bg-white text-slate-700 border-slate-200 hover:bg-amber-50 hover:border-amber-300 hover:text-amber-800{% endif %}">
+          <svg aria-hidden="true" class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><circle cx="12" cy="12" r="9"/><path stroke-linecap="round" d="M8 12h8"/></svg>
+          <span>Unmarked</span>
+        </button>
       </form>
     {% else %}
       <div class="flex flex-wrap items-center gap-1.5 w-full lg:w-auto">

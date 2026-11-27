@@ -23,19 +23,24 @@ from core.models import (
     AcademicTerm,
     AcademicYear,
     ConfigurationAuditLog,
+    DisciplinaryCode,
     DisciplinaryRecord,
     Dormitory,
     Exeat,
+    ExeatMovement,
     House,
     HouseMaster,
     Programme,
     SMSConfiguration,
     StaffRole,
     Student,
+    TeacherPreference,
     UserProfile,
     get_user_profile,
 )
+from core.permissions import get_available_workspaces
 from core.testing import create_active_calendar
+from core.services.teacher_conduct import submit_teacher_incident
 
 
 User = get_user_model()
@@ -734,3 +739,254 @@ class HousemasterAuthorizationBoundaryTests(TestCase):
             [self.local_record],
         )
         self.assertEqual(other_record_response.status_code, 404)
+
+
+class ActiveWorkspaceAuthorizationTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="workspace-housemaster-teacher",
+            password="safe-password",
+        )
+        self.profile = get_user_profile(self.user)
+        self.profile.role = StaffRole.HOUSEMASTER
+        self.profile.is_teacher = True
+        self.profile.save(update_fields=["role", "is_teacher"])
+        house = House.objects.create(name="Workspace Isolation House")
+        HouseMaster.objects.create(
+            user=self.user,
+            full_name="Workspace Isolation Housemaster",
+            staff_id="WORKSPACE-HM-001",
+            phone_number="+233200000099",
+            house=house,
+        )
+
+    def test_admin_and_academic_head_have_distinct_workspaces(self):
+        admin = User.objects.create_user(
+            username="workspace-executive-admin",
+            password="safe-password",
+        )
+        UserProfile.objects.update_or_create(
+            user=admin,
+            defaults={"role": StaffRole.ADMIN},
+        )
+        academic_head = User.objects.create_user(
+            username="workspace-academic-head",
+            password="safe-password",
+        )
+        UserProfile.objects.update_or_create(
+            user=academic_head,
+            defaults={"role": StaffRole.ACADEMIC_HEAD},
+        )
+
+        admin_workspaces = get_available_workspaces(admin)
+        academic_head_workspaces = get_available_workspaces(academic_head)
+
+        self.assertEqual(
+            [
+                (workspace["key"], workspace["label"])
+                for workspace in admin_workspaces
+            ],
+            [("admin", "Executive Admin")],
+        )
+        self.assertEqual(
+            [
+                (workspace["key"], workspace["label"])
+                for workspace in academic_head_workspaces
+            ],
+            [("academic_head", "Assistant Headmaster (Academics)")],
+        )
+
+        self.client.force_login(admin)
+        switch_response = self.client.post(
+            reverse("core:switch_workspace"),
+            {"workspace": "academic_head"},
+        )
+        self.assertRedirects(switch_response, reverse("core:dashboard"))
+        self.assertNotEqual(
+            self.client.session.get("active_workspace"),
+            "academic_head",
+        )
+
+    def test_role_specific_pages_require_switching_and_hide_inactive_links(self):
+        self.client.force_login(self.user)
+
+        teaching_response = self.client.get(reverse("core:teaching_hub"))
+        self.assertRedirects(teaching_response, reverse("core:dashboard"))
+        inactive_workspace_dashboard = self.client.get(reverse("core:dashboard"))
+        self.assertEqual(inactive_workspace_dashboard.status_code, 200)
+        self.assertNotContains(
+            inactive_workspace_dashboard,
+            'aria-label="Teaching Hub"',
+        )
+
+        preference_response = self.client.post(
+            reverse("core:teacher_preferences"),
+            {"preferred_days": ["Mon"]},
+        )
+        self.assertRedirects(preference_response, reverse("core:dashboard"))
+        self.assertFalse(TeacherPreference.objects.filter(teacher=self.profile).exists())
+
+        switch_response = self.client.post(
+            reverse("core:switch_workspace"),
+            {"workspace": "teaching"},
+        )
+        self.assertRedirects(switch_response, reverse("core:teaching_hub"))
+        active_teaching_dashboard = self.client.get(reverse("core:teaching_hub"))
+        self.assertEqual(active_teaching_dashboard.status_code, 200)
+        self.assertContains(active_teaching_dashboard, 'aria-label="Dashboard"')
+
+
+class AcademicHeadReportAuthorizationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        create_active_calendar()
+        cls.academic_head = User.objects.create_user(
+            username="report-academic-head",
+            password="safe-password",
+        )
+        UserProfile.objects.update_or_create(
+            user=cls.academic_head,
+            defaults={"role": StaffRole.ACADEMIC_HEAD},
+        )
+        reporter = User.objects.create_user(
+            username="reporting-teacher",
+            password="safe-password",
+        )
+        UserProfile.objects.update_or_create(
+            user=reporter,
+            defaults={"role": StaffRole.TEACHER},
+        )
+        programme = Programme.objects.create(
+            name="Academic Head Report Programme",
+            code="AHRP",
+        )
+        student = Student.objects.create(
+            admission_no="AHR-001",
+            index_number="AHR-IDX-001",
+            full_name="Academic Head Report Student",
+            gender=Student.Gender.MALE,
+            programme=programme,
+            residency=Student.ResidencyStatus.DAY,
+        )
+        code = DisciplinaryCode.objects.create(
+            code="AH-REPORT-MAJOR",
+            name="Academic Head review case",
+            severity=DisciplinaryCode.Severity.MAJOR,
+        )
+        cls.report = submit_teacher_incident(
+            actor=reporter,
+            student=student,
+            code=code,
+            description="A serious classroom incident was observed.",
+        )
+
+    def test_academic_head_can_review_teacher_reports_but_not_submit_them(self):
+        self.client.force_login(self.academic_head)
+        session = self.client.session
+        session["active_workspace"] = "academic_head"
+        session.save()
+
+        list_response = self.client.get(reverse("core:teacher_incident_list"))
+        detail_url = reverse("core:teacher_incident_detail", args=[self.report.pk])
+        detail_response = self.client.get(detail_url)
+
+        self.assertEqual(list_response.status_code, 200)
+        self.assertContains(list_response, self.report.offense)
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertTrue(detail_response.context["can_review_report"])
+
+        decision_response = self.client.post(
+            detail_url,
+            {
+                "decision": "recorded",
+                "decision_notes": "Reviewed the report and supporting details.",
+                "action_taken": "Written warning",
+            },
+        )
+
+        self.assertRedirects(
+            decision_response,
+            reverse("core:teacher_incident_detail", args=[self.report.pk]),
+        )
+        self.report.refresh_from_db()
+        self.assertEqual(
+            self.report.status,
+            self.report.Status.RECORDED,
+        )
+        submit_response = self.client.get(reverse("core:teacher_incident_create"))
+        self.assertNotEqual(submit_response.status_code, 200)
+
+
+@override_settings(EXEAT_ALLOWED_START_HOUR=0, EXEAT_ALLOWED_END_HOUR=24)
+class TeachingRoleExeatActionAuthorizationTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        _, cls.term = create_active_calendar()
+        cls.teacher = User.objects.create_user(
+            username="exeat-action-teacher", password="safe-password"
+        )
+        UserProfile.objects.update_or_create(
+            user=cls.teacher, defaults={"role": StaffRole.TEACHER}
+        )
+        cls.form_master = User.objects.create_user(
+            username="exeat-action-form-master", password="safe-password"
+        )
+        UserProfile.objects.update_or_create(
+            user=cls.form_master, defaults={"role": StaffRole.FORM_MASTER}
+        )
+        house = House.objects.create(name="Exeat Action House")
+        dormitory = Dormitory.objects.create(
+            house=house,
+            name="Exeat Action Dormitory",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=20,
+        )
+        programme = Programme.objects.create(
+            name="Exeat Action Programme", code="EXACT"
+        )
+        cls.student = Student.objects.create(
+            admission_no="EXACT-001",
+            index_number="EXACT-IDX-001",
+            full_name="Exeat Action Student",
+            gender=Student.Gender.MALE,
+            programme=programme,
+            house=house,
+            dormitory=dormitory,
+            residency=Student.ResidencyStatus.BOARDING,
+        )
+
+    def create_request(self, user):
+        departure = timezone.localtime(timezone.now()) + timezone.timedelta(days=1)
+        return Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.TOWN,
+            expected_departure=departure,
+            expected_return=departure + timezone.timedelta(hours=3),
+            destination="Town Centre",
+            reason="A scheduled family appointment.",
+            status=Exeat.Status.PENDING,
+            created_by=user,
+        )
+
+    def test_teachers_and_form_masters_cannot_approve_or_log_gate_movements(self):
+        cases = (
+            (self.teacher, "teaching"),
+            (self.form_master, "form_master"),
+        )
+        for user, workspace in cases:
+            with self.subTest(workspace=workspace):
+                exeat = self.create_request(user)
+                self.client.force_login(user)
+                session = self.client.session
+                session["active_workspace"] = workspace
+                session.save()
+
+                for action in ("approve", "departure", "return"):
+                    response = self.client.post(
+                        reverse("core:exeat_action", args=[exeat.pk, action])
+                    )
+                    self.assertNotEqual(response.status_code, 200)
+                    exeat.refresh_from_db()
+                    self.assertEqual(exeat.status, Exeat.Status.PENDING)
+                    self.assertFalse(ExeatMovement.objects.filter(exeat=exeat).exists())

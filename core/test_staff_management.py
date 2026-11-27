@@ -1,7 +1,10 @@
+from unittest.mock import patch
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.tokens import default_token_generator
+from django.contrib.messages import get_messages
 from django.core import mail
-from django.test import RequestFactory, TestCase
+from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
@@ -107,6 +110,44 @@ class StaffManagementTests(TestCase):
         self.assertEqual(updated_user.first_name, "UpdatedFirst")
         self.assertEqual(updated_user.email, "updated@school.com")
         self.assertTrue(updated_user.check_password("my_original_password"))
+
+    def test_staff_quota_validation_is_reported_without_server_error(self):
+        with override_settings(TENANCY_ENABLED=False):
+            admin_user = User.objects.create_superuser(
+                "quota_admin", "quota_admin@school.com", "pass12345"
+            )
+            for index in range(4):
+                User.objects.create_user(
+                    f"quota_staff_{index}",
+                    email=f"quota_staff_{index}@school.com",
+                    password="pass12345",
+                    is_staff=True,
+                )
+
+        self.client.force_login(admin_user)
+        with (
+            override_settings(TENANCY_ENABLED=True),
+            patch("tenancy.entitlements.quota_limit", return_value=5),
+        ):
+            response = self.client.post(
+                "/configuration/save/staff/",
+                {
+                    "username": "quota_exceeded",
+                    "first_name": "Quota",
+                    "last_name": "Exceeded",
+                    "role": StaffRole.TEACHER,
+                    "password": "initial_password_123",
+                    "is_active": "on",
+                },
+            )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertRedirects(response, reverse("core:configuration"))
+        self.assertFalse(User.objects.filter(username="quota_exceeded").exists())
+        self.assertIn(
+            "The tenant staff limit of 5 has been reached.",
+            [str(message) for message in get_messages(response.wsgi_request)],
+        )
 
     def test_resilient_house_scope_auto_heals_missing_housemaster(self):
         """Staff with assigned dormitories must not encounter permission denial or access_pending."""

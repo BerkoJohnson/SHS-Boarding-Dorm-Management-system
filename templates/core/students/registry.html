@@ -7,13 +7,19 @@
   <header class="flex flex-col gap-3 p-4 bg-white border shadow-xs rounded-xl border-slate-200 sm:flex-row sm:items-center sm:justify-between">
     <div>
       <h1 class="text-base font-bold text-slate-900">Student Registry</h1>
+      {% if can_manage_students %}
       <p class="mt-1 text-xs text-slate-500">Register students, maintain boarding placement, and manage student photos.</p>
+      {% else %}
+      <p class="mt-1 text-xs text-slate-500">Review and update existing student records, including class assignments.</p>
+      {% endif %}
     </div>
+    {% if can_manage_students %}
     <div class="flex flex-wrap gap-2">
       <a href="{% url 'core:student_promotion' %}" class="px-3 py-2 text-xs font-semibold border rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50">Promote cohort</a>
       <a href="{% url 'core:student_import' %}" class="px-3 py-2 text-xs font-semibold border rounded-lg border-slate-300 text-slate-700 hover:bg-slate-50">Import CSV / Excel</a>
       <a href="{% url 'core:student_create' %}" class="px-3 py-2 text-xs font-semibold text-white rounded-lg bg-slate-900 hover:bg-slate-800">Register Student</a>
     </div>
+    {% endif %}
   </header>
 
   <section class="overflow-hidden bg-white border shadow-xs rounded-xl border-slate-200">

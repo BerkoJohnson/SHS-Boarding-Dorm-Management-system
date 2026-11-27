@@ -1,5 +1,5 @@
 <!-- System-Wide Command Palette & Global Search Component -->
-<div class="relative flex-1 min-w-0 max-w-lg" 
+<search class="relative flex-1 min-w-0 max-w-lg"
      x-data="{ 
          isOpen: false, 
          query: '',
@@ -37,16 +37,15 @@
 
   <!-- Input Field Container -->
   <div class="relative w-full">
+    <label for="global-search-input" class="sr-only">Search school records</label>
     <input type="text" 
+           id="global-search-input"
            name="q"
            x-ref="searchInput"
            x-model="query"
            @focus="if (query.trim().length >= 2) isOpen = true"
            @input="if (query.trim().length >= 2) isOpen = true; else isOpen = false"
-           role="combobox"
-           :aria-expanded="(isOpen && query.trim().length >= 2).toString()"
            aria-controls="global-search-results"
-           aria-autocomplete="list"
            placeholder="Search student, admission no, house, dormitory..." 
            autocomplete="off"
            spellcheck="false"
@@ -58,7 +57,7 @@
            class="w-full pl-9 pr-20 py-1.5 bg-slate-50/80 text-xs text-slate-800 placeholder-slate-400 rounded-lg border border-slate-200 focus:outline-none focus:bg-white focus:border-brand-500 focus:ring-2 focus:ring-brand-100 transition-all shadow-2xs">
 
     <!-- Search Magnifying Glass Icon -->
-    <svg class="w-4 h-4 text-slate-400 absolute left-2.5 top-2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    <svg aria-hidden="true" class="w-4 h-4 text-slate-400 absolute left-2.5 top-2 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
       <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>
     </svg>
 
@@ -78,8 +77,8 @@
               x-cloak 
               @click="clearSearch()"
               class="text-slate-400 hover:text-slate-600 p-0.5 rounded transition"
-              title="Clear search">
-        <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              aria-label="Clear search">
+        <svg aria-hidden="true" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
         </svg>
       </button>
@@ -93,6 +92,8 @@
   <div id="global-search-results-wrapper"
        x-show="isOpen && query.trim().length >= 2"
        x-cloak
+       role="region"
+       aria-label="Search results"
        x-transition:enter="transition ease-out duration-150"
        x-transition:enter-start="opacity-0 translate-y-1 scale-98"
        x-transition:enter-end="opacity-100 translate-y-0 scale-100"
@@ -108,4 +109,4 @@
     </div>
   </div>
 
-</div>
+</search>

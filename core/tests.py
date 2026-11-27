@@ -3164,6 +3164,16 @@ class RollCallAndGateTests(TestCase):
         )
         self.assertContains(response, 'col-span-7')
         self.assertContains(response, 'col-span-5')
+        for action in (
+            'aria-label="Mark Present"',
+            'aria-label="Mark Absent"',
+            'aria-label="Mark Sick Bay"',
+            'aria-label="Mark Official Activity"',
+            'aria-label="Mark On Exeat"',
+            'aria-label="Reset to Unmarked"',
+        ):
+            self.assertContains(response, action)
+        self.assertNotContains(response, 'More attendance options')
         self.assertNotContains(response, 'Reason for exeat')
         self.assertNotContains(response, 'entry-remarks-')
 

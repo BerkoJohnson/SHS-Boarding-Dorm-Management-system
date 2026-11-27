@@ -88,6 +88,10 @@ class StaffDashboardTests(TestCase):
             StaffRole.GATE_OFFICER,
         )
         cls.teacher = cls.create_role_user("workspace-teacher", StaffRole.TEACHER)
+        cls.academic_head = cls.create_role_user(
+            "workspace-academic-head",
+            StaffRole.ACADEMIC_HEAD,
+        )
         cls.other_staff = cls.create_role_user("workspace-other", StaffRole.ADMIN)
 
     @classmethod
@@ -258,7 +262,7 @@ class StaffDashboardTests(TestCase):
         )
         self.assertEqual(other_house_response.status_code, 404)
 
-    def test_global_search_offers_exeat_creation_only_for_boarders(self):
+    def test_global_search_hides_exeat_operations_from_non_admins(self):
         day_student = Student.objects.create(
             admission_no="TUTOR-DAY-001",
             index_number="TUTOR-DAY-IDX-001",
@@ -279,15 +283,15 @@ class StaffDashboardTests(TestCase):
             {"q": day_student.admission_no},
         )
 
-        self.assertContains(
-            boarder_response,
-            f'{reverse("core:exeat_create")}?student_id={self.house_student.pk}',
-        )
+        self.assertContains(boarder_response, self.house_student.full_name)
+        self.assertNotContains(boarder_response, reverse("core:exeat_create"))
+        self.assertNotContains(boarder_response, "Exeat Passes")
         self.assertContains(day_student_response, day_student.full_name)
         self.assertNotContains(
             day_student_response,
             reverse("core:exeat_create"),
         )
+        self.assertNotContains(day_student_response, "Exeat Passes")
 
     def test_house_tutor_exeat_and_conduct_registers_stay_house_scoped(self):
         now = timezone.now()
@@ -330,4 +334,91 @@ class StaffDashboardTests(TestCase):
         self.assertEqual(conduct_response.status_code, 200)
         self.assertContains(conduct_response, "House incident")
         self.assertNotContains(conduct_response, "Other house incident")
+
+    def test_academic_head_dashboard_exposes_only_its_approved_workflows(self):
+        self.client.force_login(self.other_staff)
+        session = self.client.session
+        session["active_workspace"] = "academic_head"
+        session.save()
+        admin_dashboard = self.client.get(
+            reverse("core:dashboard"),
+            {"stay": "1"},
+        )
+        self.assertRedirects(
+            admin_dashboard,
+            reverse("core:academic_head_dashboard"),
+        )
+
+        self.client.force_login(self.academic_head)
+
+        dashboard_redirect = self.client.get(
+            reverse("core:dashboard"),
+            {"stay": "1"},
+        )
+        self.assertRedirects(
+            dashboard_redirect,
+            reverse("core:academic_head_dashboard"),
+        )
+
+        response = self.client.get(reverse("core:academic_head_dashboard"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.context["can_view_conduct"])
+        self.assertTrue(response.context["can_access_student_registry"])
+        self.assertTrue(response.context["can_review_teacher_incidents"])
+        self.assertFalse(response.context["can_manage_students"])
+        for route_name in (
+            "student_registry",
+            "conduct_list",
+            "teacher_incident_list",
+        ):
+            with self.subTest(route=route_name):
+                self.assertContains(response, reverse(f"core:{route_name}"))
+        self.assertContains(response, 'aria-label="Dashboard"')
+        self.assertNotContains(response, 'aria-label="Academic Head"')
+        self.assertNotContains(response, reverse("core:configuration"))
+        configuration_response = self.client.get(reverse("core:configuration"))
+        self.assertEqual(configuration_response.status_code, 302)
+        self.assertEqual(
+            configuration_response["Location"],
+            reverse("core:dashboard"),
+        )
+
+    def test_academic_head_can_manage_conduct_across_houses(self):
+        DisciplinaryRecord.objects.create(
+            student=self.house_student,
+            offense="House conduct case",
+            severity=DisciplinaryRecord.Severity.MINOR,
+            action_taken="Counseling",
+        )
+        DisciplinaryRecord.objects.create(
+            student=self.other_student,
+            offense="Other house conduct case",
+            severity=DisciplinaryRecord.Severity.MAJOR,
+            action_taken="Leadership review",
+        )
+        self.client.force_login(self.academic_head)
+
+        response = self.client.get(reverse("core:conduct_list"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "House conduct case")
+        self.assertContains(response, "Other house conduct case")
+
+        create_response = self.client.post(
+            reverse("core:incident_create"),
+            {
+                "student": str(self.other_student.pk),
+                "offense": "Academic Head conduct case",
+                "severity": DisciplinaryRecord.Severity.MINOR,
+                "action_taken": "Counseling",
+                "description": "Reviewed by Academic Head.",
+            },
+        )
+
+        self.assertRedirects(create_response, reverse("core:conduct_list"))
+        created_record = DisciplinaryRecord.objects.get(
+            offense="Academic Head conduct case"
+        )
+        self.assertEqual(created_record.student, self.other_student)
 

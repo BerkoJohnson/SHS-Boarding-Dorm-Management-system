@@ -139,6 +139,7 @@
 
     <!-- Tab 1: Individual Bed Assignment Table -->
     <form x-show="allocTab === 'individual'"
+          x-data="tablePagination({{ room_boarders|length }})"
           method="post"
           hx-post="{% url 'core:house_room_bed_allocation' house.pk room.pk %}"
           hx-target="#placement-modal-content"
@@ -159,7 +160,7 @@
           </thead>
           <tbody class="divide-y divide-slate-800/80 bg-[#131b2e]">
             {% for boarder in room_boarders %}
-              <tr>
+              <tr data-table-pagination-index="{{ forloop.counter0 }}" x-show="rowIsVisible({{ forloop.counter0 }})">
                 <td class="px-3 py-2.5">
                   <div class="font-semibold text-white">{{ boarder.full_name }}</div>
                   <div class="font-mono text-[10px] text-slate-400">{{ boarder.admission_no }}</div>
@@ -182,6 +183,7 @@
           </tbody>
         </table>
       </div>
+      {% include "core/partials/client_table_pagination.html" %}
       {% else %}
         <p class="text-xs text-slate-400">No boarders are currently assigned to {{ room.name }}.</p>
       {% endif %}

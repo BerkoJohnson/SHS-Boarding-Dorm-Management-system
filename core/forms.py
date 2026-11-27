@@ -60,7 +60,7 @@ from .models import (
     Examination,
     get_user_profile,
 )
-from .permissions import NON_TEACHING_ROLES
+from .permissions import NON_TEACHING_ROLES, get_hod_eligible_profiles_queryset
 from .widgets import PrivateStudentPhotoInput
 from .services.exeat_times import exeat_timezone, exeat_window_label
 from .services.occupancy import format_bed_label
@@ -1028,11 +1028,14 @@ class StudentRegistrationForm(forms.ModelForm):
         if self.instance and self.instance.pk and self.instance.bed_number:
             self.initial.setdefault("bed_number", self.instance.bed_number)
 
-        # Lock the class selector only when editing a stored record; a new form
-        # must let the user choose a class. BaseModel assigns a UUID at
-        # construction, so ``_state.adding`` (not ``pk``) marks a new record.
+        # Academic Heads can reassign existing students; other editors retain
+        # the existing locked-class behavior.
         if not self.instance._state.adding:
-            self.fields["class_group"].disabled = True
+            actor_profile = get_user_profile(self.actor) if self.actor else None
+            self.fields["class_group"].disabled = not bool(
+                actor_profile
+                and actor_profile.has_role(StaffRole.ACADEMIC_HEAD)
+            )
         self.fields["class_group"].required = False
         self.fields["house"].required = False
         self.fields["dormitory"].required = False
@@ -3148,8 +3151,18 @@ class DepartmentForm(forms.ModelForm):
             "description": forms.Textarea(attrs={"class": _TEXTAREA_CLASS, "rows": 2}),
         }
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["head"].queryset = get_hod_eligible_profiles_queryset()
+
 
 class SubjectForm(forms.ModelForm):
+    default_weekly_slots = forms.IntegerField(
+        min_value=1,
+        max_value=4,
+        widget=forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 4}),
+    )
+
     class Meta:
         model = Subject
         fields = (
@@ -3172,7 +3185,6 @@ class SubjectForm(forms.ModelForm):
             "category": forms.Select(attrs={"class": _INPUT_CLASS}),
             "department": forms.Select(attrs={"class": _INPUT_CLASS}),
             "programmes": forms.SelectMultiple(attrs={"class": _INPUT_CLASS, "size": "4"}),
-            "default_weekly_slots": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 12}),
             "split_strategy": forms.Select(attrs={"class": _INPUT_CLASS}),
             "alternative_group": forms.TextInput(attrs={"class": _INPUT_CLASS}),
         }
@@ -3287,6 +3299,12 @@ class TimeSlotForm(forms.ModelForm):
 
 
 class SubjectAllocationForm(forms.ModelForm):
+    required_slots = forms.IntegerField(
+        min_value=1,
+        max_value=4,
+        widget=forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 4}),
+    )
+
     class Meta:
         model = SubjectAllocation
         fields = (
@@ -3300,7 +3318,6 @@ class SubjectAllocationForm(forms.ModelForm):
             "academic_year": forms.Select(attrs={"class": _INPUT_CLASS}),
             "subject": forms.Select(attrs={"class": _INPUT_CLASS}),
             "form": forms.Select(attrs={"class": _INPUT_CLASS}),
-            "required_slots": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 12}),
             "split_strategy_override": forms.Select(attrs={"class": _INPUT_CLASS}),
         }
 
@@ -3315,6 +3332,28 @@ class ParallelSubjectGroupForm(forms.ModelForm):
             "name": forms.TextInput(attrs={"class": _INPUT_CLASS}),
             "subjects": forms.SelectMultiple(attrs={"class": _INPUT_CLASS, "size": "4"}),
         }
+
+    def clean(self):
+        cleaned_data = super().clean()
+        subjects = cleaned_data.get("subjects")
+        class_group = cleaned_data.get("class_group")
+        if subjects is not None and subjects.count() < 2:
+            self.add_error("subjects", "A parallel group must contain at least two subjects.")
+        if subjects is not None and class_group and class_group.programme_id:
+            incompatible = [
+                subject
+                for subject in subjects
+                if subject.programmes.exists()
+                and not subject.programmes.filter(
+                    pk=class_group.programme_id
+                ).exists()
+            ]
+            if incompatible:
+                self.add_error(
+                    "subjects",
+                    "Every selected subject must be offered by the class group's programme.",
+                )
+        return cleaned_data
 
 
 class TeacherClassificationForm(forms.ModelForm):

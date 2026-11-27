@@ -2,18 +2,19 @@
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from core.models import (
     AcademicTerm, DisciplinaryCode, Dormitory, Exeat, ExeatMovement, ExeatReconciliation,
-    Guardian, House, HouseMaster, Programme, StaffRole, Student, UserProfile,
+    ExeatCategory, Guardian, House, HouseMaster, Programme, StaffRole, Student,
+    TeacherIncidentReport, UserProfile,
 )
 from core.testing import create_active_calendar
 
 
-class TeacherLookupTests(TestCase):
+class TeacherLookupWorkspaceFixtures:
     @classmethod
     def setUpTestData(cls):
         cls.year, cls.term = create_active_calendar(start_date=timezone.localdate() - timezone.timedelta(days=30))
@@ -53,6 +54,212 @@ class TeacherLookupTests(TestCase):
         self.feature_patch = patch("core.teacher_views.feature_enabled", return_value=True)
         self.feature_patch.start()
         self.addCleanup(self.feature_patch.stop)
+
+
+@override_settings(EXEAT_ALLOWED_START_HOUR=0, EXEAT_ALLOWED_END_HOUR=24)
+class RequesterExeatDashboardTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        _, cls.term = create_active_calendar(
+            start_date=timezone.localdate() - timezone.timedelta(days=30)
+        )
+        cls.teacher = get_user_model().objects.create_user(
+            "exeat-dashboard-teacher", password="test-password"
+        )
+        UserProfile.objects.update_or_create(
+            user=cls.teacher, defaults={"role": StaffRole.TEACHER}
+        )
+        cls.form_master = get_user_model().objects.create_user(
+            "exeat-dashboard-form-master", password="test-password"
+        )
+        UserProfile.objects.update_or_create(
+            user=cls.form_master, defaults={"role": StaffRole.FORM_MASTER}
+        )
+        cls.other_user = get_user_model().objects.create_user(
+            "exeat-dashboard-other", password="test-password"
+        )
+        cls.house = House.objects.create(name="Requester Exeat House")
+        cls.dormitory = Dormitory.objects.create(
+            house=cls.house,
+            name="Requester Exeat Dormitory",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=20,
+        )
+        cls.programme = Programme.objects.create(
+            name="Requester Exeat Programme", code="REQEX"
+        )
+        cls.students = [
+            Student.objects.create(
+                full_name=name,
+                admission_no=f"REQEX-{index:03d}",
+                index_number=f"REQEX-IDX-{index:03d}",
+                gender=Student.Gender.MALE,
+                programme=cls.programme,
+                house=cls.house,
+                dormitory=cls.dormitory,
+                residency=Student.ResidencyStatus.BOARDING,
+            )
+            for index, name in enumerate(
+                ("Teacher Request Student", "Form Master Request Student", "Other Request Student"),
+                start=1,
+            )
+        ]
+        cls.category = ExeatCategory.objects.create(
+            code="REQUESTER_MEDICAL",
+            name="Requester Medical",
+            legacy_exeat_type=Exeat.ExeatType.MEDICAL,
+        )
+
+    def setUp(self):
+        for path in (
+            "core.teacher_views.feature_enabled",
+            "core.context_processors.feature_enabled",
+            "tenancy.entitlements.feature_enabled",
+        ):
+            feature_patch = patch(path, return_value=True)
+            feature_patch.start()
+            self.addCleanup(feature_patch.stop)
+
+    def activate_workspace(self, user, workspace):
+        self.client.force_login(user)
+        session = self.client.session
+        session["active_workspace"] = workspace
+        session.save()
+
+    def create_request(self, user, student):
+        departure = timezone.localtime(timezone.now()) + timezone.timedelta(days=1)
+        return Exeat.objects.create(
+            student=student,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            category=self.category,
+            expected_departure=departure,
+            expected_return=departure + timezone.timedelta(hours=4),
+            destination="Regional Hospital",
+            reason="Scheduled medical appointment with the school clinic.",
+            status=Exeat.Status.PENDING,
+            created_by=user,
+        )
+
+    def test_role_dashboards_show_only_the_signed_in_submitters_requests(self):
+        teacher_request = self.create_request(self.teacher, self.students[0])
+        form_master_request = self.create_request(
+            self.form_master, self.students[1]
+        )
+        unrelated_request = self.create_request(self.other_user, self.students[2])
+        dashboards = (
+            (
+                self.teacher,
+                "teaching",
+                "core:teaching_hub",
+                teacher_request,
+                form_master_request,
+            ),
+            (
+                self.form_master,
+                "form_master",
+                "core:form_master_dashboard",
+                form_master_request,
+                teacher_request,
+            ),
+        )
+
+        for user, workspace, route_name, own_request, other_request in dashboards:
+            with self.subTest(workspace=workspace):
+                self.activate_workspace(user, workspace)
+                response = self.client.get(reverse(route_name))
+
+                self.assertEqual(response.status_code, 200)
+                self.assertContains(response, "My Exeat Requests")
+                self.assertContains(response, own_request.exeat_number)
+                self.assertNotContains(response, other_request.exeat_number)
+                self.assertNotContains(response, unrelated_request.exeat_number)
+                self.assertContains(response, "New Exeat")
+                self.assertContains(response, 'id="requester-exeat-dialog"')
+                self.assertNotContains(response, "Exeats &amp; Movement")
+                if workspace == "teaching":
+                    self.assertContains(response, 'id="th-tab-exeats"')
+                    self.assertContains(response, 'aria-controls="th-panel-exeats"')
+                    self.assertContains(
+                        response,
+                        'id="th-panel-exeats" role="tabpanel" aria-labelledby="th-tab-exeats"',
+                    )
+                    content = response.content
+                    panel_start = content.index(b'<section id="th-panel-exeats"')
+                    panel_end = content.rfind(b"</section>")
+                    self.assertIn(
+                        b'id="my-exeat-requests-title"',
+                        content[panel_start:panel_end],
+                    )
+
+                history = self.client.get(
+                    reverse("core:exeat_list"), {"status": "mine"}
+                )
+                self.assertEqual(history.status_code, 200)
+                visible_ids = {
+                    item.pk for item in history.context["exeats_page"].object_list
+                }
+                self.assertEqual(visible_ids, {own_request.pk})
+                other_detail = self.client.get(
+                    reverse("core:exeat_detail", args=[other_request.pk])
+                )
+                self.assertEqual(other_detail.status_code, 404)
+
+    def test_modal_create_reuses_request_form_and_redirects_to_active_dashboard(self):
+        cases = (
+            (self.teacher, "teaching", "core:teaching_hub"),
+            (self.form_master, "form_master", "core:form_master_dashboard"),
+        )
+        for user, workspace, dashboard_route in cases:
+            with self.subTest(workspace=workspace):
+                self.activate_workspace(user, workspace)
+                form_response = self.client.get(
+                    reverse("core:exeat_create"), HTTP_HX_REQUEST="true"
+                )
+                self.assertEqual(form_response.status_code, 200)
+                self.assertContains(form_response, 'id="exeat-form"')
+                self.assertContains(form_response, "hx-post=")
+                self.assertContains(form_response, "student-search-results")
+
+                invalid_response = self.client.post(
+                    reverse("core:exeat_create"),
+                    {"student": str(self.students[0].pk)},
+                    HTTP_HX_REQUEST="true",
+                )
+                self.assertEqual(invalid_response.status_code, 200)
+                self.assertContains(
+                    invalid_response,
+                    "Please correct the following errors before submitting",
+                )
+                self.assertContains(invalid_response, 'id="exeat-form"')
+
+                departure = (
+                    timezone.localtime(timezone.now()) + timezone.timedelta(days=1)
+                ).replace(hour=10, minute=0, second=0, microsecond=0)
+                response = self.client.post(
+                    reverse("core:exeat_create"),
+                    {
+                        "student": str(self.students[0].pk),
+                        "exeat_type": Exeat.ExeatType.MEDICAL,
+                        "category": str(self.category.pk),
+                        "expected_departure": departure.strftime("%Y-%m-%dT%H:%M"),
+                        "expected_return": (
+                            departure + timezone.timedelta(hours=4)
+                        ).strftime("%Y-%m-%dT%H:%M"),
+                        "destination": "Regional Hospital",
+                        "reason": "Scheduled medical appointment with the school clinic.",
+                    },
+                    HTTP_HX_REQUEST="true",
+                )
+
+                self.assertEqual(response.status_code, 204)
+                self.assertEqual(response["HX-Redirect"], reverse(dashboard_route))
+                created_request = Exeat.objects.get(created_by=user)
+                self.assertEqual(created_request.status, Exeat.Status.PENDING)
+                self.assertFalse(
+                    ExeatMovement.objects.filter(exeat=created_request).exists()
+                )
+class TeacherLookupTests(TeacherLookupWorkspaceFixtures, TestCase):
 
     def lookup(self, q="LK-001", at=None, **kwargs):
         data = {"q": q}
@@ -172,19 +379,44 @@ class TeacherLookupTests(TestCase):
         ExeatMovement.objects.create(exeat=exeat, actual_departure=exeat.expected_departure, actual_return=timezone.now())
         self.assertEqual(self.lookup().context["students"][0]["pass_status"]["state"], "returned")
 
-    def test_global_search_respects_exeat_feature_for_own_passes(self):
+    def test_global_search_limits_non_admins_to_basic_info_without_exeat_actions(self):
         exeat = self.pass_for()
-        Exeat.objects.filter(pk=exeat.pk).update(created_by=self.teacher)
-        with patch("core.views.feature_enabled", return_value=False):
-            response = self.client.get(reverse("core:global_search"), {"q": "Lookup"})
+        response = self.client.get(reverse("core:global_search"), {"q": "Lookup"})
+
         self.assertEqual(response.context["exeats"], [])
         self.assertContains(response, "Lookup Student")
+        self.assertContains(response, "Basic info · View-only")
+        self.assertNotContains(response, "Lookup House")
         self.assertNotContains(response, "PRIVATE_DESTINATION")
+        self.assertNotContains(response, "Exeat Passes")
+        self.assertNotContains(response, "+ Exeat")
         self.assertNotContains(response, reverse("core:exeat_detail", args=[exeat.pk]))
         self.assertIn("no-store", response["Cache-Control"])
-        with patch("core.views.feature_enabled", return_value=True):
-            response = self.client.get(reverse("core:global_search"), {"q": "Lookup"})
+
+    def test_medical_role_can_search_basic_student_details_without_exeat_data(self):
+        self.teacher.profile.role = StaffRole.MEDICAL
+        self.teacher.profile.save(update_fields=["role"])
+
+        response = self.client.get(reverse("core:global_search"), {"q": "Lookup"})
+
+        self.assertContains(response, "Lookup Student")
+        self.assertEqual(response.context["exeats"], [])
+        self.assertNotContains(response, "PRIVATE_DESTINATION")
+        self.assertNotContains(response, "Exeat Passes")
+
+    def test_admin_search_retains_exeat_results_and_student_actions(self):
+        exeat = self.pass_for()
+        self.teacher.profile.role = StaffRole.ADMIN
+        self.teacher.profile.save(update_fields=["role"])
+
+        response = self.client.get(reverse("core:global_search"), {"q": "Lookup"})
+
         self.assertEqual([item.pk for item in response.context["exeats"]], [exeat.pk])
+        self.assertContains(response, "Exeat Passes")
+        self.assertContains(
+            response,
+            f'{reverse("core:exeat_create")}?student_id={self.student.pk}',
+        )
 
     def test_feature_disabled_hides_pass_information_but_keeps_lookup(self):
         self.pass_for()
@@ -199,11 +431,12 @@ class TeacherLookupTests(TestCase):
         UserProfile.objects.filter(user=self.teacher).update(role=StaffRole.GATE_OFFICER)
         self.assertEqual(self.client.get("/teacher/students/", {"q": "LK-001"}).status_code, 302)
 
-    def test_global_search_teacher_without_house_uses_safe_lookup_links(self):
+    def test_global_search_teacher_without_house_shows_basic_student_details(self):
         response = self.client.get(reverse("core:global_search"), {"q": "Lookup"})
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Lookup Student")
-        self.assertContains(response, "/teacher/students/")
+        self.assertContains(response, "Basic info · View-only")
+        self.assertNotContains(response, "/teacher/students/")
         self.assertNotContains(response, reverse("core:student_record", args=[self.student.pk]))
         self.assertNotContains(response, "Lookup Completed Student")
 
@@ -224,6 +457,7 @@ class TeacherLookupTests(TestCase):
             response = self.client.get(reverse("core:student_photo", args=[self.completed.pk]))
             self.assertEqual(response.status_code, 404)
 
+
     def test_htmx_search_returns_only_results(self):
         response = self.lookup(HTTP_HX_REQUEST="true")
         self.assertContains(response, self.student.full_name)
@@ -231,10 +465,20 @@ class TeacherLookupTests(TestCase):
         self.assertIn("no-store", response["Cache-Control"])
 
     def test_management_conduct_and_gate_routes_remain_denied(self):
-        for route in ("student_registry", "student_create", "exeat_create", "conduct_list", "incident_create", "gate_security"):
+        for route in (
+            "student_registry",
+            "student_create",
+            "conduct_list",
+            "incident_create",
+            "gate_security",
+        ):
             with self.subTest(route=route):
                 response = self.client.get(reverse(f"core:{route}"))
                 self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            self.client.get(reverse("core:exeat_create")).status_code,
+            200,
+        )
         for route in ("student_record", "student_edit"):
             self.assertEqual(self.client.get(reverse(f"core:{route}", args=[self.student.pk])).status_code, 302)
 
@@ -297,11 +541,11 @@ class TeacherLookupTests(TestCase):
         self.assertNotContains(response, "tel:+233241112233")
         self.assertNotIn("guardian_name", response.context["students"][0])
         self.assertNotIn("guardian_phone", response.context["students"][0])
-
         search_resp = self.client.get(reverse("core:global_search"), {"q": "Lookup"})
         self.assertNotContains(search_resp, "Lookup Guardian")
         self.assertNotContains(search_resp, "+233241112233")
         self.assertNotContains(search_resp, "tel:+233241112233")
+        self.assertNotContains(search_resp, "Lookup House")
 
     def test_incident_create_preselects_absent_category_when_specified(self):
         absent_code, _ = DisciplinaryCode.objects.get_or_create(
@@ -320,6 +564,56 @@ class TeacherLookupTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context["selected_student"], self.student)
         self.assertEqual(response.context["form"].initial.get("code"), absent_code.pk)
+
+    def test_incident_create_htmx_returns_prefilled_modal_fragment(self):
+        absent_code, _ = DisciplinaryCode.objects.get_or_create(
+            code="absent",
+            defaults={
+                "name": "Absent from class",
+                "severity": "Minor",
+                "default_action": "Counsel the student",
+                "is_active": True,
+            },
+        )
+        response = self.client.get(
+            reverse("core:teacher_incident_create"),
+            {"student_id": self.student.id, "category": "absent"},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="teacher-incident-modal-form"')
+        self.assertContains(response, self.student.full_name)
+        self.assertNotContains(response, "<!DOCTYPE html>")
+        self.assertEqual(response.context["form"].initial.get("code"), absent_code.pk)
+
+    def test_incident_create_htmx_submission_redirects_to_report_detail(self):
+        absent_code, _ = DisciplinaryCode.objects.get_or_create(
+            code="absent",
+            defaults={
+                "name": "Absent from class",
+                "severity": "Minor",
+                "default_action": "Counsel the student",
+                "is_active": True,
+            },
+        )
+        response = self.client.post(
+            reverse("core:teacher_incident_create"),
+            {
+                "student": str(self.student.pk),
+                "code": str(absent_code.pk),
+                "description": "Student was absent from class.",
+            },
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(response.status_code, 204)
+        report = TeacherIncidentReport.objects.get(
+            student=self.student,
+            reported_by=self.teacher,
+        )
+        self.assertEqual(
+            response["HX-Redirect"],
+            reverse("core:teacher_incident_detail", args=(report.pk,)),
+        )
 
     def test_seed_absent_from_class_migration_is_idempotent(self):
         from importlib import import_module

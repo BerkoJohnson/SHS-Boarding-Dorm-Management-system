@@ -238,12 +238,14 @@ class StudentRecordViewTests(TestCase):
         self.assertContains(response, "Record attendance note")
         self.assertContains(response, "Follow-up note")
 
-    def test_record_links_appear_in_student_search_for_authorized_roles(self):
+    def test_global_search_shows_basic_student_details_without_record_links(self):
         self.client.force_login(self.housemaster)
 
         response = self.client.get(reverse("core:global_search"), {"q": "RECORD-001"})
 
-        self.assertContains(
+        self.assertContains(response, self.student.full_name)
+        self.assertContains(response, "Basic info · View-only")
+        self.assertNotContains(
             response,
             reverse("core:student_record", args=[self.student.pk]),
         )

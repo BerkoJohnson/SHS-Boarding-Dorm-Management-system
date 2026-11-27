@@ -58,7 +58,7 @@
   <!-- Score Entry & Computed Standings Table -->
   <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
     <h2 class="text-sm font-bold text-slate-900 dark:text-white border-b border-slate-200 pb-2 dark:border-slate-800">Marks Entry &amp; Computed WASSCE Results</h2>
-    <form method="post" class="mt-3 space-y-4">
+    <form method="post" x-data="tablePagination({{ student_rows|length }})" class="mt-3 space-y-4">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_marks">
       <div class="overflow-x-auto rounded-lg border border-slate-200 dark:border-slate-800">
@@ -77,7 +77,7 @@
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
             {% for row in student_rows %}
-            <tr>
+            <tr data-table-pagination-index="{{ forloop.counter0 }}" x-show="rowIsVisible({{ forloop.counter0 }})">
               <td class="px-3 py-2 font-bold text-slate-900 dark:text-white whitespace-nowrap">{{ row.student.full_name }}</td>
               {% for cell in row.cw_cells %}
               <td class="px-3 py-2">
@@ -100,6 +100,7 @@
         </table>
       </div>
       {% if student_rows %}
+      {% include "core/partials/client_table_pagination.html" %}
       <button type="submit" class="px-4 py-2 text-xs font-semibold text-white rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">Save Marks &amp; Calculate Totals</button>
       {% endif %}
     </form>

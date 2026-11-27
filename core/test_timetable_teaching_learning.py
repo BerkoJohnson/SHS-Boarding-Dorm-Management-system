@@ -1312,6 +1312,110 @@ class TimetableAndTeachingViewsTests(TestCase):
         self.assertNotIn("{%", body, "Unrendered Django block tag found in template output.")
         return body
 
+    def test_form_master_dashboard_tabs_and_conduct_dialog(self):
+        additional_students = []
+        for index in range(2, 12):
+            additional_students.append(
+                Student.objects.create(
+                    admission_no=f"SHS-PAGE-{index:03d}",
+                    index_number=f"2026000{index:03d}",
+                    full_name=f"Pagination Student {index:02d}",
+                    gender=Student.Gender.MALE,
+                    programme=self.programme,
+                    class_group=self.cg_2as,
+                    house=self.house,
+                    residency=Student.ResidencyStatus.DAY,
+                    guardian=self.guardian,
+                )
+            )
+        assign_or_reassign_form_master(
+            academic_year=self.academic_year,
+            class_group=self.cg_2as,
+            teacher=self.teacher_profile,
+            actor=self.acad_head_user,
+        )
+        self.client.force_login(self.teacher_user)
+        switch_response = self.client.post(
+            reverse("core:switch_workspace"),
+            {"workspace": "form_master"},
+        )
+        self.assertRedirects(switch_response, reverse("core:form_master_dashboard"))
+
+        body = self._assert_clean_html(
+            self.client.get(reverse("core:form_master_dashboard"))
+        )
+        self.assertIn('role="tablist"', body)
+        self.assertIn('id="form-master-tab-attendance"', body)
+        self.assertIn('id="form-master-panel-attendance"', body)
+        self.assertIn('x-show="activeTab === \'attendance\'"', body)
+        self.assertIn('id="form-master-tab-students"', body)
+        self.assertIn('id="form-master-panel-students"', body)
+        self.assertIn('x-show="activeTab === \'students\'"', body)
+        self.assertIn('data-modal-open="form-master-conduct-dialog"', body)
+        self.assertIn('id="form-master-conduct-dialog"', body)
+        self.assertIn('aria-labelledby="form-master-conduct-title"', body)
+        self.assertIn('id="form-master-student-search"', body)
+        self.assertIn("tablePagination(11)", body)
+        self.assertIn('aria-label="Table pagination"', body)
+        self.assertIn("max-h-56 w-full overflow-y-auto", body)
+        self.assertIn('style="max-height: 14rem"', body)
+        self.assertIn(
+            f'role="radiogroup" aria-label="Attendance status for {self.student.full_name}"',
+            body,
+        )
+        self.assertNotIn(f'<select name="status_{self.student.pk}"', body)
+        for status in ("Present", "Absent", "Late", "Excused", "OnExeat", "Infirmary"):
+            self.assertIn(f'name="status_{self.student.pk}" value="{status}"', body)
+        self.assertIn("No active exception", body)
+        for index, student in enumerate([self.student, *additional_students]):
+            self.assertIn(f'data-table-pagination-index="{index}"', body)
+            self.assertIn(f'name="status_{student.pk}"', body)
+
+        attendance_body = self._assert_clean_html(
+            self.client.post(
+                reverse("core:form_master_dashboard"),
+                {
+                    "action": "save_class_attendance",
+                    "class_group": str(self.cg_2as.pk),
+                    "attendance_date": timezone.localdate().isoformat(),
+                    f"status_{self.student.pk}": ClassAttendanceRecord.Status.PRESENT,
+                },
+                follow=True,
+            )
+        )
+        self.assertIn("Daily class attendance saved", attendance_body)
+
+    def test_academic_head_cannot_access_hod_operations_but_can_review_summary(self):
+        self.client.force_login(self.acad_head_user)
+        hod_url = reverse("core:hod_dashboard")
+
+        denied_get = self.client.get(hod_url)
+        self.assertEqual(denied_get.status_code, 302)
+        self.assertEqual(denied_get["Location"], reverse("core:dashboard"))
+
+        denied_post = self.client.post(hod_url, {"action": "assign_teacher"})
+        self.assertEqual(denied_post.status_code, 302)
+        self.assertEqual(denied_post["Location"], reverse("core:dashboard"))
+        self.assertFalse(
+            TeacherClassification.objects.filter(
+                academic_year=self.academic_year,
+                class_group=self.cg_2as,
+                subject=self.subject,
+            ).exists()
+        )
+
+        summary_body = self._assert_clean_html(
+            self.client.get(reverse("core:academic_head_dashboard"))
+        )
+        self.assertIn("HOD Work Summary by Department", summary_body)
+        self.assertIn("Read-only report of subject coverage", summary_body)
+        self.assertIn("Yaw Owusu", summary_body)
+        self.assertNotIn(hod_url, summary_body)
+
+        self.client.force_login(self.hod_user)
+        hod_response = self.client.get(hod_url)
+        self._assert_clean_html(hod_response)
+
     def test_academic_head_and_timetable_studio_ui_workflow(self):
         # Plain teacher cannot access Academic Head or Timetable Studio
         self.client.force_login(self.teacher_user)
@@ -1462,9 +1566,9 @@ class TimetableAndTeachingViewsTests(TestCase):
 
         self.client.force_login(self.teacher_user)
 
-        # 1. Teacher dashboard & Teaching Hub
-        staff_dash = self._assert_clean_html(self.client.get(reverse("core:dashboard")))
-        self.assertIn("Teaching", staff_dash)
+        # 1. Teacher dashboard & Teaching Hub (multi-role teacher with teaching first lands on Teaching Hub)
+        teacher_dash = self.client.get(reverse("core:dashboard"))
+        self.assertRedirects(teacher_dash, reverse("core:teaching_hub"))
         hub_body = self._assert_clean_html(self.client.get(reverse("core:teaching_hub")))
         self.assertIn("2AS", hub_body)
         self.assertIn("Core Mathematics", hub_body)
@@ -1532,6 +1636,11 @@ class TimetableAndTeachingViewsTests(TestCase):
         self.assertIn("A1", marks_body)
 
         # 5. Form Master Class Affairs View
+        switch_response = self.client.post(
+            reverse("core:switch_workspace"),
+            {"workspace": "form_master"},
+        )
+        self.assertRedirects(switch_response, reverse("core:form_master_dashboard"))
         fm_url = reverse("core:form_master_detail", args=[self.cg_2as.pk])
         fm_body = self._assert_clean_html(self.client.get(fm_url))
         self.assertIn("Kofi Boateng", fm_body)
@@ -2287,10 +2396,7 @@ class TimetableAndTeachingViewsTests(TestCase):
         self.assertTrue(senior_profile.is_teaching_staff)
         self.assertIn(senior_profile, list(get_teaching_eligible_profiles_queryset()))
 
-        # Appoint Senior Housemaster as HOD (Department.head), Form Master, and Subject Teacher
-        self.dept.head = senior_profile
-        self.dept.save(update_fields=["head", "updated_at"])
-
+        # Appoint Senior Housemaster as Form Master and Subject Teacher (HOD appointment follows step 2)
         assign_or_reassign_form_master(
             academic_year=self.academic_year,
             class_group=self.cg_2as,
@@ -2368,20 +2474,25 @@ class TimetableAndTeachingViewsTests(TestCase):
             ).exists()
         )
 
-        # 3. Single login as Senior Housemaster -> verify all 4 hats & smooth workspace switching without logout
+        # 3. Appoint Senior Housemaster as HOD & verify all 4 hats + smooth workspace switching without logout
+        self.dept.head = senior_profile
+        self.dept.save(update_fields=["head", "updated_at"])
         self.assertEqual(
             [w["key"] for w in get_available_workspaces(senior_user)],
             ["boarding", "hod", "form_master", "teaching"],
         )
         self.client.force_login(senior_user)
         boarding_home = self._assert_clean_html(self.client.get(reverse("core:dashboard")))
-        self.assertIn("Switch Active Role", boarding_home)
+        self.assertIn("Switch Active Workspace", boarding_home)
+        self.assertNotIn('aria-label="Teaching Hub"', boarding_home)
+        self.assertNotIn('aria-label="HOD Allocations"', boarding_home)
+        self.assertNotIn('aria-label="Form Master"', boarding_home)
 
         for target_ws, expected_url, expected_marker in (
             ("hod", "core:hod_dashboard", "Department Allocations &amp; Teacher Oversight"),
             ("form_master", "core:form_master_dashboard", "Daily Class Attendance Register"),
             ("teaching", "core:teaching_hub", "My Assessment Reminders"),
-            ("boarding", "core:dashboard", "Switch Active Role"),
+            ("boarding", "core:dashboard", "Switch Active Workspace"),
         ):
             sw = self.client.post(
                 reverse("core:switch_workspace"),
@@ -2391,6 +2502,19 @@ class TimetableAndTeachingViewsTests(TestCase):
             sw_body = self._assert_clean_html(sw)
             self.assertIn(expected_marker, sw_body)
             self.assertRedirects(sw, reverse(expected_url))
+            for workspace, route_name in (
+                ("teaching", "core:teaching_hub"),
+                ("hod", "core:hod_dashboard"),
+                ("form_master", "core:form_master_dashboard"),
+            ):
+                dashboard_link = (
+                    f'href="{reverse(route_name)}" aria-label="Dashboard" '
+                    'title="Dashboard"'
+                )
+                if target_ws == workspace:
+                    self.assertIn(dashboard_link, sw_body)
+                else:
+                    self.assertNotIn(dashboard_link, sw_body)
 
         # Session remembers active workspace (`form_master`) when visiting core:dashboard
         self.client.post(reverse("core:switch_workspace"), {"workspace": "form_master"})
@@ -2398,6 +2522,10 @@ class TimetableAndTeachingViewsTests(TestCase):
         self.assertRedirects(dash_redirect, reverse("core:form_master_dashboard"))
 
         # Senior Housemaster can submit slot preferences on teaching_hub/preferences
+        self.client.post(
+            reverse("core:switch_workspace"),
+            {"workspace": "teaching"},
+        )
         pref_resp = self._assert_clean_html(
             self.client.post(
                 reverse("core:teacher_preferences"),
@@ -2412,6 +2540,10 @@ class TimetableAndTeachingViewsTests(TestCase):
         self.assertIn("advisory teaching slot preferences have been saved", pref_resp)
 
         # 4. Form Master daily class attendance (auto-flagging Sick Bay) & inline student conduct reporting
+        self.client.post(
+            reverse("core:switch_workspace"),
+            {"workspace": "form_master"},
+        )
         girls_dorm = Dormitory.objects.create(
             house=self.house,
             name="Girls Block A",
@@ -2445,6 +2577,10 @@ class TimetableAndTeachingViewsTests(TestCase):
 
         fm_get = self._assert_clean_html(self.client.get(reverse("core:form_master_dashboard")))
         self.assertIn("In Sick Bay", fm_get)
+        self.assertIn('id="form-master-student-search"', fm_get)
+        self.assertIn('role="combobox"', fm_get)
+        self.assertIn('role="listbox"', fm_get)
+        self.assertIn(f'data-student-id="{self.student.pk}"', fm_get)
 
         fm_att = self._assert_clean_html(
             self.client.post(
@@ -2494,6 +2630,10 @@ class TimetableAndTeachingViewsTests(TestCase):
         )
 
         # 5. Teacher creates & toggles personal AssessmentReminder on teaching_hub
+        self.client.post(
+            reverse("core:switch_workspace"),
+            {"workspace": "teaching"},
+        )
         hub_add = self._assert_clean_html(
             self.client.post(
                 reverse("core:teaching_hub"),
@@ -2580,7 +2720,12 @@ class TimetableAndTeachingViewsTests(TestCase):
         # 2. All 6 dual-hat official positions can combine with Classroom Teacher (`is_teacher=True`) -> 2 workspaces each
         for idx, (official_role, official_ws, extra_fields, expected_title) in enumerate(
             (
-                (StaffRole.ACADEMIC_HEAD, "academic_head", {}, "Assistant Headmaster"),
+                (
+                    StaffRole.ACADEMIC_HEAD,
+                    "academic_head",
+                    {},
+                    "Assistant Headmaster (Academics)",
+                ),
                 (StaffRole.SENIOR_HOUSEMASTER, "boarding", {"house": str(self.house.pk)}, "Boarding &amp; House"),
                 (StaffRole.HOUSEMASTER, "boarding", {"house": str(self.house.pk), "roll_call_dormitories": [str(boys_dorm.pk)]}, "Boarding &amp; House"),
                 (StaffRole.HOD, "hod", {"department": str(self.dept.pk), "headed_departments": [str(self.dept.pk)]}, "HOD Department"),
@@ -2674,9 +2819,20 @@ class TimetableAndTeachingViewsTests(TestCase):
             },
             follow=True,
         )
+        additional_group = ClassGroup.objects.create(name="3AS", programme=self.programme)
+        assign_or_reassign_form_master(
+            academic_year=self.academic_year,
+            class_group=additional_group,
+            teacher=fm_profile,
+            actor=self.acad_head_user,
+        )
         self.client.force_login(fm_user)
         fm_assigned = self._assert_clean_html(self.client.get(reverse("core:form_master_dashboard")))
         self.assertIn("Daily Class Attendance Register (2AS)", fm_assigned)
+        self.assertIn('id="form-master-class-group"', fm_assigned)
+        self.assertIn(f'value="{additional_group.pk}"', fm_assigned)
+        self.assertNotIn(f'href="?class_group={self.cg_2as.pk}', fm_assigned)
+        self.assertIn('aria-labelledby="daily-attendance-title"', fm_assigned)
 
         # 4. Validation rejects invalid role combinations in StaffAccountForm
         self.client.force_login(cfg_admin)
@@ -2950,6 +3106,182 @@ class TimetableAndTeachingViewsTests(TestCase):
                 self.client.get(reverse("core:academic_head_dashboard")).status_code,
                 302,
             )
+
+    def test_academic_head_readonly_summary_exception_autofill_and_period_reports(self):
+        from core.models import (
+            House,
+            RollCallEntry,
+            RollCallSession,
+            SickBayVisit,
+        )
+        from core.services.teaching_learning import (
+            get_lesson_attendance_sheet,
+            get_teacher_workspace_overview,
+        )
+
+        # 1. Academic Head cannot access full Form Master dashboard or detail views
+        self.client.force_login(self.acad_head_user)
+        self.assertIn(
+            self.client.get(reverse("core:form_master_dashboard")).status_code,
+            (302, 403),
+        )
+        self.assertIn(
+            self.client.get(
+                reverse("core:form_master_detail", args=[self.cg_2as.pk])
+            ).status_code,
+            (302, 403),
+        )
+        ah_resp = self._assert_clean_html(
+            self.client.get(reverse("core:academic_head_dashboard"))
+        )
+        self.assertIn("Teacher Subject-Classgroups Summary", ah_resp)
+        self.assertIn("Read-only", ah_resp)
+        self.assertNotIn(
+            reverse("core:form_master_detail", args=[self.cg_2as.pk]), ah_resp
+        )
+
+        # 2. Exception auto-fill in Lesson Attendance (Sick Bay + Official Activity)
+        SickBayVisit.objects.create(
+            student=self.student,
+            checked_in_by=self.acad_head_user,
+            notes="Fever",
+        )
+        house = House.objects.create(name="Test House A")
+        rc_session = RollCallSession.objects.create(
+            house=house,
+            date=timezone.localdate(),
+            status=RollCallSession.Status.IN_PROGRESS,
+        )
+        student_two = Student.objects.create(
+            admission_no="ATS-EX-2",
+            index_number="IDX-EX-2",
+            full_name="Ama Serwaa",
+            gender=Student.Gender.FEMALE,
+            programme=self.programme,
+            residency="Day",
+            class_group=self.cg_2as,
+            house=house,
+            status=Student.EnrollmentStatus.ENROLLED,
+        )
+        RollCallEntry.objects.create(
+            session=rc_session,
+            student=student_two,
+            status=RollCallEntry.Status.OFFICIAL_ACTIVITY,
+        )
+        sheet = get_lesson_attendance_sheet(
+            academic_year=self.academic_year,
+            class_group=self.cg_2as,
+            subject=self.subject,
+            teacher=self.teacher_profile,
+        )
+        by_id = {r["student"].pk: r for r in sheet["rows"]}
+        self.assertEqual(by_id[self.student.pk]["status"], "Excused")
+        self.assertEqual(by_id[self.student.pk]["remarks"], "In Sick Bay")
+        self.assertEqual(by_id[student_two.pk]["status"], "Excused")
+        self.assertEqual(by_id[student_two.pk]["remarks"], "Official Activity")
+
+        # 3. Period reports across daily, weekly, monthly, termly, yearly
+        assign_or_reassign_form_master(
+            academic_year=self.academic_year,
+            class_group=self.cg_2as,
+            teacher=self.teacher_profile,
+            actor=self.acad_head_user,
+        )
+        for pkey in ("daily", "weekly", "monthly", "termly", "yearly"):
+            t_ov = get_teacher_workspace_overview(
+                self.academic_year,
+                None,
+                self.teacher_profile,
+                report_period=pkey,
+            )
+            self.assertEqual(t_ov["period_report"]["key"], pkey)
+            fm_ov = get_form_master_class_overview(
+                self.academic_year,
+                self.cg_2as,
+                actor=self.teacher_user,
+                report_period=pkey,
+            )
+            self.assertEqual(fm_ov["period_report"]["key"], pkey)
+
+    def test_hod_cannot_record_attendance_for_other_department_teacher_using_own_dept_id(self):
+        from core.services.teaching_learning import record_teacher_attendance
+
+        other_dept = Department.objects.create(name="Languages", code="LANG")
+        other_teacher_user = User.objects.create_user(
+            username="lang_teacher", password="password123", is_staff=True
+        )
+        other_teacher_profile, _ = UserProfile.objects.update_or_create(
+            user=other_teacher_user,
+            defaults={
+                "role": StaffRole.TEACHER,
+                "is_teacher": True,
+                "department": other_dept,
+            },
+        )
+
+        with self.assertRaises(PermissionDenied):
+            record_teacher_attendance(
+                academic_year=self.academic_year,
+                teacher=other_teacher_profile,
+                status=TeacherAttendance.Status.PRESENT,
+                recorded_by=self.hod_user,
+                department=self.dept,
+            )
+
+        self.client.force_login(self.hod_user)
+        resp = self.client.post(
+            reverse("core:hod_dashboard"),
+            {
+                "action": "record_teacher_attendance",
+                "department": str(self.dept.pk),
+                "teacher": str(other_teacher_profile.pk),
+                "status": TeacherAttendance.Status.PRESENT,
+            },
+            follow=True,
+        )
+        body = self._assert_clean_html(resp)
+        self.assertIn("only record attendance for teachers in your department", body)
+        self.assertFalse(
+            TeacherAttendance.objects.filter(teacher=other_teacher_profile).exists()
+        )
+
+    def test_dual_role_academic_head_teacher_can_view_timetables_from_teaching_workspace(self):
+        dual_user = User.objects.create_user(
+            username="dual_acad_teacher", password="password123", is_staff=True
+        )
+        dual_profile, _ = UserProfile.objects.update_or_create(
+            user=dual_user,
+            defaults={
+                "role": StaffRole.ACADEMIC_HEAD,
+                "is_teacher": True,
+                "department": self.dept,
+            },
+        )
+        self.client.force_login(dual_user)
+        switch_resp = self.client.post(
+            reverse("core:switch_workspace"),
+            {"workspace": "teaching"},
+        )
+        self.assertRedirects(switch_resp, reverse("core:teaching_hub"))
+
+        self.assertEqual(
+            self.client.get(
+                reverse("core:teacher_timetable", args=[dual_profile.pk])
+            ).status_code,
+            200,
+        )
+        self.assertEqual(
+            self.client.get(
+                reverse("core:classroom_timetable", args=[self.cg_2as.pk])
+            ).status_code,
+            200,
+        )
+        self.assertRedirects(
+            self.client.get(reverse("core:timetable_dashboard")),
+            reverse("core:dashboard"),
+            fetch_redirect_response=False,
+        )
+
 
 
 
