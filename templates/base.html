@@ -421,16 +421,16 @@
         <span x-show="!sidebarCollapsed" class="truncate">Dashboard</span>
       </a>
       {% endif %}
-      {% if is_academic_head_or_admin and active_workspace == 'academic_head' %}
-      <a href="{% url 'core:academic_head_dashboard' %}" aria-label="Dashboard" title="Dashboard"
+      {% if is_academic_head_or_admin and active_workspace == 'academic_head' or is_academic_head_or_admin and active_workspace == 'admin' %}
+      <a href="{% url 'core:academic_head_dashboard' %}" aria-label="{% if active_workspace == 'admin' %}Academic Oversight{% else %}Dashboard{% endif %}" title="{% if active_workspace == 'admin' %}Academic Oversight{% else %}Dashboard{% endif %}"
          {% if current_url_name == 'academic_head_dashboard' %}aria-current="page"{% endif %}
          class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name == 'academic_head_dashboard' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
         {% if current_url_name == 'academic_head_dashboard' %}<span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>{% endif %}
         <svg class="h-4 w-4 shrink-0 text-slate-400 group-hover:text-slate-200" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 14l9-5-9-5-9 5 9 5zm0 0l6.16-3.422a12.083 12.083 0 01.665 6.479A11.952 11.952 0 0012 20.055a11.952 11.952 0 00-6.824-2.998 12.078 12.078 0 01.665-6.479L12 14z"/></svg>
-        <span x-show="!sidebarCollapsed" class="truncate">Dashboard</span>
+        <span x-show="!sidebarCollapsed" class="truncate">{% if active_workspace == 'admin' %}Academic Oversight{% else %}Dashboard{% endif %}</span>
       </a>
       {% endif %}
-      {% if can_manage_timetable and active_workspace == 'academic_head' %}
+      {% if can_manage_timetable and active_workspace == 'academic_head' or can_manage_timetable and active_workspace == 'admin' %}
       <a href="{% url 'core:timetable_dashboard' %}" aria-label="Timetable Studio" title="Timetable Studio"
          {% if current_url_name == 'timetable_dashboard' or current_url_name == 'timetable_curriculum' or current_url_name == 'timetable_settings' or current_url_name == 'classroom_timetable' or current_url_name == 'teacher_timetable' %}aria-current="page"{% endif %}
          class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name == 'timetable_dashboard' or current_url_name == 'timetable_curriculum' or current_url_name == 'timetable_settings' or current_url_name == 'classroom_timetable' or current_url_name == 'teacher_timetable' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
@@ -787,7 +787,7 @@
         </button>
 
         <!-- New Exeat Action (Dark Slate Button matching Image) -->
-        {% if can_create_exeat and active_workspace == 'admin' or can_create_exeat and active_workspace == 'boarding' %}
+        {% if can_create_exeat and active_workspace == 'admin' or can_create_exeat and active_workspace == 'domestic_head' or can_create_exeat and active_workspace == 'boarding' %}
         <a href="{% url 'core:exeat_create' %}" 
            class="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0f172a] hover:bg-slate-800 text-white font-medium rounded-lg text-xs transition shadow-sm">
           <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -808,7 +808,7 @@
 
       </div>
 
-      {% if can_create_exeat and active_workspace == 'admin' or can_create_exeat and active_workspace == 'boarding' %}
+      {% if can_create_exeat and active_workspace == 'admin' or can_create_exeat and active_workspace == 'domestic_head' or can_create_exeat and active_workspace == 'boarding' %}
       <nav aria-label="Quick actions" class="flex w-full gap-2 pb-1 sm:hidden">
         <a href="{% url 'core:exeat_create' %}"
            class="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg bg-[#0f172a] px-3 text-xs font-semibold text-white shadow-sm">

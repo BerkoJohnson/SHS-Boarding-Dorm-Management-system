@@ -6176,15 +6176,11 @@ class Department(BaseModel):
         self.code = (self.code or "").strip().upper()
         super().save(*args, **kwargs)
         if self.head_id:
-            updates = []
             if self.head.department_id != self.pk:
                 self.head.department = self
-                updates.append("department")
-            if self.head.role in (StaffRole.UNASSIGNED, StaffRole.TEACHER):
-                self.head.role = StaffRole.HOD
-                updates.append("role")
-            if updates:
-                self.head.save(update_fields=updates)
+                self.head.save(update_fields=["department", "updated_at"])
+            else:
+                self.head._clear_user_cache()
 
     def __str__(self):
         return f"{self.name} ({self.code})"
@@ -6199,7 +6195,9 @@ class Subject(BaseModel):
         ACTIVITY = "ACTIVITY", "Non-Examinable / Co-Curricular"
 
     class SplitStrategy(models.TextChoices):
-        AUTO = "AUTO", "Automatic (4->[2,2] or [2,1,1]*, 3->[2,1]*, 2->[2], 1->[1])"
+        AUTO = "AUTO", "Automatic (5->[2,2,1]/[2,1,1,1]*, 4->[2,2]/[2,1,1]*, 3->[2,1]*, 2->[2], 1->[1])"
+        TWO_TWO_ONE = "2+2+1", "Two Doubles + One Single (5 slots, randomized*)"
+        TWO_ONE_ONE_ONE = "2+1+1+1", "One Double + Three Singles (5 slots, randomized*)"
         TWO_TWO = "2+2", "Two Doubles (4 slots)"
         TWO_ONE_ONE = "2+1+1", "One Double + Two Singles (4 slots, randomized*)"
         TWO_ONE = "2+1", "One Double + One Single (3 slots, randomized*)"
@@ -6400,6 +6398,11 @@ class TimeTable(BaseModel):
         default=60,
         validators=[MinValueValidator(20), MaxValueValidator(180)],
         help_text="Duration in minutes of a single teaching period for this academic year (e.g., 60, 50, or 45).",
+    )
+    max_weekly_slots_per_subject = models.PositiveSmallIntegerField(
+        default=5,
+        validators=[MinValueValidator(1), MaxValueValidator(12)],
+        help_text="Maximum weekly lesson periods allowed for a single subject (configured by Admin / Academic Head).",
     )
     breaks_config = models.JSONField(
         default=list,

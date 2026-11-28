@@ -495,3 +495,43 @@ class MobileOperationsApiTests(TestCase):
         self.assertEqual(reassigned.status_code, 200, reassigned.content)
         self.assertFalse(HouseMaster.objects.filter(user=hm_user).exists())
         self.assertIsNone(reassigned.json()["data"]["house_id"])
+
+    def test_form_master_can_create_and_list_own_exeats_via_api(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from core.models import Exeat, ExeatCategory, Student
+
+        fm_user = create_staff("fm_mobile", role=StaffRole.FORM_MASTER)
+        student = Student.objects.get(admission_no="MOB-001")
+        category = ExeatCategory.objects.filter(is_active=True).first()
+        other_exeat = Exeat.objects.create(
+            student=student,
+            category=category,
+            exeat_type=Exeat.ExeatType.TOWN,
+            reason="Other staff request",
+            destination="Town",
+            expected_departure=timezone.now() + timedelta(hours=1),
+            expected_return=timezone.now() + timedelta(hours=5),
+            created_by=self.admin,
+        )
+        own_exeat = Exeat.objects.create(
+            student=student,
+            category=category,
+            exeat_type=Exeat.ExeatType.TOWN,
+            reason="Form master request",
+            destination="Clinic",
+            expected_departure=timezone.now() + timedelta(hours=2),
+            expected_return=timezone.now() + timedelta(hours=6),
+            created_by=fm_user,
+        )
+
+        list_resp = self._get("fm_mobile", "/api/v1/exeats/")
+        self.assertEqual(list_resp.status_code, 200, list_resp.content)
+        ids = [row["id"] for row in list_resp.json()["data"]]
+        self.assertEqual(ids, [str(own_exeat.pk)])
+        self.assertNotIn(str(other_exeat.pk), ids)
+
+        detail_own = self._get("fm_mobile", f"/api/v1/exeats/{own_exeat.pk}/")
+        self.assertEqual(detail_own.status_code, 200, detail_own.content)
+        detail_other = self._get("fm_mobile", f"/api/v1/exeats/{other_exeat.pk}/")
+        self.assertEqual(detail_other.status_code, 404)

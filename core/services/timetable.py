@@ -626,7 +626,67 @@ def configure_yearly_bell_schedule(
             )
 
     sync_timetable_periods(timetable)
+    revalidate_scheduled_double_blocks(timetable)
     return list(TimeSlot.objects.filter(timetable=timetable).order_by("order"))
+
+
+def revalidate_scheduled_double_blocks(timetable: TimeTable) -> int:
+    """
+    Validate existing `Schedule` rows after a bell-schedule rebuild:
+    - Removes any `Schedule` rows stranded on non-`LESSON` slots.
+    - Detaches `block_id` on double-period blocks whose two periods are no longer
+      contiguous lesson slots (e.g., split by a shifted break or shortened day).
+    - Reverts `PUBLISHED` -> `DRAFT` if any existing scheduled lesson block was invalidated.
+    """
+    removed_non_lesson, _ = Schedule.objects.filter(timetable=timetable).exclude(
+        period__timeslot__type=TimeSlot.SlotType.LESSON
+    ).delete()
+
+    block_rows = list(
+        Schedule.objects.filter(timetable=timetable)
+        .exclude(block_id="")
+        .select_related("period__timeslot")
+    )
+    by_class_block: Dict[Tuple[Any, str], List[Schedule]] = defaultdict(list)
+    for row in block_rows:
+        by_class_block[(row.class_group_id, row.block_id)].append(row)
+
+    broken_row_ids: List[Any] = []
+    invalidated_blocks = 0
+    for (_cg_id, _blk_id), members in by_class_block.items():
+        periods_by_id = {m.period_id: m.period for m in members if m.period_id}
+        distinct_periods = list(periods_by_id.values())
+        if len(distinct_periods) == 2:
+            p1, p2 = distinct_periods[0], distinct_periods[1]
+            still_contiguous = (
+                p1.day == p2.day
+                and p1.timeslot.type == TimeSlot.SlotType.LESSON
+                and p2.timeslot.type == TimeSlot.SlotType.LESSON
+                and abs(p2.timeslot.order - p1.timeslot.order) == 1
+                and (
+                    p1.timeslot.end == p2.timeslot.start
+                    or p2.timeslot.end == p1.timeslot.start
+                )
+            )
+            if not still_contiguous:
+                invalidated_blocks += 1
+                broken_row_ids.extend(m.pk for m in members)
+        elif len(distinct_periods) > 2:
+            invalidated_blocks += 1
+            broken_row_ids.extend(m.pk for m in members)
+
+    if broken_row_ids:
+        Schedule.objects.filter(pk__in=broken_row_ids).update(block_id="")
+
+    total_invalidated = invalidated_blocks + (1 if removed_non_lesson else 0)
+    timetable._invalidated_double_blocks = total_invalidated
+    if total_invalidated > 0 and timetable.status == TimeTable.Status.PUBLISHED:
+        timetable.status = TimeTable.Status.DRAFT
+        timetable.save(update_fields=["status", "updated_at"])
+        timetable._reverted_to_draft = True
+    else:
+        timetable._reverted_to_draft = False
+    return total_invalidated
 
 
 @transaction.atomic
@@ -689,6 +749,10 @@ def validate_timetable_capacity(timetable: TimeTable) -> Dict[str, Any]:
     over_allocated_classes: List[str] = []
     invalid_subject_loads: List[Dict[str, Any]] = []
     configuration_issues: List[Dict[str, Any]] = []
+    max_weekly_slots = max(
+        1,
+        min(12, int(getattr(timetable, "max_weekly_slots_per_subject", None) or 5)),
+    )
 
     for cg, tcs in sorted(classifications_by_class.items(), key=lambda x: x[0].name):
         reserved_pids = {
@@ -709,12 +773,14 @@ def validate_timetable_capacity(timetable: TimeTable) -> Dict[str, Any]:
             )
             subject_slots[tc.subject_id] = req
             tc_by_subject[tc.subject_id] = tc
-            if not 1 <= req <= 4:
+            if not 1 <= req <= max_weekly_slots:
                 issue = {
                     "class_group": cg.name,
                     "subject": tc.subject.display_label,
                     "required_slots": req,
-                    "message": "A subject must be allocated between 1 and 4 periods per week.",
+                    "message": (
+                        f"A subject must be allocated between 1 and {max_weekly_slots} periods per week."
+                    ),
                 }
                 invalid_subject_loads.append(issue)
                 class_issues.append(issue)
@@ -817,6 +883,7 @@ def validate_timetable_capacity(timetable: TimeTable) -> Dict[str, Any]:
         "lessons_end_time": timetable.lessons_end_time.strftime("%H:%M"),
         "daily_lesson_periods": total_weekly_lesson_periods // 5 if total_weekly_lesson_periods else 0,
         "total_weekly_lesson_periods": total_weekly_lesson_periods,
+        "max_weekly_slots_per_subject": max_weekly_slots,
         "is_valid": not over_allocated_classes
         and not invalid_subject_loads
         and not configuration_issues,
@@ -871,6 +938,12 @@ def assign_teacher_to_subject_class(
                 f"{subject.display_label} is not offered by the {class_group.programme.name} programme."
             )
 
+    timetable, _ = TimeTable.objects.get_or_create(academic_year=academic_year)
+    max_weekly_slots = max(
+        1,
+        min(12, int(getattr(timetable, "max_weekly_slots_per_subject", None) or 5)),
+    )
+
     form_level = extract_class_group_form_level(class_group)
     allocated_slots = (
         SubjectAllocation.objects.filter(
@@ -884,9 +957,9 @@ def assign_teacher_to_subject_class(
     required_slots = (
         subject.default_weekly_slots if allocated_slots is None else allocated_slots
     )
-    if required_slots > 4:
+    if required_slots > max_weekly_slots:
         raise ValidationError(
-            f"{subject.display_label} cannot be allocated more than 4 periods per week."
+            f"{subject.display_label} cannot be allocated more than {max_weekly_slots} periods per week."
         )
     if len((joint_group or "").strip()) > 60:
         raise ValidationError("Joint group labels cannot exceed 60 characters.")
@@ -908,8 +981,6 @@ def assign_teacher_to_subject_class(
                 raise PermissionDenied(
                     f"As HOD, you can only assign subjects within your department ({subject.department.name})."
                 )
-
-    timetable, _ = TimeTable.objects.get_or_create(academic_year=academic_year)
 
     classification, _ = TeacherClassification.objects.update_or_create(
         academic_year=academic_year,
@@ -1072,14 +1143,16 @@ def resolve_block_durations(
     strategy: str = Subject.SplitStrategy.AUTO,
     prefer_double: bool = True,
     rng: Optional[random.Random] = None,
+    max_weekly_slots: int = 12,
 ) -> List[int]:
     """
     Split a weekly credit-hour count (`required_slots`) into contiguous lesson
     block durations (`2` for a double period, `1` for a single period).
 
     Rules:
-    - `4 = [2, 2] or [2, 1, 1]*` (`*` = randomized selection & block permutation)
-    - `3 = [2, 1]*` (`*` = randomized permutation `[2, 1]` or `[1, 2]`)
+    - `5 = [2, 2, 1] or [2, 1, 1, 1]*` (`*` = randomized selection & block permutation)
+    - `4 = [2, 2] or [2, 1, 1]*`
+    - `3 = [2, 1]*`
     - `2 = [2]`
     - `1 = [1]`
     """
@@ -1088,13 +1161,24 @@ def resolve_block_durations(
         slots = int(required_slots)
     except (TypeError, ValueError) as exc:
         raise ValidationError("Weekly subject load must be an integer.") from exc
-    if slots < 0 or slots > 4:
-        raise ValidationError("Weekly subject load cannot exceed 4 periods.")
+    cap = max(1, min(12, int(max_weekly_slots or 12)))
+    if slots < 0 or slots > cap:
+        raise ValidationError(f"Weekly subject load cannot exceed {cap} periods.")
     if slots == 0:
         return []
 
     if strategy == Subject.SplitStrategy.SINGLE_ONLY or not prefer_double:
         return [1] * slots
+
+    if strategy == Subject.SplitStrategy.TWO_TWO_ONE and slots == 5:
+        pattern = [2, 2, 1]
+        rand.shuffle(pattern)
+        return pattern
+
+    if strategy == Subject.SplitStrategy.TWO_ONE_ONE_ONE and slots == 5:
+        pattern = [2, 1, 1, 1]
+        rand.shuffle(pattern)
+        return pattern
 
     if strategy == Subject.SplitStrategy.TWO_TWO and slots == 4:
         return [2, 2]
@@ -1116,10 +1200,15 @@ def resolve_block_durations(
         return [1, 1]
 
     # AUTO strategy:
+    # 5 -> [2, 2, 1]* or [2, 1, 1, 1]*
     # 4 -> [2, 2] or [2, 1, 1]*
     # 3 -> [2, 1]*
     # 2 -> [2]
     # 1 -> [1]
+    if slots == 5:
+        pattern = [2, 2, 1] if rand.random() < 0.6 else [2, 1, 1, 1]
+        rand.shuffle(pattern)
+        return pattern
     if slots == 4:
         if rand.random() < 0.5:
             return [2, 2]
@@ -1312,16 +1401,36 @@ class GeneticTimetableGeneratorV2:
         self._validate_group_configurations()
 
     def _validate_group_configurations(self) -> None:
+        if not self._all_classifications:
+            self._configuration_errors.append(
+                "No teacher subject-class allocations exist for this academic year. "
+                "Assign teachers to subjects and classes before generating a timetable."
+            )
+            return
+
+        max_weekly_slots = max(
+            1,
+            min(
+                12,
+                int(
+                    getattr(self.timetable, "max_weekly_slots_per_subject", None)
+                    or 5
+                ),
+            ),
+        )
         for tc in self._all_classifications:
             required, _ = self._get_allocation_for(tc.subject, tc.class_group)
-            if not 1 <= required <= 4:
+            if not 1 <= required <= max_weekly_slots:
                 self._configuration_errors.append(
                     f"{tc.subject.display_label} in {tc.class_group.name} must have "
-                    "between 1 and 4 periods per week."
+                    f"between 1 and {max_weekly_slots} periods per week."
                 )
 
         for class_pk, class_tcs in self._classifications_by_class.items():
             tc_by_subject = {tc.subject_id: tc for tc in class_tcs}
+            joint_subject_ids = {
+                tc.subject_id for tc in class_tcs if (tc.joint_group or "").strip()
+            }
             grouped_subject_ids: Set[Any] = set()
 
             for group in self._parallel_groups_by_class.get(class_pk, []):
@@ -1333,6 +1442,11 @@ class GeneticTimetableGeneratorV2:
                 if len(subjects) < 2:
                     continue
                 subject_ids = {subject.pk for subject in subjects}
+                if joint_subject_ids.intersection(subject_ids):
+                    self._configuration_errors.append(
+                        f"Parallel group '{group.name}' for {self._class_by_id[class_pk].name} "
+                        "cannot include a subject also scheduled in a joint group."
+                    )
                 if grouped_subject_ids.intersection(subject_ids):
                     self._configuration_errors.append(
                         f"Parallel groups for {self._class_by_id[class_pk].name} overlap subjects."
@@ -1380,6 +1494,12 @@ class GeneticTimetableGeneratorV2:
             for group_name, members in alternative_groups.items():
                 if len(members) < 2:
                     continue
+                if any((member.joint_group or "").strip() for member in members):
+                    self._configuration_errors.append(
+                        f"Alternative group '{group_name}' for "
+                        f"{self._class_by_id[class_pk].name} cannot include a subject "
+                        "also scheduled in a joint group."
+                    )
                 loads = {
                     self._get_allocation_for(member.subject, member.class_group)[0]
                     for member in members
@@ -1409,13 +1529,29 @@ class GeneticTimetableGeneratorV2:
                         "multiple simultaneous subjects."
                     )
 
-        joint_groups: Dict[Tuple[Any, Any, str], List[TeacherClassification]] = defaultdict(list)
+        joint_groups_by_tag: Dict[str, List[TeacherClassification]] = defaultdict(list)
         for tc in self._all_classifications:
-            if tc.joint_group:
-                joint_groups[(tc.teacher_id, tc.subject_id, tc.joint_group)].append(tc)
-        for (_, _, group_name), members in joint_groups.items():
+            tag = (tc.joint_group or "").strip()
+            if tag:
+                joint_groups_by_tag[tag].append(tc)
+        for group_name, members in joint_groups_by_tag.items():
             if len(members) < 2:
+                self._configuration_errors.append(
+                    f"Joint group '{group_name}' must include at least two class groups."
+                )
                 continue
+            if len({m.class_group_id for m in members}) != len(members):
+                self._configuration_errors.append(
+                    f"Joint group '{group_name}' contains duplicate class groups."
+                )
+            if len({m.subject_id for m in members}) != 1:
+                self._configuration_errors.append(
+                    f"Joint group '{group_name}' must assign the same subject across all participating classes."
+                )
+            if len({m.teacher_id for m in members}) != 1:
+                self._configuration_errors.append(
+                    f"Joint group '{group_name}' must assign the same teacher across all participating classes."
+                )
             loads = {
                 self._get_allocation_for(member.subject, member.class_group)[0]
                 for member in members
@@ -3075,14 +3211,23 @@ TimetableGenerator = GeneticTimetableGeneratorV2
 def build_classroom_timetable_matrix(
     timetable: TimeTable,
     class_group: ClassGroup,
+    *,
+    timeslots: Optional[Sequence[TimeSlot]] = None,
+    schedules: Optional[Sequence[Schedule]] = None,
 ) -> Dict[str, Any]:
-    timeslots = list(
-        TimeSlot.objects.filter(timetable=timetable).order_by("order", "start")
+    timeslots = (
+        list(timeslots)
+        if timeslots is not None
+        else list(TimeSlot.objects.filter(timetable=timetable).order_by("order", "start"))
     )
-    schedules = list(
-        Schedule.objects.filter(timetable=timetable, class_group=class_group)
-        .select_related("period", "period__timeslot", "subject", "teacher__user")
-        .order_by("period__day", "period__timeslot__order", "subject__name")
+    schedules = (
+        list(schedules)
+        if schedules is not None
+        else list(
+            Schedule.objects.filter(timetable=timetable, class_group=class_group)
+            .select_related("period", "period__timeslot", "subject", "teacher__user")
+            .order_by("period__day", "period__timeslot__order", "subject__name")
+        )
     )
 
     by_day_slot: Dict[Tuple[str, Any], List[Schedule]] = defaultdict(list)
@@ -3172,14 +3317,23 @@ def build_classroom_timetable_matrix(
 def build_teacher_timetable_matrix(
     timetable: TimeTable,
     teacher: UserProfile,
+    *,
+    timeslots: Optional[Sequence[TimeSlot]] = None,
+    schedules: Optional[Sequence[Schedule]] = None,
 ) -> Dict[str, Any]:
-    timeslots = list(
-        TimeSlot.objects.filter(timetable=timetable).order_by("order", "start")
+    timeslots = (
+        list(timeslots)
+        if timeslots is not None
+        else list(TimeSlot.objects.filter(timetable=timetable).order_by("order", "start"))
     )
-    schedules = list(
-        Schedule.objects.filter(timetable=timetable, teacher=teacher)
-        .select_related("period", "period__timeslot", "subject", "class_group")
-        .order_by("period__day", "period__timeslot__order", "class_group__name")
+    schedules = (
+        list(schedules)
+        if schedules is not None
+        else list(
+            Schedule.objects.filter(timetable=timetable, teacher=teacher)
+            .select_related("period", "period__timeslot", "subject", "class_group")
+            .order_by("period__day", "period__timeslot__order", "class_group__name")
+        )
     )
 
     by_day_slot: Dict[Tuple[str, Any], List[Schedule]] = defaultdict(list)

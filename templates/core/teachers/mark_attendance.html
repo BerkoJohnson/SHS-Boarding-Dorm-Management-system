@@ -174,7 +174,7 @@
       {% for s in recent_sessions %}
       <div class="flex items-center justify-between py-2">
         <span><strong>{{ s.date|date:"d M Y" }}</strong>{% if s.topic_taught %} · {{ s.topic_taught }}{% endif %}</span>
-        <span class="text-slate-500 dark:text-slate-400">{{ s.records.count }} student(s) recorded</span>
+        <span class="text-slate-500 dark:text-slate-400">{{ s.records.all|length }} student(s) recorded</span>
       </div>
       {% endfor %}
     </div>

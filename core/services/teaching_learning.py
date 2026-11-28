@@ -319,16 +319,27 @@ def get_academic_head_overview(
         teacher_id__in=assigned_teacher_ids,
     ).count()
 
+    dept_alloc_counts = {
+        row["subject__department_id"]: row
+        for row in classifications_qs.values("subject__department_id").annotate(
+            allocations_count=Count("id"),
+            notified_count=Count("id", filter=Q(notified_at__isnull=False)),
+        )
+    }
     departments_summary: List[Dict[str, Any]] = []
-    for dept in Department.objects.select_related("head__user").order_by("name"):
-        dept_allocs = classifications_qs.filter(subject__department=dept)
+    for dept in (
+        Department.objects.select_related("head__user")
+        .annotate(subjects_count=Count("subjects"))
+        .order_by("name")
+    ):
+        agg = dept_alloc_counts.get(dept.pk, {})
         departments_summary.append(
             {
                 "department": dept,
                 "head": dept.head,
-                "subjects_count": dept.subjects.count(),
-                "allocations_count": dept_allocs.count(),
-                "notified_count": dept_allocs.filter(notified_at__isnull=False).count(),
+                "subjects_count": dept.subjects_count,
+                "allocations_count": agg.get("allocations_count", 0),
+                "notified_count": agg.get("notified_count", 0),
             }
         )
 
@@ -1471,42 +1482,68 @@ def record_teacher_attendance(
         if first_alloc and first_alloc.subject_id:
             resolved_dept = first_alloc.subject.department
 
+    from django.db import IntegrityError
+
     recorder_user = (
         recorded_by
         if recorded_by is not None and getattr(recorded_by, "is_authenticated", False)
         else None
     )
-    existing = TeacherAttendance.objects.filter(
-        teacher=teacher,
-        date=att_date,
-        schedule=schedule,
-    ).first()
-    if existing:
-        existing.academic_year = academic_year
-        if academic_term is not None:
-            existing.academic_term = academic_term
-        existing.department = resolved_dept
-        existing.status = status
-        if check_in_time is not None:
-            existing.check_in_time = check_in_time
-        if recorder_user is not None:
-            existing.recorded_by = recorder_user
-        existing.remarks = (remarks or "").strip()
-        existing.save()
-        return existing
+    cleaned_remarks = (remarks or "").strip()
 
-    return TeacherAttendance.objects.create(
-        academic_year=academic_year,
-        academic_term=academic_term,
-        teacher=teacher,
-        department=resolved_dept,
-        schedule=schedule,
-        date=att_date,
-        status=status,
-        check_in_time=check_in_time,
-        recorded_by=recorder_user,
-        remarks=(remarks or "").strip(),
+    def _apply_updates(record: TeacherAttendance) -> TeacherAttendance:
+        record.academic_year = academic_year
+        if academic_term is not None:
+            record.academic_term = academic_term
+        record.department = resolved_dept
+        record.status = status
+        if check_in_time is not None:
+            record.check_in_time = check_in_time
+        if recorder_user is not None:
+            record.recorded_by = recorder_user
+        record.remarks = cleaned_remarks
+        record.save()
+        return record
+
+    existing = (
+        TeacherAttendance.objects.select_for_update()
+        .filter(
+            teacher=teacher,
+            date=att_date,
+            schedule=schedule,
+        )
+        .first()
     )
+    if existing:
+        return _apply_updates(existing)
+
+    try:
+        with transaction.atomic():
+            return TeacherAttendance.objects.create(
+                academic_year=academic_year,
+                academic_term=academic_term,
+                teacher=teacher,
+                department=resolved_dept,
+                schedule=schedule,
+                date=att_date,
+                status=status,
+                check_in_time=check_in_time,
+                recorded_by=recorder_user,
+                remarks=cleaned_remarks,
+            )
+    except IntegrityError:
+        existing = (
+            TeacherAttendance.objects.select_for_update()
+            .filter(
+                teacher=teacher,
+                date=att_date,
+                schedule=schedule,
+            )
+            .first()
+        )
+        if existing:
+            return _apply_updates(existing)
+        raise
 
 
 def get_department_teacher_attendance_summary(
@@ -1637,6 +1674,11 @@ def get_department_teacher_attendance_summary(
                 "department": t.department,
                 "today_record": today_rec,
                 "today_status": today_rec.status if today_rec else "",
+                "today_check_in_time": (
+                    today_rec.check_in_time.strftime("%H:%M")
+                    if (today_rec and today_rec.check_in_time)
+                    else ""
+                ),
                 "today_remarks": today_rec.remarks if today_rec else "",
                 "present_count": yr_counts["Present"],
                 "late_count": yr_counts["Late"],
@@ -1987,6 +2029,19 @@ def create_assessment_reminder(
             raise PermissionDenied(
                 "You do not have permission to create an assessment reminder for this teacher."
             )
+        if is_self and not is_senior and (subject is not None or class_group is not None):
+            tc_qs = TeacherClassification.objects.filter(
+                academic_year=academic_year,
+                teacher=teacher,
+            )
+            if subject is not None:
+                tc_qs = tc_qs.filter(subject=subject)
+            if class_group is not None:
+                tc_qs = tc_qs.filter(class_group=class_group)
+            if not tc_qs.exists():
+                raise PermissionDenied(
+                    "You can only attach subjects or class groups assigned to you for this academic year."
+                )
         if not is_senior and not is_self and is_hod_user(actor):
             headed_ids = set(
                 Department.objects.filter(head=actor_profile).values_list("id", flat=True)
@@ -2060,15 +2115,32 @@ def toggle_assessment_reminder(
     if actor is not None and getattr(actor, "is_authenticated", False):
         actor_profile = get_user_profile(actor)
         is_self = bool(actor_profile and actor_profile.pk == reminder.teacher_id)
-        if not (
-            actor.is_superuser
-            or is_self
-            or is_academic_head_or_admin(actor)
-            or is_hod_user(actor)
-        ):
+        is_senior = bool(actor.is_superuser or is_academic_head_or_admin(actor))
+        if not (is_senior or is_self or is_hod_user(actor)):
             raise PermissionDenied(
                 "You do not have permission to update this assessment reminder."
             )
+        if not is_senior and not is_self:
+            headed_ids = set(
+                Department.objects.filter(head=actor_profile).values_list("id", flat=True)
+            )
+            reminder_subject_dept_id = (
+                reminder.subject.department_id if reminder.subject_id else None
+            )
+            reminder_teacher_dept_id = (
+                reminder.teacher.department_id if reminder.teacher_id else None
+            )
+            in_headed_dept = bool(
+                (reminder_subject_dept_id and reminder_subject_dept_id in headed_ids)
+                or (
+                    reminder_subject_dept_id is None
+                    and reminder_teacher_dept_id in headed_ids
+                )
+            )
+            if not in_headed_dept:
+                raise PermissionDenied(
+                    "As HOD, you may only update assessment reminders within your department."
+                )
 
     reminder.is_completed = not reminder.is_completed
     reminder.completed_at = timezone.now() if reminder.is_completed else None

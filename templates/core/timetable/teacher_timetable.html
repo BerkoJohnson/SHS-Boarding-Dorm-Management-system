@@ -14,8 +14,20 @@
       {% if teacher_profile.department %}<p class="text-xs text-slate-500 dark:text-slate-400">Department: {{ teacher_profile.department.name }}</p>{% endif %}
     </div>
     <div class="flex flex-wrap items-center gap-2">
-      <a href="{% url 'core:print_teacher_timetable' teacher_profile.pk %}" target="_blank" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition"><svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z"/></svg><span>Print Sheet</span></a>
-      <a href="{% url 'core:teaching_hub' %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition">Teaching Hub</a>
+      {% if can_switch_teachers and all_teachers|length > 1 %}
+      <select id="teacher-timetable-switcher" aria-label="Switch teacher timetable" class="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700/80 dark:bg-[#0f172a]/70 dark:text-slate-200">
+        {% for tr in all_teachers %}
+        <option value="{% url 'core:teacher_timetable' tr.pk %}{% if selected_year %}?year={{ selected_year.pk }}{% endif %}" {% if tr.pk == teacher_profile.pk %}selected{% endif %}>{{ tr.user.get_full_name|default:tr.user.username }}</option>
+        {% endfor %}
+      </select>
+      {% endif %}
+      <a href="{% url 'core:print_teacher_timetable' teacher_profile.pk %}{% if selected_year %}?year={{ selected_year.pk }}{% endif %}" target="_blank" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition"><svg class="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v8H6z"/></svg><span>Print Sheet</span></a>
+      {% if can_access_teaching_workspace and active_workspace == 'teaching' %}
+      <a href="{% url 'core:teaching_hub' %}{% if selected_year %}?year={{ selected_year.pk }}{% endif %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition">Teaching Hub</a>
+      {% endif %}
+      {% if can_manage_timetable and active_workspace == 'academic_head' or can_manage_timetable and active_workspace == 'admin' %}
+      <a href="{% url 'core:timetable_dashboard' %}{% if selected_year %}?year={{ selected_year.pk }}{% endif %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition">&larr; Timetable Studio</a>
+      {% endif %}
     </div>
   </header>
 
@@ -63,4 +75,17 @@
     </table>
   </div>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script nonce="{{ request.csp_nonce }}">
+  (() => {
+    const sel = document.getElementById("teacher-timetable-switcher");
+    if (sel) {
+      sel.addEventListener("change", () => {
+        if (sel.value) window.location.href = sel.value;
+      });
+    }
+  })();
+</script>
 {% endblock %}

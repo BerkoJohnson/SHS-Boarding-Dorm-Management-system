@@ -15,7 +15,9 @@
     </div>
     <div class="flex flex-wrap items-center gap-2">
       <a href="{% url 'core:timetable_settings' %}{% if selected_year %}?year={{ selected_year.pk }}{% endif %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition">Bell Schedule &amp; Rules</a>
+      {% if is_hod_user and active_workspace == 'hod' or is_hod_user and active_workspace == 'admin' %}
       <a href="{% url 'core:hod_dashboard' %}{% if selected_year %}?year={{ selected_year.pk }}{% endif %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition">HOD Allocations</a>
+      {% endif %}
       <a href="{% url 'core:timetable_dashboard' %}{% if selected_year %}?year={{ selected_year.pk }}{% endif %}" class="px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition">&larr; Timetable Studio</a>
     </div>
   </header>
@@ -103,7 +105,7 @@
               <td class="px-3 py-2.5 text-slate-500 dark:text-slate-400">{{ d.subjects_count|default:0 }}</td>
               <td class="px-4 py-2.5 text-right">
                 <div class="inline-flex items-center gap-1">
-                  <button type="button" data-edit-curriculum="department" data-id="{{ d.pk }}" data-name="{{ d.name }}" data-code="{{ d.code }}" data-head="{{ d.head_id|default:'' }}" data-description="{{ d.description|default:'' }}" aria-label="Edit {{ d.name }}" title="Edit {{ d.name }}" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 transition">
+                  <button type="button" data-edit-curriculum="department" data-id="{{ d.pk }}" data-name="{{ d.name }}" data-code="{{ d.code }}" data-head="{{ d.head_id|default:'' }}" data-programmes="{% for p in d.programmes.all %}{{ p.pk }}{% if not forloop.last %},{% endif %}{% endfor %}" data-description="{{ d.description|default:'' }}" aria-label="Edit {{ d.name }}" title="Edit {{ d.name }}" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 transition">
                     <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
                   </button>
                   <button type="button" data-delete-curriculum="delete_department" data-id="{{ d.pk }}" data-label="Department {{ d.name }} ({{ d.code }})" aria-label="Delete {{ d.name }}" title="Delete {{ d.name }}" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40 transition">
@@ -162,7 +164,7 @@
               </td>
               <td class="px-4 py-2.5 text-right">
                 <div class="inline-flex items-center gap-1">
-                  <button type="button" data-edit-curriculum="subject" data-id="{{ s.pk }}" data-name="{{ s.name }}" data-short_name="{{ s.short_name }}" data-code="{{ s.code }}" data-category="{{ s.category }}" data-department="{{ s.department_id }}" data-default_weekly_slots="{{ s.default_weekly_slots }}" data-split_strategy="{{ s.split_strategy }}" data-alternative_group="{{ s.alternative_group|default:'' }}" data-is_double_period_preferred="{% if s.is_double_period_preferred %}1{% else %}0{% endif %}" data-is_examinable="{% if s.is_examinable %}1{% else %}0{% endif %}" aria-label="Edit {{ s.name }}" title="Edit {{ s.name }}" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 transition">
+                  <button type="button" data-edit-curriculum="subject" data-id="{{ s.pk }}" data-name="{{ s.name }}" data-short_name="{{ s.short_name }}" data-code="{{ s.code }}" data-category="{{ s.category }}" data-department="{{ s.department_id }}" data-programmes="{% for p in s.programmes.all %}{{ p.pk }}{% if not forloop.last %},{% endif %}{% endfor %}" data-default_weekly_slots="{{ s.default_weekly_slots }}" data-split_strategy="{{ s.split_strategy }}" data-alternative_group="{{ s.alternative_group|default:'' }}" data-is_double_period_preferred="{% if s.is_double_period_preferred %}1{% else %}0{% endif %}" data-is_examinable="{% if s.is_examinable %}1{% else %}0{% endif %}" aria-label="Edit {{ s.name }}" title="Edit {{ s.name }}" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:border-brand-300 hover:bg-brand-50 hover:text-brand-700 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 transition">
                     <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
                   </button>
                   <button type="button" data-delete-curriculum="delete_subject" data-id="{{ s.pk }}" data-label="Subject {{ s.name }} ({{ s.code }})" aria-label="Delete {{ s.name }}" title="Delete {{ s.name }}" class="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 dark:border-rose-900/60 dark:text-rose-400 dark:hover:bg-rose-950/40 transition">
@@ -378,6 +380,7 @@
       {% csrf_token %}
       <input type="hidden" name="action" value="save_department">
       <input type="hidden" name="record_id" value="">
+      <input type="hidden" name="programmes_submitted" value="1">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
       <div class="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
         <h2 id="modal-department-title" class="text-base font-bold tracking-tight">Add Academic Department</h2>
@@ -399,6 +402,10 @@
           {{ dept_form.head }}
         </div>
         <div>
+          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Programmes Served (Optional)</label>
+          {{ dept_form.programmes }}
+        </div>
+        <div>
           <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Description (Optional)</label>
           {{ dept_form.description }}
         </div>
@@ -416,6 +423,7 @@
       {% csrf_token %}
       <input type="hidden" name="action" value="save_subject">
       <input type="hidden" name="record_id" value="">
+      <input type="hidden" name="programmes_submitted" value="1">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
       <div class="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
         <h2 id="modal-subject-title" class="text-base font-bold tracking-tight">Add Curriculum Subject</h2>
@@ -455,6 +463,10 @@
             <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Block Split Rule</label>
             {{ subject_form.split_strategy }}
           </div>
+        </div>
+        <div>
+          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Offered in Programmes (Optional — leave empty for all programmes)</label>
+          {{ subject_form.programmes }}
         </div>
         <div>
           <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Alternative Group Tag (Optional)</label>
@@ -598,6 +610,7 @@
         addTitle: "Add Academic Department",
         editTitle: "Edit Academic Department",
         fields: ["name", "code", "head", "description"],
+        multiSelects: ["programmes"],
       },
       subject: {
         modalId: "modal-subject",
@@ -615,6 +628,7 @@
           "alternative_group",
         ],
         checkboxes: ["is_double_period_preferred", "is_examinable"],
+        multiSelects: ["programmes"],
       },
       allocation: {
         modalId: "modal-allocation",

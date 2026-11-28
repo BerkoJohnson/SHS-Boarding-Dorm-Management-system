@@ -6,6 +6,7 @@ Note: Lesson Notes / Lesson Plans are intentionally excluded from this module.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from datetime import datetime
 import json
 import re
@@ -61,6 +62,7 @@ from core.permissions import (
     get_hod_eligible_profiles_queryset,
     get_teaching_eligible_profiles_queryset,
     is_academic_head_or_admin,
+    is_active_workspace,
     is_form_master_for_class,
     is_hod_user,
     is_subject_teacher_user,
@@ -300,8 +302,14 @@ def timetable_generate_view(request):
     if not timetable.timeslots.filter(type=TimeSlot.SlotType.LESSON).exists():
         configure_yearly_bell_schedule(timetable)
 
-    generator = GeneticTimetableGeneratorV2(academic_year=selected_year)
-    result = generator.generate(triggered_by=request.user)
+    try:
+        generator = GeneticTimetableGeneratorV2(academic_year=selected_year)
+        result = generator.generate(triggered_by=request.user)
+    except ValidationError as err:
+        err_msg = "; ".join(err.messages) if hasattr(err, "messages") else str(err)
+        messages.error(request, err_msg)
+        return _redirect_with_year(request, "core:timetable_dashboard", selected_year)
+
     stats = result.get("stats", {})
 
     if result.get("success"):
@@ -362,15 +370,28 @@ def curriculum_setup_view(request):
     Subjects, Form-level Subject Allocations, and Parallel Subject Groups via modals.
     """
     selected_year = _resolve_selected_year(request)
+    timetable_for_caps = (
+        TimeTable.objects.filter(academic_year=selected_year).first()
+        if selected_year
+        else None
+    )
+    max_weekly_slots = (
+        max(1, min(12, int(timetable_for_caps.max_weekly_slots_per_subject or 5)))
+        if timetable_for_caps
+        else 5
+    )
     class_group_form = ClassGroupForm()
     dept_form = DepartmentForm()
     dept_form.fields["head"].queryset = get_hod_eligible_profiles_queryset()
     subject_form = SubjectForm(
-        initial={"is_double_period_preferred": True, "is_examinable": True}
+        initial={"is_double_period_preferred": True, "is_examinable": True},
+        max_weekly_slots=max_weekly_slots,
+        academic_year=selected_year,
     )
     bulk_class_form = BulkClassGroupGeneratorForm()
     allocation_form = SubjectAllocationForm(
-        initial={"academic_year": selected_year.pk if selected_year else None}
+        initial={"academic_year": selected_year.pk if selected_year else None},
+        max_weekly_slots=max_weekly_slots,
     )
     parallel_form = ParallelSubjectGroupForm(
         initial={"academic_year": selected_year.pk if selected_year else None}
@@ -439,7 +460,7 @@ def curriculum_setup_view(request):
             dept_form = DepartmentForm(request.POST, instance=instance)
             dept_form.fields["head"].queryset = get_hod_eligible_profiles_queryset()
             if dept_form.is_valid():
-                if "programmes" in request.POST:
+                if "programmes" in request.POST or request.POST.get("programmes_submitted"):
                     dept = dept_form.save()
                 else:
                     dept = dept_form.save(commit=False)
@@ -474,9 +495,14 @@ def curriculum_setup_view(request):
 
         elif action in ("save_subject", "create_subject"):
             instance = get_object_or_404(Subject, pk=record_uid) if record_uid else None
-            subject_form = SubjectForm(request.POST, instance=instance)
+            subject_form = SubjectForm(
+                request.POST,
+                instance=instance,
+                max_weekly_slots=max_weekly_slots,
+                academic_year=selected_year,
+            )
             if subject_form.is_valid():
-                if "programmes" in request.POST:
+                if "programmes" in request.POST or request.POST.get("programmes_submitted"):
                     sub = subject_form.save()
                 else:
                     sub = subject_form.save(commit=False)
@@ -516,7 +542,10 @@ def curriculum_setup_view(request):
             if selected_year and not post_data.get("academic_year"):
                 post_data["academic_year"] = str(selected_year.pk)
             if record_uid:
-                existing_alloc = get_object_or_404(SubjectAllocation, pk=record_uid)
+                alloc_lookup = {"pk": record_uid}
+                if selected_year:
+                    alloc_lookup["academic_year"] = selected_year
+                existing_alloc = get_object_or_404(SubjectAllocation, **alloc_lookup)
             else:
                 alloc_year_uid = _uuid_or_none(post_data.get("academic_year"))
                 alloc_sub_uid = _uuid_or_none(post_data.get("subject"))
@@ -530,7 +559,11 @@ def curriculum_setup_view(request):
                     if (alloc_year_uid and alloc_sub_uid and alloc_form_val)
                     else None
                 )
-            allocation_form = SubjectAllocationForm(post_data, instance=existing_alloc)
+            allocation_form = SubjectAllocationForm(
+                post_data,
+                instance=existing_alloc,
+                max_weekly_slots=max_weekly_slots,
+            )
             if allocation_form.is_valid():
                 saved_alloc = allocation_form.save()
                 messages.success(
@@ -554,7 +587,13 @@ def curriculum_setup_view(request):
             post_data = request.POST.copy()
             if selected_year and not post_data.get("academic_year"):
                 post_data["academic_year"] = str(selected_year.pk)
-            instance = get_object_or_404(ParallelSubjectGroup, pk=record_uid) if record_uid else None
+            if record_uid:
+                pg_lookup = {"pk": record_uid}
+                if selected_year:
+                    pg_lookup["academic_year"] = selected_year
+                instance = get_object_or_404(ParallelSubjectGroup, **pg_lookup)
+            else:
+                instance = None
             parallel_form = ParallelSubjectGroupForm(post_data, instance=instance)
             if parallel_form.is_valid():
                 pg = parallel_form.save()
@@ -577,11 +616,14 @@ def curriculum_setup_view(request):
 
     departments = list(
         Department.objects.select_related("head__user")
+        .prefetch_related("programmes")
         .annotate(subjects_count=Count("subjects"))
         .order_by("name")
     )
     subjects = list(
-        Subject.objects.select_related("department").order_by("category", "name")
+        Subject.objects.select_related("department")
+        .prefetch_related("programmes")
+        .order_by("category", "name")
     )
     class_groups = sorted(
         ClassGroup.objects.select_related("programme", "form_master__user").annotate(
@@ -632,6 +674,7 @@ def curriculum_setup_view(request):
             "parallel_groups": parallel_groups,
             "programmes": programmes,
             "programme_codes_json": programme_codes_json,
+            "max_weekly_slots": max_weekly_slots,
         },
     )
 
@@ -666,11 +709,23 @@ def timetable_settings_view(request):
                 timetable.title = (
                     request.POST.get("title") or timetable.title
                 ).strip()
-                timetable.subtitle = (request.POST.get("subtitle") or "").strip()
+                if "subtitle" in request.POST:
+                    timetable.subtitle = (request.POST.get("subtitle") or "").strip()
                 timetable.footer_note = (request.POST.get("footer_note") or "").strip()
                 timetable.signatory_label = (
                     request.POST.get("signatory_label") or "Timetable Committee"
                 ).strip()
+
+                max_slots_raw = (
+                    request.POST.get("max_weekly_slots_per_subject") or ""
+                ).strip()
+                if max_slots_raw:
+                    max_slots_val = int(max_slots_raw)
+                    if not 1 <= max_slots_val <= 12:
+                        raise ValidationError(
+                            "Max weekly lessons per subject must be between 1 and 12."
+                        )
+                    timetable.max_weekly_slots_per_subject = max_slots_val
 
                 planned_gen_raw = (
                     request.POST.get("planned_generation_date") or ""
@@ -730,7 +785,12 @@ def timetable_settings_view(request):
                             "end": lu_end,
                         }
                     )
-                if not breaks and not (bf_start or bf_end or lu_start or lu_end):
+                breaks_submitted = bool(request.POST.get("breaks_submitted"))
+                if (
+                    not breaks
+                    and not (bf_start or bf_end or lu_start or lu_end)
+                    and not breaks_submitted
+                ):
                     breaks = timetable.breaks_config or default_breaks_config()
 
                 prior_reserved = [
@@ -795,6 +855,11 @@ def timetable_settings_view(request):
                             + ", ".join(removed_labels)
                             + ".",
                         )
+                if getattr(timetable, "_reverted_to_draft", False):
+                    messages.warning(
+                        request,
+                        "Timetable status reverted to Draft because the rebuilt bell schedule invalidated one or more scheduled lesson blocks.",
+                    )
                 messages.success(
                     request,
                     f"Bell schedule rebuilt for {selected_year.name} "
@@ -854,20 +919,23 @@ def timetable_settings_view(request):
     )
     capacity = validate_timetable_capacity(timetable) if timetable else {}
 
+    has_saved_breaks_state = bool(
+        timetable and (timetable.breaks_config is not None and timeslots)
+    )
     configured_breaks = (
         list(timetable.breaks_config)
-        if (timetable and timetable.breaks_config)
+        if has_saved_breaks_state
         else default_breaks_config()
     )
     breakfast_slot = (
         configured_breaks[0]
         if len(configured_breaks) >= 1
-        else {"label": "BREAK FAST", "start": "09:00", "end": "09:30"}
+        else {"label": "BREAK FAST", "start": "", "end": ""}
     )
     lunch_slot = (
         configured_breaks[1]
         if len(configured_breaks) >= 2
-        else {"label": "LUNCH", "start": "12:30", "end": "13:00"}
+        else {"label": "LUNCH", "start": "", "end": ""}
     )
 
     return render(
@@ -909,7 +977,15 @@ def classroom_timetable_view(request, class_pk):
     ):
         raise PermissionDenied("You do not have permission to view class timetables.")
 
-    can_edit = bool(can_manage_timetable(request.user) and timetable)
+    can_edit = bool(
+        can_manage_timetable(request.user)
+        and timetable
+        and (
+            request.user.is_superuser
+            or is_active_workspace(request, "admin")
+            or is_active_workspace(request, "academic_head")
+        )
+    )
     ctx = _build_classroom_grid_context(timetable, class_group, can_edit=can_edit)
     ctx["selected_year"] = selected_year
     if is_broad_viewer:
@@ -1227,6 +1303,35 @@ def print_all_timetables_view(request):
     level_filter = (request.GET.get("level") or "").strip()
 
     sheets: List[Dict[str, Any]] = []
+    preloaded_slots: List[TimeSlot] = []
+    schedules_by_class: Dict[Any, List[Schedule]] = defaultdict(list)
+    schedules_by_teacher: Dict[Any, List[Schedule]] = defaultdict(list)
+
+    if timetable:
+        preloaded_slots = list(
+            TimeSlot.objects.filter(timetable=timetable).order_by("order", "start")
+        )
+        all_schedules = list(
+            Schedule.objects.filter(timetable=timetable)
+            .select_related(
+                "period",
+                "period__timeslot",
+                "subject",
+                "class_group",
+                "teacher__user",
+            )
+            .order_by(
+                "period__day",
+                "period__timeslot__order",
+                "class_group__name",
+                "subject__name",
+            )
+        )
+        for sch in all_schedules:
+            if sch.class_group_id:
+                schedules_by_class[sch.class_group_id].append(sch)
+            if sch.teacher_id:
+                schedules_by_teacher[sch.teacher_id].append(sch)
 
     if timetable and scope in ("all", "classes"):
         for cg in sorted(ClassGroup.objects.select_related("programme", "form_master__user"), key=_natural_class_sort_key):
@@ -1237,7 +1342,12 @@ def print_all_timetables_view(request):
                     "mode": "class",
                     "entity_title": cg.name,
                     "entity_subtitle": cg.programme.name if cg.programme_id else "",
-                    "matrix": build_classroom_timetable_matrix(timetable, cg),
+                    "matrix": build_classroom_timetable_matrix(
+                        timetable,
+                        cg,
+                        timeslots=preloaded_slots,
+                        schedules=schedules_by_class.get(cg.pk, []),
+                    ),
                 }
             )
 
@@ -1257,7 +1367,12 @@ def print_all_timetables_view(request):
                     "mode": "teacher",
                     "entity_title": f"Teacher {tr_name}",
                     "entity_subtitle": tr.department.name if tr.department_id else "",
-                    "matrix": build_teacher_timetable_matrix(timetable, tr),
+                    "matrix": build_teacher_timetable_matrix(
+                        timetable,
+                        tr,
+                        timeslots=preloaded_slots,
+                        schedules=schedules_by_teacher.get(tr.pk, []),
+                    ),
                 }
             )
 

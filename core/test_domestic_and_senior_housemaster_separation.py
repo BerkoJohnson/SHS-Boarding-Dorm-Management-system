@@ -747,3 +747,18 @@ class DomesticAndSeniorHousemasterSeparationTests(TestCase):
         self.assertEqual(refreshed_profile.role, StaffRole.SENIOR_HOUSEMASTER)
         self.assertTrue(fresh_hm_user.housemaster.is_senior_housemaster)
         self.assertIsNone(fresh_hm_user.housemaster.house_id)
+
+        # 6. M10 + L3 + M9: Both Domestic Head & Senior Housemaster access /houses/; Domestic Head sees New Exeat; SHM denied gate visitors
+        shm_live_user = self._create_staff_user(
+            "shm_house_overview", StaffRole.SENIOR_HOUSEMASTER
+        )
+        self.client.force_login(self.domestic_head_user)
+        dom_houses_resp = self.client.get(reverse("core:house_list"))
+        self.assertEqual(dom_houses_resp.status_code, 200)
+        self.assertContains(dom_houses_resp, "New Exeat")
+
+        self.client.force_login(shm_live_user)
+        shm_houses_resp = self.client.get(reverse("core:house_list"))
+        self.assertEqual(shm_houses_resp.status_code, 200)
+        shm_gate_visitors = self.client.get(reverse("core:gate_visitors"))
+        self.assertIn(shm_gate_visitors.status_code, (302, 403))

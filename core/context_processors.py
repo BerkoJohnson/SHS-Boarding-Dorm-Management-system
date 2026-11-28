@@ -295,7 +295,7 @@ def header_context(request) -> Dict[str, Any]:
         is_school_wide
         or (has_house_scope and bool(profile and profile.has_role(StaffRole.HOUSEMASTER)))
     )
-    can_view_house_overview = is_super or bool(profile and profile.has_role(*ADMIN_ROLES))
+    can_view_house_overview = is_school_wide
     can_view_houses = (
         can_view_house_overview
         or is_school_wide

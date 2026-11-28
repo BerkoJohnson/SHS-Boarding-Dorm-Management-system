@@ -193,6 +193,7 @@ def student_lookup(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @role_required(*TEACHER_REPORT_ROLES)
 @require_GET
 def incident_list(request):
@@ -231,6 +232,7 @@ def incident_list(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @require_http_methods(["GET", "POST"])
 def incident_create(request):
     if not can_submit_classroom_conduct(request.user):
@@ -296,6 +298,7 @@ def incident_create(request):
 
 @never_cache
 @login_required
+@tenant_feature_required("academic_features")
 @role_required(*TEACHER_REPORT_ROLES)
 @require_http_methods(["GET", "POST"])
 def incident_detail(request, pk):
@@ -422,6 +425,39 @@ def _parse_iso_date(raw_value, fallback=None):
         return datetime.strptime(cleaned, "%Y-%m-%d").date()
     except ValueError:
         return fallback or timezone.localdate()
+
+
+def _parse_optional_time(raw_value):
+    cleaned = (raw_value or "").strip()
+    if not cleaned:
+        return None
+    for fmt in ("%H:%M", "%H:%M:%S"):
+        try:
+            return datetime.strptime(cleaned, fmt).time()
+        except ValueError:
+            continue
+    raise ValidationError("Enter a valid check-in time (HH:MM).")
+
+
+def _validate_operational_window(
+    selected_year: Optional[AcademicYear],
+    active_term: Optional[AcademicTerm],
+    *,
+    attendance_date=None,
+) -> AcademicTerm:
+    from core.services.calendar_guard import assert_active_term, get_active_academic_term
+
+    if not selected_year or not selected_year.is_current:
+        raise ValidationError(
+            "Operational Lock: Attendance and gradebook records can only be recorded in the currently active Academic Year."
+        )
+    if active_term is not None and active_term.is_current and active_term.academic_year_id == selected_year.pk:
+        resolved_term = assert_active_term(active_term)
+    else:
+        resolved_term = get_active_academic_term()
+    if attendance_date is not None and attendance_date > timezone.localdate():
+        raise ValidationError("Attendance cannot be recorded for a future date.")
+    return resolved_term
 
 
 @login_required
@@ -867,39 +903,52 @@ def hod_dashboard_view(request):
             single_teacher_uid = _uuid_or_none(request.POST.get("teacher"))
             saved_count = 0
             try:
-                if single_teacher_uid:
-                    t_prof = UserProfile.objects.filter(pk=single_teacher_uid).first()
-                    st_val = (request.POST.get("status") or "").strip()
-                    if t_prof and st_val:
-                        record_teacher_attendance(
-                            academic_year=selected_year,
-                            academic_term=active_term,
-                            teacher=t_prof,
-                            status=st_val,
-                            attendance_date=target_date,
-                            department=active_department,
-                            recorded_by=request.user,
-                            remarks=request.POST.get("remarks", ""),
-                        )
-                        saved_count = 1
-                elif dept_teacher_attendance:
-                    for row in dept_teacher_attendance["rows"]:
-                        t_prof = row["teacher"]
-                        st_val = (request.POST.get(f"status_{t_prof.pk}") or "").strip()
-                        if not st_val:
-                            continue
-                        rem_val = request.POST.get(f"remarks_{t_prof.pk}", "")
-                        record_teacher_attendance(
-                            academic_year=selected_year,
-                            academic_term=active_term,
-                            teacher=t_prof,
-                            status=st_val,
-                            attendance_date=target_date,
-                            department=active_department,
-                            recorded_by=request.user,
-                            remarks=rem_val,
-                        )
-                        saved_count += 1
+                resolved_term = _validate_operational_window(
+                    selected_year,
+                    active_term,
+                    attendance_date=target_date,
+                )
+                with transaction.atomic():
+                    if single_teacher_uid:
+                        t_prof = UserProfile.objects.filter(pk=single_teacher_uid).first()
+                        st_val = (request.POST.get("status") or "").strip()
+                        if t_prof and st_val:
+                            record_teacher_attendance(
+                                academic_year=selected_year,
+                                academic_term=resolved_term,
+                                teacher=t_prof,
+                                status=st_val,
+                                attendance_date=target_date,
+                                department=active_department,
+                                check_in_time=_parse_optional_time(
+                                    request.POST.get("check_in_time")
+                                ),
+                                recorded_by=request.user,
+                                remarks=request.POST.get("remarks", ""),
+                            )
+                            saved_count = 1
+                    elif dept_teacher_attendance:
+                        for row in dept_teacher_attendance["rows"]:
+                            t_prof = row["teacher"]
+                            st_val = (request.POST.get(f"status_{t_prof.pk}") or "").strip()
+                            if not st_val:
+                                continue
+                            rem_val = request.POST.get(f"remarks_{t_prof.pk}", "")
+                            chk_val = _parse_optional_time(
+                                request.POST.get(f"check_in_time_{t_prof.pk}")
+                            )
+                            record_teacher_attendance(
+                                academic_year=selected_year,
+                                academic_term=resolved_term,
+                                teacher=t_prof,
+                                status=st_val,
+                                attendance_date=target_date,
+                                department=active_department,
+                                check_in_time=chk_val,
+                                recorded_by=request.user,
+                                remarks=rem_val,
+                            )
+                            saved_count += 1
                 if saved_count:
                     messages.success(
                         request,
@@ -908,7 +957,8 @@ def hod_dashboard_view(request):
                 else:
                     messages.info(request, "Select a teacher attendance status to save.")
             except (ValidationError, PermissionDenied) as err:
-                messages.error(request, err.message if hasattr(err, "message") else str(err))
+                err_msg = "; ".join(err.messages) if hasattr(err, "messages") else str(err)
+                messages.error(request, err_msg)
             return _redirect_with_year(request, "core:hod_dashboard", selected_year, extra_params=redirect_params)
 
         elif action == "send_assessment_reminder":
@@ -938,6 +988,27 @@ def hod_dashboard_view(request):
                 )
             except (ValidationError, PermissionDenied) as err:
                 messages.error(request, err.message if hasattr(err, "message") else str(err))
+            return _redirect_with_year(request, "core:hod_dashboard", selected_year, extra_params=redirect_params)
+
+        elif action == "toggle_reminder":
+            rem_uid = _uuid_or_none(request.POST.get("reminder_id"))
+            reminder = (
+                AssessmentReminder.objects.select_related("subject", "teacher")
+                .filter(pk=rem_uid)
+                .first()
+                if rem_uid
+                else None
+            )
+            if reminder:
+                try:
+                    toggle_assessment_reminder(reminder, actor=request.user)
+                    messages.success(
+                        request,
+                        f"Marked reminder '{reminder.title}' as "
+                        + ("completed." if reminder.is_completed else "active."),
+                    )
+                except PermissionDenied as err:
+                    messages.error(request, str(err))
             return _redirect_with_year(request, "core:hod_dashboard", selected_year, extra_params=redirect_params)
 
     allowed_dept_ids = [d.pk for d in scoped_departments]
@@ -1003,6 +1074,20 @@ def hod_dashboard_view(request):
     for tc in allocations:
         tc.assessment_is_locked = (tc.class_group_id, tc.subject_id) in locked_pairs
 
+    eligible_teachers_qs = get_teaching_eligible_profiles_queryset()
+    if is_admin:
+        department_teachers = eligible_teachers_qs
+    elif dept_ids_for_query:
+        dept_filter = Q(department_id__in=dept_ids_for_query)
+        if selected_year:
+            dept_filter |= Q(
+                teaching_classifications__academic_year=selected_year,
+                teaching_classifications__subject__department_id__in=dept_ids_for_query,
+            )
+        department_teachers = eligible_teachers_qs.filter(dept_filter).distinct()
+    else:
+        department_teachers = eligible_teachers_qs.none()
+
     return render(
         request,
         "core/teachers/hod_dashboard.html",
@@ -1014,7 +1099,8 @@ def hod_dashboard_view(request):
             "active_department": active_department,
             "subjects": subjects,
             "class_groups": ClassGroup.objects.order_by("name"),
-            "teachers": get_teaching_eligible_profiles_queryset(),
+            "teachers": eligible_teachers_qs,
+            "department_teachers": department_teachers,
             "allocations": allocations,
             "pending_notify_count": sum(1 for a in allocations if not a.notified_at),
             "dept_teacher_attendance": dept_teacher_attendance,
@@ -1160,39 +1246,52 @@ def academic_head_dashboard_view(request):
             single_teacher_uid = _uuid_or_none(request.POST.get("teacher"))
             saved_count = 0
             try:
-                if single_teacher_uid:
-                    t_prof = UserProfile.objects.filter(pk=single_teacher_uid).first()
-                    st_val = (request.POST.get("status") or "").strip()
-                    if t_prof and st_val:
-                        record_teacher_attendance(
-                            academic_year=selected_year,
-                            academic_term=active_term,
-                            teacher=t_prof,
-                            status=st_val,
-                            attendance_date=target_date,
-                            department=selected_department,
-                            recorded_by=request.user,
-                            remarks=request.POST.get("remarks", ""),
-                        )
-                        saved_count = 1
-                else:
-                    for row in teacher_attendance["rows"]:
-                        t_prof = row["teacher"]
-                        st_val = (request.POST.get(f"status_{t_prof.pk}") or "").strip()
-                        if not st_val:
-                            continue
-                        rem_val = request.POST.get(f"remarks_{t_prof.pk}", "")
-                        record_teacher_attendance(
-                            academic_year=selected_year,
-                            academic_term=active_term,
-                            teacher=t_prof,
-                            status=st_val,
-                            attendance_date=target_date,
-                            department=selected_department or t_prof.department,
-                            recorded_by=request.user,
-                            remarks=rem_val,
-                        )
-                        saved_count += 1
+                resolved_term = _validate_operational_window(
+                    selected_year,
+                    active_term,
+                    attendance_date=target_date,
+                )
+                with transaction.atomic():
+                    if single_teacher_uid:
+                        t_prof = UserProfile.objects.filter(pk=single_teacher_uid).first()
+                        st_val = (request.POST.get("status") or "").strip()
+                        if t_prof and st_val:
+                            record_teacher_attendance(
+                                academic_year=selected_year,
+                                academic_term=resolved_term,
+                                teacher=t_prof,
+                                status=st_val,
+                                attendance_date=target_date,
+                                department=selected_department,
+                                check_in_time=_parse_optional_time(
+                                    request.POST.get("check_in_time")
+                                ),
+                                recorded_by=request.user,
+                                remarks=request.POST.get("remarks", ""),
+                            )
+                            saved_count = 1
+                    else:
+                        for row in teacher_attendance["rows"]:
+                            t_prof = row["teacher"]
+                            st_val = (request.POST.get(f"status_{t_prof.pk}") or "").strip()
+                            if not st_val:
+                                continue
+                            rem_val = request.POST.get(f"remarks_{t_prof.pk}", "")
+                            chk_val = _parse_optional_time(
+                                request.POST.get(f"check_in_time_{t_prof.pk}")
+                            )
+                            record_teacher_attendance(
+                                academic_year=selected_year,
+                                academic_term=resolved_term,
+                                teacher=t_prof,
+                                status=st_val,
+                                attendance_date=target_date,
+                                department=selected_department or t_prof.department,
+                                check_in_time=chk_val,
+                                recorded_by=request.user,
+                                remarks=rem_val,
+                            )
+                            saved_count += 1
                 if saved_count:
                     messages.success(
                         request,
@@ -1201,7 +1300,8 @@ def academic_head_dashboard_view(request):
                 else:
                     messages.info(request, "Select a teacher attendance status to save.")
             except (ValidationError, PermissionDenied) as err:
-                messages.error(request, err.message if hasattr(err, "message") else str(err))
+                err_msg = "; ".join(err.messages) if hasattr(err, "messages") else str(err)
+                messages.error(request, err_msg)
             return _redirect_with_year(request, "core:academic_head_dashboard", selected_year, extra_params=redirect_params)
 
         elif action == "create_assessment_reminder":
@@ -1384,9 +1484,14 @@ def _handle_form_master_workspace(
                     status_map[st.pk] = st_val
                 remarks_map[st.pk] = request.POST.get(f"remarks_{st.pk}", "")
             try:
+                resolved_term = _validate_operational_window(
+                    selected_year,
+                    active_term,
+                    attendance_date=target_date,
+                )
                 record_daily_class_attendance(
                     academic_year=selected_year,
-                    academic_term=active_term,
+                    academic_term=resolved_term,
                     class_group=class_group,
                     actor=request.user,
                     status_by_student_id=status_map,
@@ -1399,7 +1504,8 @@ def _handle_form_master_workspace(
                     f"Daily class attendance saved for {class_group.name} ({target_date:%d %b %Y}).",
                 )
             except (ValidationError, PermissionDenied) as err:
-                messages.error(request, err.message if hasattr(err, "message") else str(err))
+                err_msg = "; ".join(err.messages) if hasattr(err, "messages") else str(err)
+                messages.error(request, err_msg)
             return _redirect_with_year(
                 request,
                 route_name,
@@ -1579,8 +1685,14 @@ def lesson_attendance_view(request, class_pk, subject_pk):
         request.GET.get("period_id") or request.POST.get("period_id")
     )
     selected_period = (
-        Period.objects.filter(pk=selected_period_uid).first()
-        if selected_period_uid
+        Period.objects.filter(
+            pk=selected_period_uid,
+            timetable__academic_year=selected_year,
+            timeslot__type=TimeSlot.SlotType.LESSON,
+        )
+        .select_related("timeslot")
+        .first()
+        if (selected_period_uid and selected_year)
         else None
     )
 
@@ -1596,23 +1708,32 @@ def lesson_attendance_view(request, class_pk, subject_pk):
                 status_map[st.pk] = st_val
             remarks_map[st.pk] = request.POST.get(f"remarks_{st.pk}", "")
 
-        record_lesson_attendance(
-            academic_year=selected_year,
-            academic_term=active_term,
-            class_group=class_group,
-            subject=subject,
-            teacher=profile,
-            status_by_student_id=status_map,
-            remarks_by_student_id=remarks_map,
-            attendance_date=target_date,
-            period=selected_period,
-            topic_taught=topic_taught,
-            remarks=session_remarks,
-        )
-        messages.success(
-            request,
-            f"Lesson attendance saved for {class_group.name} — {subject.display_label} ({target_date}).",
-        )
+        try:
+            resolved_term = _validate_operational_window(
+                selected_year,
+                active_term,
+                attendance_date=target_date,
+            )
+            record_lesson_attendance(
+                academic_year=selected_year,
+                academic_term=resolved_term,
+                class_group=class_group,
+                subject=subject,
+                teacher=profile,
+                status_by_student_id=status_map,
+                remarks_by_student_id=remarks_map,
+                attendance_date=target_date,
+                period=selected_period,
+                topic_taught=topic_taught,
+                remarks=session_remarks,
+            )
+            messages.success(
+                request,
+                f"Lesson attendance saved for {class_group.name} — {subject.display_label} ({target_date}).",
+            )
+        except (ValidationError, PermissionDenied) as err:
+            err_msg = "; ".join(err.messages) if hasattr(err, "messages") else str(err)
+            messages.error(request, err_msg)
         extra_params = {"attendance_date": target_date.isoformat()}
         if selected_period:
             extra_params["period_id"] = str(selected_period.pk)
@@ -1781,6 +1902,19 @@ def subject_assessment_view(request, class_pk, subject_pk):
         if not is_assigned_teacher:
             raise PermissionDenied(
                 "Only the assigned Subject Teacher may enter or modify SBA and examination marks."
+            )
+
+        try:
+            _validate_operational_window(selected_year, active_term)
+        except ValidationError as err:
+            err_msg = "; ".join(err.messages) if hasattr(err, "messages") else str(err)
+            messages.error(request, err_msg)
+            return _redirect_with_year(
+                request,
+                "core:subject_assessment",
+                selected_year,
+                class_pk=class_group.pk,
+                subject_pk=subject.pk,
             )
 
         if action == "update_weights":

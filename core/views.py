@@ -211,6 +211,7 @@ from .permissions import (
     get_roll_call_dormitories,
     get_available_workspaces,
     is_active_workspace,
+    can_submit_classroom_conduct,
 )
 from .services.student_progression import (
     promote_student_cohort,
@@ -1540,9 +1541,9 @@ def exeat_approvals_hub_view(request):
 
 
 @login_required
-@role_required(*ADMIN_ROLES)
+@role_required(*SCHOOL_WIDE_BOARDING_ROLES)
 def house_list_view(request):
-    """Show school-wide residential occupancy and placement oversight to admins."""
+    """Show school-wide residential occupancy and placement oversight to boarding leadership and admins."""
     boarding = Student.ResidencyStatus.BOARDING
     now = timezone.now()
     active_statuses = ACTIVE_ENROLLMENT_STATUSES
@@ -3855,27 +3856,38 @@ def _student_photo_response(student, etag=None):
 
 @never_cache
 @login_required
-@role_required(*STUDENT_RECORD_ROLES, StaffRole.GATE_OFFICER, StaffRole.TEACHER)
+@role_required(
+    *STUDENT_RECORD_ROLES,
+    StaffRole.GATE_OFFICER,
+    StaffRole.TEACHER,
+    StaffRole.FORM_MASTER,
+    StaffRole.HOD,
+)
 def student_photo_view(request, student_pk):
     user_profile = get_user_profile(request.user)
-    _require_academic_head_workspace(
-        request,
-        other_roles=(
-            *SCHOOL_WIDE_BOARDING_ROLES,
-            StaffRole.HOUSEMASTER,
-            StaffRole.HOUSE_TUTOR,
-            StaffRole.GATE_OFFICER,
-            StaffRole.TEACHER,
-        ),
-    )
     photo_fields = ("id", "photo", "updated_at", "house_id")
-    if user_profile and user_profile.role == StaffRole.GATE_OFFICER:
-        student = get_object_or_404(active_students().only(*photo_fields), pk=student_pk)
-    elif user_profile and user_profile.role == StaffRole.TEACHER and not request.user.is_superuser:
-        student = get_object_or_404(
-            teacher_students(request.user).only(*photo_fields), pk=student_pk
+    is_boarding_or_admin = bool(
+        request.user.is_superuser
+        or (
+            user_profile
+            and user_profile.has_role(
+                *SCHOOL_WIDE_BOARDING_ROLES,
+                StaffRole.HOUSEMASTER,
+                StaffRole.HOUSE_TUTOR,
+            )
+            and not is_active_workspace(request, "teaching")
+            and not is_active_workspace(request, "form_master")
         )
-    else:
+    )
+    is_acad_head_ws = bool(
+        user_profile
+        and user_profile.role == StaffRole.ACADEMIC_HEAD
+        and feature_enabled("academic_features")
+        and is_active_workspace(request, "academic_head")
+    )
+    if user_profile and user_profile.role == StaffRole.GATE_OFFICER and not request.user.is_superuser:
+        student = get_object_or_404(active_students().only(*photo_fields), pk=student_pk)
+    elif is_boarding_or_admin or is_acad_head_ws:
         student = get_object_or_404(
             filter_queryset_by_house(
                 request.user,
@@ -3884,6 +3896,30 @@ def student_photo_view(request, student_pk):
                 school_wide_roles=_academic_head_scope_roles(request),
             ),
             pk=student_pk,
+        )
+    elif (
+        user_profile
+        and user_profile.is_hod
+        and feature_enabled("academic_features")
+        and is_active_workspace(request, "hod")
+    ):
+        from core.models import Department, TeacherClassification
+
+        headed_ids = list(
+            Department.objects.filter(head=user_profile).values_list("id", flat=True)
+        )
+        dept_class_ids = TeacherClassification.objects.filter(
+            subject__department_id__in=headed_ids
+        ).values_list("class_group_id", flat=True)
+        student = get_object_or_404(
+            active_students()
+            .filter(class_group_id__in=dept_class_ids)
+            .only(*photo_fields),
+            pk=student_pk,
+        )
+    else:
+        student = get_object_or_404(
+            teacher_students(request.user).only(*photo_fields), pk=student_pk
         )
     if not student.photo:
         raise Http404("No student photo is available.")
@@ -4735,10 +4771,7 @@ def _is_gate_visitor_authorized(user) -> bool:
     if user.is_superuser:
         return True
     profile = get_user_profile(user)
-    return bool(
-        profile
-        and (profile.is_admin or profile.is_senior_housemaster or profile.is_gate_officer)
-    )
+    return bool(profile and profile.has_role(*GATE_ROLES))
 
 
 def _safe_next_url(request, fallback_url: str) -> str:
@@ -4754,7 +4787,7 @@ def _safe_next_url(request, fallback_url: str) -> str:
 
 
 @login_required
-@role_required(*EXEAT_ROLES, *GATE_ROLES)
+@role_required(*EXEAT_ROLES, StaffRole.FORM_MASTER, *GATE_ROLES)
 def student_search_view(request):
     """
     HTMX live autocomplete endpoint for student lookup.
@@ -5708,7 +5741,25 @@ def global_search_view(request):
     query = request.GET.get("q", "").strip()
     profile = get_user_profile(request.user)
     role = profile.role if profile else None
-    is_admin_search = request.user.is_superuser or role in SCHOOL_WIDE_BOARDING_ROLES
+    in_classroom_workspace = (
+        is_active_workspace(request, "teaching")
+        or is_active_workspace(request, "form_master")
+        or is_active_workspace(request, "hod")
+    )
+    is_boarding_leader_search = bool(
+        request.user.is_superuser
+        or (
+            profile
+            and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)
+            and not in_classroom_workspace
+        )
+    )
+    is_academic_head_search = bool(
+        role == StaffRole.ACADEMIC_HEAD
+        and feature_enabled("academic_features")
+        and is_active_workspace(request, "academic_head")
+    )
+    is_admin_search = is_boarding_leader_search or is_academic_head_search
 
     if len(query) < 2:
         return render(
@@ -5718,6 +5769,8 @@ def global_search_view(request):
                 "query": query,
                 "is_short": True,
                 "is_admin_search": is_admin_search,
+                "can_search_create_exeat": False,
+                "can_search_manage_conduct": False,
                 "students": [],
                 "exeats": [],
                 "houses": [],
@@ -5728,7 +5781,11 @@ def global_search_view(request):
             },
         )
     house_scope = None
-    if not is_admin_search and role in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR):
+    if (
+        not is_admin_search
+        and not in_classroom_workspace
+        and role in (StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR)
+    ):
         housemaster = getattr(request.user, "housemaster", None)
         if housemaster and housemaster.house_id:
             house_scope = housemaster.house
@@ -5749,22 +5806,33 @@ def global_search_view(request):
     ).select_related(
         "house", "dormitory", "programme", "class_group"
     ).order_by("full_name", "pk")
-    if role == StaffRole.TEACHER and not request.user.is_superuser:
-        teacher_matches = lookup_teacher_students(
-            request.user,
-            query,
-            include_passes=False,
-            limit=5,
+    if (
+        not request.user.is_superuser
+        and not is_admin_search
+        and house_scope is None
+        and (
+            role in (StaffRole.TEACHER, StaffRole.FORM_MASTER, StaffRole.HOD)
+            or in_classroom_workspace
         )
-        student_results = student_results.filter(
-            pk__in=[student["id"] for student in teacher_matches]
-        )
+    ):
+        if can_submit_classroom_conduct(request.user):
+            teacher_matches = lookup_teacher_students(
+                request.user,
+                query,
+                include_passes=False,
+                limit=5,
+            )
+            student_results = student_results.filter(
+                pk__in=[student["id"] for student in teacher_matches]
+            )
+        else:
+            student_results = student_results.none()
     if house_scope is not None:
         student_results = student_results.filter(house_id=house_scope.pk)
     students = list(student_results[:5])
 
-    # 2. Search Exeat Passes
-    if is_admin_search:
+    # 2. Search Exeat Passes (School-wide boarding leadership only)
+    if is_boarding_leader_search:
         exeat_results = Exeat.objects.filter(
             Q(exeat_number__icontains=query)
             | Q(destination__icontains=query)
@@ -5780,7 +5848,7 @@ def global_search_view(request):
     # 3. Search Houses & Dormitories (Restricted to school-wide boarding & admin roles)
     houses = []
     dormitories = []
-    if is_super or role in SCHOOL_WIDE_BOARDING_ROLES:
+    if is_boarding_leader_search:
         house_results = House.objects.filter(name__icontains=query)
         house_results = filter_queryset_by_house(request.user, house_results, "pk")
         houses = list(house_results[:4])
@@ -5792,16 +5860,32 @@ def global_search_view(request):
         )
         dormitories = list(dormitory_results[:4])
 
-    # 4. Search Disciplinary Records (Restricted to conduct roles)
+    # 4. Search Disciplinary Records (Restricted to conduct management roles)
+    can_search_manage_conduct = bool(
+        is_super
+        or (
+            is_boarding_leader_search
+            and profile
+            and profile.has_role(*CONDUCT_MANAGEMENT_ROLES)
+        )
+        or is_academic_head_search
+    )
+    can_search_create_exeat = bool(
+        is_boarding_leader_search
+        and (is_super or (profile and profile.has_role(*EXEAT_CREATE_ROLES)))
+    )
     conduct_records = []
-    if is_admin_search and (is_super or role in CONDUCT_ROLES):
+    if can_search_manage_conduct:
         conduct_results = DisciplinaryRecord.objects.filter(
             Q(offense__icontains=query)
             | Q(student__full_name__icontains=query)
             | Q(action_taken__icontains=query)
         ).select_related("student", "student__house")
         conduct_results = filter_queryset_by_house(
-            request.user, conduct_results, "student__house_id"
+            request.user,
+            conduct_results,
+            "student__house_id",
+            school_wide_roles=_academic_head_scope_roles(request),
         )
         conduct_records = list(conduct_results[:5])
 
@@ -5826,7 +5910,7 @@ def global_search_view(request):
         },
     ]
 
-    if is_admin_search and (is_super or role in EXEAT_CREATE_ROLES):
+    if can_search_create_exeat:
         system_quick_actions.append(
             {
                 "title": "New Exeat Request",
@@ -5930,7 +6014,15 @@ def global_search_view(request):
             }
         )
 
-    if is_super or role in CONDUCT_ROLES:
+    if (
+        is_super
+        or (
+            not in_classroom_workspace
+            and profile
+            and profile.has_role(*CONDUCT_MANAGEMENT_ROLES)
+        )
+        or is_academic_head_search
+    ):
         system_quick_actions.append(
             {
                 "title": "Record Conduct Incident",
@@ -5953,7 +6045,7 @@ def global_search_view(request):
             }
         )
 
-    if is_super or role in ADMIN_ROLES:
+    if is_boarding_leader_search:
         system_quick_actions.append(
             {
                 "title": "Houses & Dormitories Overview",
@@ -6042,6 +6134,8 @@ def global_search_view(request):
         "query": query,
         "is_short": False,
         "is_admin_search": is_admin_search,
+        "can_search_create_exeat": can_search_create_exeat,
+        "can_search_manage_conduct": can_search_manage_conduct,
         "students": students,
         "teacher_students": teacher_results,
         "exeats": exeats,

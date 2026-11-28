@@ -3242,12 +3242,56 @@ class DepartmentForm(forms.ModelForm):
         self.fields["head"].queryset = get_hod_eligible_profiles_queryset()
 
 
+def _resolve_form_max_weekly_slots(
+    *,
+    max_weekly_slots=None,
+    academic_year=None,
+    default: int = 5,
+) -> int:
+    if max_weekly_slots is not None:
+        return max(1, min(12, int(max_weekly_slots)))
+    qs = TimeTable.objects.all()
+    if academic_year is not None:
+        year_pk = getattr(academic_year, "pk", academic_year)
+        configured = (
+            qs.filter(academic_year_id=year_pk)
+            .values_list("max_weekly_slots_per_subject", flat=True)
+            .first()
+        )
+        if configured is not None:
+            return max(1, min(12, int(configured)))
+    configured = (
+        qs.filter(academic_year__is_current=True)
+        .values_list("max_weekly_slots_per_subject", flat=True)
+        .first()
+    )
+    if configured is not None:
+        return max(1, min(12, int(configured)))
+    return default
+
+
 class SubjectForm(forms.ModelForm):
     default_weekly_slots = forms.IntegerField(
         min_value=1,
-        max_value=4,
-        widget=forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 4}),
+        max_value=12,
+        widget=forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 5}),
     )
+
+    def __init__(self, *args, max_weekly_slots=None, academic_year=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.max_weekly_slots = _resolve_form_max_weekly_slots(
+            max_weekly_slots=max_weekly_slots,
+            academic_year=academic_year,
+        )
+        self.fields["default_weekly_slots"].widget.attrs["max"] = self.max_weekly_slots
+
+    def clean_default_weekly_slots(self):
+        val = self.cleaned_data.get("default_weekly_slots")
+        if val is not None and val > self.max_weekly_slots:
+            raise ValidationError(
+                f"Default weekly periods cannot exceed the configured maximum of {self.max_weekly_slots} per week."
+            )
+        return val
 
     class Meta:
         model = Subject
@@ -3337,6 +3381,7 @@ class TimeTableForm(forms.ModelForm):
             "lessons_start_time",
             "lessons_end_time",
             "period_duration_minutes",
+            "max_weekly_slots_per_subject",
             "breaks_config",
             "include_bookends",
             "morning_prep_start",
@@ -3359,6 +3404,7 @@ class TimeTableForm(forms.ModelForm):
             "lessons_start_time": forms.TimeInput(attrs={"class": _INPUT_CLASS, "type": "time"}),
             "lessons_end_time": forms.TimeInput(attrs={"class": _INPUT_CLASS, "type": "time"}),
             "period_duration_minutes": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 20, "max": 180}),
+            "max_weekly_slots_per_subject": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 12}),
             "morning_prep_start": forms.TimeInput(attrs={"class": _INPUT_CLASS, "type": "time"}),
             "morning_prep_label": forms.TextInput(attrs={"class": _INPUT_CLASS}),
             "closing_duration_minutes": forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 10, "max": 180}),
@@ -3387,9 +3433,33 @@ class TimeSlotForm(forms.ModelForm):
 class SubjectAllocationForm(forms.ModelForm):
     required_slots = forms.IntegerField(
         min_value=1,
-        max_value=4,
-        widget=forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 4}),
+        max_value=12,
+        widget=forms.NumberInput(attrs={"class": _INPUT_CLASS, "min": 1, "max": 5}),
     )
+
+    def __init__(self, *args, max_weekly_slots=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        year_hint = (
+            self.data.get("academic_year")
+            if self.is_bound
+            else (
+                self.initial.get("academic_year")
+                or getattr(self.instance, "academic_year_id", None)
+            )
+        )
+        self.max_weekly_slots = _resolve_form_max_weekly_slots(
+            max_weekly_slots=max_weekly_slots,
+            academic_year=year_hint,
+        )
+        self.fields["required_slots"].widget.attrs["max"] = self.max_weekly_slots
+
+    def clean_required_slots(self):
+        val = self.cleaned_data.get("required_slots")
+        if val is not None and val > self.max_weekly_slots:
+            raise ValidationError(
+                f"Weekly subject periods cannot exceed the configured maximum of {self.max_weekly_slots} per week."
+            )
+        return val
 
     class Meta:
         model = SubjectAllocation

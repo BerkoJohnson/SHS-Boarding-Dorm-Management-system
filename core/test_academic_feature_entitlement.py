@@ -413,3 +413,17 @@ class AcademicApiEntitlementAndParityTests(TestCase):
                 ).status_code,
                 403,
             )
+
+        # M1: Web teacher incident routes enforce @tenant_feature_required("academic_features")
+        self.client.force_login(self.acad_user)
+        with patch("tenancy.entitlements.feature_enabled", side_effect=_academic_disabled), patch(
+            "core.permissions.feature_enabled", side_effect=_academic_disabled
+        ):
+            self.assertEqual(
+                self.client.get(reverse("core:teacher_incident_list")).status_code,
+                403,
+            )
+            self.assertEqual(
+                self.client.get(reverse("core:teacher_incident_create")).status_code,
+                403,
+            )

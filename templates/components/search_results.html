@@ -224,14 +224,14 @@
                 Record
               </a>
               {% endif %}
-              {% if can_create_exeat and student.residency == 'Boarding' %}
+              {% if can_search_create_exeat and student.residency == 'Boarding' %}
               <a href="{% url 'core:exeat_create' %}?student_id={{ student.id }}" 
                  class="px-2 py-1 text-[10px] font-semibold rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 transition"
                  title="Issue Exeat for {{ student.full_name }}">
                 + Exeat
               </a>
               {% endif %}
-              {% if can_view_conduct %}
+              {% if can_search_manage_conduct %}
               <a href="{% url 'core:incident_create' %}?student_id={{ student.id }}" 
                  class="px-2 py-1 text-[10px] font-semibold rounded bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 transition"
                  title="Record Conduct Incident for {{ student.full_name }}">

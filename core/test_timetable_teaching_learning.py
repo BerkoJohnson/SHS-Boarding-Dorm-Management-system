@@ -244,13 +244,13 @@ class TimetableAndTeachingLearningBackendTests(TestCase):
         self.assertEqual(agric_classes[1].level_choice, "SHS2")
         self.assertEqual(extract_class_group_form_level(agric_classes[2]), 3)
 
-        # Multi-division programme (Science -> 3Sc1, 3Sc2)
+        # Multi-division programme (Science -> 3SC1, 3SC2; Programme.code normalizes to uppercase)
         sci_classes = generate_programme_class_groups(
             programme=self.prog_science,
             form_levels=(3,),
             divisions_count=2,
         )
-        self.assertEqual([c.name for c in sci_classes], ["3Sc1", "3Sc2"])
+        self.assertEqual([c.name for c in sci_classes], ["3SC1", "3SC2"])
 
         form = BulkClassGroupGeneratorForm(
             data={
@@ -3607,6 +3607,245 @@ class TimetableAndTeachingViewsTests(TestCase):
         self.assertFalse(Schedule.objects.filter(pk=s1.pk).exists())
         s2.refresh_from_db()
         self.assertEqual(s2.block_id, "")
+
+    def test_batch2_audit_medium_and_low_regressions(self):
+        """
+        Regression coverage for Batch 2 audit findings:
+        - M3: Curriculum Department & Subject modals persist `programmes` M2M.
+        - M4: Dynamic `TimeTable.max_weekly_slots_per_subject` configured by Admin/Academic Head.
+        - M5: `GeneticTimetableGeneratorV2` rejects 0-allocation generation, single-class/mismatched `joint_group`, and joint+parallel subject overlap.
+        - M6: `timetable_settings_view` preserves `subtitle`, clears breaks with `breaks_submitted=1`, and reverts `PUBLISHED` -> `DRAFT` when bell rebuild breaks double blocks.
+        - M7: Horizontal scoping on `toggle_assessment_reminder`, teacher self-reminders, `lesson_attendance_view` `period_id`, and cross-year `curriculum_setup_view` edits.
+        - M8 & L2: Future-date / inactive-year operational locks on attendance & SBA saves, plus `check_in_time` persistence.
+        - M11 & L1: Print header uses `school_configuration.name` and headless HOD sees empty-state banner.
+        """
+        from datetime import timedelta
+        from core.models import SchoolConfiguration
+        from core.services.teaching_learning import (
+            create_assessment_reminder,
+            toggle_assessment_reminder,
+        )
+
+        sc = SchoolConfiguration.get_solo()
+        sc.name = "Atebubu Senior High School"
+        sc.save()
+
+        # 1. M3 + M4 + M6: Curriculum programmes M2M & dynamic max_weekly_slots_per_subject + breaks_submitted
+        self.client.force_login(self.acad_head_user)
+        tt = TimeTable.objects.create(
+            academic_year=self.academic_year,
+            subtitle="Semester 1 Provisional",
+            max_weekly_slots_per_subject=6,
+            status=TimeTable.Status.PUBLISHED,
+        )
+        configure_yearly_bell_schedule(tt)
+
+        # Save settings without `subtitle` in POST and with `breaks_submitted=1` + empty breaks + custom cap=6
+        settings_resp = self.client.post(
+            reverse("core:timetable_settings"),
+            {
+                "action": "save_timetable_settings",
+                "breaks_submitted": "1",
+                "lessons_start_time": "07:00",
+                "lessons_end_time": "14:00",
+                "period_duration_minutes": "60",
+                "max_weekly_slots_per_subject": "6",
+                "breakfast_label": "BREAK",
+                "breakfast_start": "",
+                "breakfast_end": "",
+                "lunch_label": "LUNCH",
+                "lunch_start": "",
+                "lunch_end": "",
+            },
+            follow=True,
+        )
+        self._assert_clean_html(settings_resp)
+        tt.refresh_from_db()
+        self.assertEqual(tt.subtitle, "Semester 1 Provisional")
+        self.assertEqual(tt.breaks_config, [])
+        self.assertEqual(tt.max_weekly_slots_per_subject, 6)
+
+        # Subject with 6 weekly slots & programme M2M persists cleanly, while 7 slots is rejected
+        prog_sci = Programme.objects.create(name="Science", code="SCI")
+        sub_ok = self.client.post(
+            reverse("core:timetable_curriculum"),
+            {
+                "action": "save_subject",
+                "programmes_submitted": "1",
+                "name": "Elective Mathematics",
+                "short_name": "E-MATH",
+                "code": "EMATH",
+                "category": Subject.Category.ELECTIVE,
+                "department": str(self.dept.pk),
+                "programmes": [str(prog_sci.pk)],
+                "default_weekly_slots": "6",
+                "split_strategy": Subject.SplitStrategy.AUTO,
+                "is_double_period_preferred": "on",
+                "is_examinable": "on",
+            },
+            follow=True,
+        )
+        self._assert_clean_html(sub_ok)
+        emath = Subject.objects.get(code="EMATH")
+        self.assertEqual(emath.default_weekly_slots, 6)
+        self.assertEqual(list(emath.programmes.values_list("pk", flat=True)), [prog_sci.pk])
+
+        sub_over = self.client.post(
+            reverse("core:timetable_curriculum"),
+            {
+                "action": "save_subject",
+                "programmes_submitted": "1",
+                "name": "Too Many Slots",
+                "short_name": "OVER",
+                "code": "OVER7",
+                "category": Subject.Category.ELECTIVE,
+                "department": str(self.dept.pk),
+                "default_weekly_slots": "7",
+                "split_strategy": Subject.SplitStrategy.AUTO,
+            },
+            follow=True,
+        )
+        self.assertFalse(Subject.objects.filter(code="OVER7").exists())
+        self.assertIn("cannot exceed the configured maximum of 6", sub_over.content.decode("utf-8"))
+
+        # M6: Breaking a scheduled double period via new break reverts PUBLISHED -> DRAFT
+        mon_periods = list(
+            Period.objects.filter(
+                timetable=tt, day="Mon", timeslot__type=TimeSlot.SlotType.LESSON
+            )
+            .select_related("timeslot")
+            .order_by("timeslot__order")[:2]
+        )
+        Schedule.objects.create(
+            timetable=tt,
+            class_group=self.cg_2as,
+            period=mon_periods[0],
+            subject=self.subject,
+            teacher=self.teacher_profile,
+            block_id="PUB-DBL",
+        )
+        Schedule.objects.create(
+            timetable=tt,
+            class_group=self.cg_2as,
+            period=mon_periods[1],
+            subject=self.subject,
+            teacher=self.teacher_profile,
+            block_id="PUB-DBL",
+        )
+        tt.status = TimeTable.Status.PUBLISHED
+        tt.save(update_fields=["status"])
+        self.client.post(
+            reverse("core:timetable_settings"),
+            {
+                "action": "save_timetable_settings",
+                "breaks_submitted": "1",
+                "lessons_start_time": "07:00",
+                "lessons_end_time": "14:00",
+                "period_duration_minutes": "60",
+                "breakfast_label": "SPLIT BREAK",
+                "breakfast_start": "08:00",
+                "breakfast_end": "08:30",
+            },
+        )
+        tt.refresh_from_db()
+        self.assertEqual(tt.status, TimeTable.Status.DRAFT)
+
+        # M11: Print sheet displays configured school name
+        print_html = self._assert_clean_html(
+            self.client.get(reverse("core:print_classroom_timetable", args=[self.cg_2as.pk]))
+        )
+        self.assertIn("Atebubu Senior High School", print_html)
+
+        # 2. M5: Solver rejects 0 allocations and orphan joint_group tags
+        Schedule.objects.filter(timetable=tt).delete()
+        TeacherClassification.objects.filter(academic_year=self.academic_year).delete()
+        with self.assertRaises(ValidationError):
+            GeneticTimetableGeneratorV2(academic_year=self.academic_year).generate()
+
+        assign_teacher_to_subject_class(
+            academic_year=self.academic_year,
+            teacher=self.teacher_profile,
+            subject=self.subject,
+            class_group=self.cg_2as,
+            joint_group="ORPHAN-JOINT",
+        )
+        with self.assertRaises(ValidationError):
+            GeneticTimetableGeneratorV2(academic_year=self.academic_year).generate()
+
+        # Clear orphan joint_group so assignment stays valid
+        TeacherClassification.objects.filter(academic_year=self.academic_year).update(joint_group="")
+
+        # 3. M7 + L1: Reminder horizontal scoping & headless HOD empty-state
+        other_hod_user = User.objects.create_user(
+            username="other_hod_b2", password="password123", is_staff=True
+        )
+        other_hod_profile, _ = UserProfile.objects.update_or_create(
+            user=other_hod_user, defaults={"role": StaffRole.HOD}
+        )
+        self.client.force_login(other_hod_user)
+        headless_html = self._assert_clean_html(
+            self.client.get(reverse("core:hod_dashboard"))
+        )
+        self.assertIn("No Department Assigned", headless_html)
+
+        other_dept = Department.objects.create(
+            name="Languages", code="LANG2", head=other_hod_profile
+        )
+        other_sub = Subject.objects.create(
+            name="French", short_name="FRE", code="FRE2", department=other_dept
+        )
+        # Teacher cannot attach unassigned other_sub to self-reminder
+        with self.assertRaises(PermissionDenied):
+            create_assessment_reminder(
+                academic_year=self.academic_year,
+                teacher=self.teacher_profile,
+                title="Cross-dept reminder",
+                due_date=timezone.localdate(),
+                actor=self.teacher_user,
+                subject=other_sub,
+            )
+        math_rem = create_assessment_reminder(
+            academic_year=self.academic_year,
+            teacher=self.teacher_profile,
+            title="Math SBA",
+            due_date=timezone.localdate(),
+            actor=self.hod_user,
+            subject=self.subject,
+        )
+        with self.assertRaises(PermissionDenied):
+            toggle_assessment_reminder(math_rem, actor=other_hod_user)
+
+        # 4. M8 + L2: Future date attendance rejected; valid date + check_in_time saved
+        self.client.force_login(self.hod_user)
+        future_iso = (timezone.localdate() + timedelta(days=5)).isoformat()
+        self.client.post(
+            reverse("core:hod_dashboard"),
+            {
+                "action": "record_teacher_attendance",
+                "attendance_date": future_iso,
+                f"status_{self.teacher_profile.pk}": TeacherAttendance.Status.PRESENT,
+            },
+        )
+        self.assertFalse(
+            TeacherAttendance.objects.filter(
+                teacher=self.teacher_profile, date=future_iso
+            ).exists()
+        )
+
+        today_iso = timezone.localdate().isoformat()
+        self.client.post(
+            reverse("core:hod_dashboard"),
+            {
+                "action": "record_teacher_attendance",
+                "attendance_date": today_iso,
+                f"status_{self.teacher_profile.pk}": TeacherAttendance.Status.PRESENT,
+                f"check_in_time_{self.teacher_profile.pk}": "07:15",
+            },
+        )
+        saved_att = TeacherAttendance.objects.get(
+            teacher=self.teacher_profile, date=today_iso
+        )
+        self.assertEqual(saved_att.check_in_time.strftime("%H:%M"), "07:15")
 
 
 

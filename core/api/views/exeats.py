@@ -258,7 +258,11 @@ def _review_api_payload(review):
     }
 
 
-@api_endpoint(["GET", "POST"], roles=EXEAT_ROLES, features=("exeat_gate",))
+@api_endpoint(
+    ["GET", "POST"],
+    roles=(*EXEAT_ROLES, StaffRole.FORM_MASTER),
+    features=("exeat_gate",),
+)
 def exeats(request):
     if request.method == "POST":
         # Creation is restricted to EXEAT_CREATE_ROLES; the list is readable by
@@ -467,7 +471,11 @@ def decide_review_by_id(request, review_id):
     return success(request, _review_api_payload(review))
 
 
-@api_endpoint(["GET"], roles=EXEAT_ROLES, features=("exeat_gate",))
+@api_endpoint(
+    ["GET"],
+    roles=(*EXEAT_ROLES, StaffRole.FORM_MASTER),
+    features=("exeat_gate",),
+)
 def exeat_detail_view(request, exeat_id):
     exeat = _get_exeat(request.api_user, exeat_id)
     return success(request, _detail_payload(exeat))
