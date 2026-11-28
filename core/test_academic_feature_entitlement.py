@@ -101,6 +101,7 @@ class AcademicPermissionsAndWorkspacesTests(SimpleTestCase):
         # Staff with Academic Head role only
         profile_acad = MagicMock()
         profile_acad.role = StaffRole.ACADEMIC_HEAD
+        profile_acad.is_domestic_head = False
         profile_acad.is_academic_head = True
         profile_acad.is_hod = False
         profile_acad.is_form_master = False
@@ -114,6 +115,7 @@ class AcademicPermissionsAndWorkspacesTests(SimpleTestCase):
         # Dual-hat staff: Housemaster who is also a Teacher
         profile_dual = MagicMock()
         profile_dual.role = StaffRole.HOUSEMASTER
+        profile_dual.is_domestic_head = False
         profile_dual.is_academic_head = False
         profile_dual.is_hod = False
         profile_dual.is_form_master = False
@@ -294,3 +296,120 @@ class AcademicViewsEndpointAccessTests(SimpleTestCase):
 
         with self.assertRaises(PermissionDenied):
             form_master_dashboard_view(request)
+
+
+class AcademicApiEntitlementAndParityTests(TestCase):
+    """Verify REST API parity and academic_features entitlement enforcement for ACADEMIC_HEAD & dual-hat staff."""
+
+    def setUp(self):
+        from datetime import date
+
+        from core.api.tests.factories import (
+            create_guardian,
+            create_house,
+            create_school,
+        )
+        from core.models import ClassGroup, Dormitory, Programme, Student
+
+        create_school()
+        self.house = create_house("Nkrumah House")
+        self.dorm = Dormitory.objects.create(
+            house=self.house,
+            name="Nkrumah Block A",
+            gender=Dormitory.GenderBlock.FEMALE,
+            capacity=30,
+        )
+        self.programme = Programme.objects.create(name="General Arts", code="GA")
+        self.cg_a = ClassGroup.objects.create(name="1GA1", programme=self.programme)
+        self.cg_b = ClassGroup.objects.create(name="1GA2", programme=self.programme)
+        self.guardian = create_guardian()
+        self.student = Student.objects.create(
+            admission_no="ACAD-API-001",
+            index_number="IDX-ACAD-001",
+            full_name="Ama Boateng",
+            gender=Student.Gender.FEMALE,
+            date_of_birth=date(2009, 3, 12),
+            residency=Student.ResidencyStatus.BOARDING,
+            programme=self.programme,
+            class_group=self.cg_a,
+            house=self.house,
+            dormitory=self.dorm,
+            guardian=self.guardian,
+            status=Student.EnrollmentStatus.ENROLLED,
+        )
+        self.acad_user = User.objects.create_user(
+            username="acad_api_head",
+            password="Password123!",
+            is_staff=True,
+        )
+        UserProfile.objects.update_or_create(
+            user=self.acad_user,
+            defaults={"role": StaffRole.ACADEMIC_HEAD, "phone_number": "+233240000111"},
+        )
+
+    def test_academic_head_api_reads_and_class_reassignment_respect_feature_entitlement(self):
+        from core.api.tests.factories import auth, login, token_from
+
+        token = token_from(login(self.client, "acad_api_head", "Password123!"))
+
+        # Enabled: school-wide student list, conduct list, search, dashboard, and class_group edit succeed
+        with patch("core.permissions.feature_enabled", return_value=True), patch(
+            "core.forms.feature_enabled", return_value=True
+        ):
+            list_resp = self.client.get("/api/v1/students/", **auth(token))
+            self.assertEqual(list_resp.status_code, 200, list_resp.content)
+            self.assertEqual(len(list_resp.json()["data"]), 1)
+
+            conduct_resp = self.client.get("/api/v1/conduct/", **auth(token))
+            self.assertEqual(conduct_resp.status_code, 200, conduct_resp.content)
+
+            search_resp = self.client.get("/api/v1/search/?q=Ama", **auth(token))
+            self.assertEqual(search_resp.status_code, 200, search_resp.content)
+            self.assertEqual(len(search_resp.json()["data"]["students"]), 1)
+
+            dash_resp = self.client.get("/api/v1/dashboard/", **auth(token))
+            self.assertEqual(dash_resp.status_code, 200, dash_resp.content)
+            self.assertEqual(dash_resp.json()["data"]["students"]["total"], 1)
+
+            edit_resp = self.client.post(
+                f"/api/v1/students/{self.student.pk}/edit/",
+                data={
+                    "admission_no": self.student.admission_no,
+                    "index_number": self.student.index_number,
+                    "full_name": "Ama Boateng",
+                    "gender": self.student.gender,
+                    "residency": self.student.residency,
+                    "programme": str(self.programme.pk),
+                    "class_group": str(self.cg_b.pk),
+                    "house": str(self.house.pk),
+                    "status": self.student.status,
+                },
+                content_type="application/json",
+                **auth(token),
+            )
+            self.assertEqual(edit_resp.status_code, 200, edit_resp.content)
+            self.student.refresh_from_db()
+            self.assertEqual(self.student.class_group_id, self.cg_b.pk)
+
+        # Disabled: pure ACADEMIC_HEAD is blocked with 403 across student read, edit, and conduct APIs
+        def _academic_disabled(key):
+            return False if key == "academic_features" else True
+
+        with patch("core.permissions.feature_enabled", side_effect=_academic_disabled), patch(
+            "core.forms.feature_enabled", side_effect=_academic_disabled
+        ):
+            self.assertEqual(
+                self.client.get("/api/v1/students/", **auth(token)).status_code, 403
+            )
+            self.assertEqual(
+                self.client.get("/api/v1/conduct/", **auth(token)).status_code, 403
+            )
+            self.assertEqual(
+                self.client.post(
+                    f"/api/v1/students/{self.student.pk}/edit/",
+                    data={"class_group": str(self.cg_a.pk)},
+                    content_type="application/json",
+                    **auth(token),
+                ).status_code,
+                403,
+            )

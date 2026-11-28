@@ -185,6 +185,8 @@ from .permissions import (
     can_approve_exeat_check,
     can_log_gate_check,
     ADMIN_ROLES,
+    DOMESTIC_LEADERSHIP_ROLES,
+    SCHOOL_WIDE_BOARDING_ROLES,
     NON_TEACHING_ROLES,
     ROLL_CALL_ROLES,
     GATE_ROLES,
@@ -199,6 +201,7 @@ from .permissions import (
     STUDENT_MANAGEMENT_ROLES,
     STUDENT_REGISTRY_ROLES,
     STUDENT_RECORD_ROLES,
+    allowed_report_student_scopes,
     can_access_report_type,
     filter_queryset_by_house,
     filter_queryset_by_roll_call_dormitory,
@@ -503,11 +506,15 @@ def dashboard_view(request):
             len(valid_ws) > 1 or not profile or profile.role != StaffRole.TEACHER
         ):
             return redirect("core:teaching_hub")
+        if effective_ws == "domestic_head":
+            return redirect("core:domestic_head_dashboard")
         if effective_ws == "gate":
             return redirect("core:gate_dashboard")
         if effective_ws == "medical":
             return redirect("core:sick_bay_visits")
 
+    if profile and profile.role == StaffRole.DOMESTIC_HEAD and not request.user.is_superuser and effective_ws != "teaching":
+        return redirect("core:domestic_head_dashboard")
     if profile and profile.role == StaffRole.GATE_OFFICER:
         return redirect("core:gate_dashboard")
     if profile and profile.role == StaffRole.MEDICAL:
@@ -600,7 +607,7 @@ def dashboard_view(request):
     housemaster = getattr(request.user, "housemaster", None)
     has_dashboard_scope = bool(
         request.user.is_superuser
-        or (profile and profile.has_role(*ADMIN_ROLES))
+        or (profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES))
         or (housemaster and housemaster.house_id)
         or (profile and profile.roll_call_dormitories.exists())
     )
@@ -627,7 +634,7 @@ def dashboard_view(request):
     if (
         profile
         and profile.has_role(StaffRole.HOUSE_TUTOR)
-        and not profile.has_role(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, *ADMIN_ROLES)
+        and not profile.has_role(StaffRole.HOUSEMASTER, *SCHOOL_WIDE_BOARDING_ROLES)
         and not request.user.is_superuser
     ):
         return render(
@@ -638,9 +645,12 @@ def dashboard_view(request):
                 "roll_call_feature_enabled": feature_enabled("roll_call"),
             },
         )
+    return _finish_dashboard_context(request, get_house_scope(request.user), profile)
 
+
+def _boarding_dashboard_context(request, house_scope, profile):
+    """Build shared boarding, exeat register, and conduct summary context."""
     now = timezone.now()
-    house_scope = get_house_scope(request.user)
     active_terms = AcademicTerm.objects.filter(is_current=True).select_related(
         "academic_year"
     )
@@ -826,20 +836,8 @@ def dashboard_view(request):
     else:
         total_matching_exeats = exeats_qs.count()
 
-    sms_enabled = SMSConfiguration.is_enabled()
-    recent_sms_failures = 0
-    if sms_enabled and (request.user.is_superuser or (profile and profile.role in ADMIN_ROLES)):
-        recent_sms_failures = SMSDelivery.objects.filter(
-            status=SMSDelivery.Status.FAILED,
-            created_at__gte=now - timezone.timedelta(hours=24),
-        ).count()
-
-    context = {
-        "sms_enabled": sms_enabled,
-        "recent_sms_failures": recent_sms_failures,
-        # Academic & Terms
+    return {
         "active_terms": active_terms,
-        # 10 Metric Workspace Grid
         "total_boarders": total_boarders,
         "housed_boarders": housed_boarders,
         "day_students_count": day_students_count,
@@ -858,7 +856,6 @@ def dashboard_view(request):
         "town_exeats_count": town_exeats_count,
         "weekend_exeats_count": weekend_exeats_count,
         "active_disciplinary_count": active_disciplinary_count,
-        # Master Register Table
         "recent_exeats": recent_exeats,
         "exeats": recent_exeats,
         "total_matching_exeats": total_matching_exeats,
@@ -874,17 +871,220 @@ def dashboard_view(request):
         "current_time": now,
     }
 
-    # HTMX Partial Rendering for Table Updates
+
+def _finish_dashboard_context(request, house_scope, profile):
+    now = timezone.now()
+    context = _boarding_dashboard_context(request, house_scope, profile)
     if request.htmx and request.GET.get("table_only"):
         return render(request, "core/partials/dashboard_table.html", context)
 
+    is_executive_admin = bool(
+        request.user.is_superuser or (profile and profile.role == StaffRole.ADMIN)
+    )
+    if is_executive_admin:
+        sms_enabled = SMSConfiguration.is_enabled()
+        recent_sms_failures = 0
+        if sms_enabled:
+            recent_sms_failures = SMSDelivery.objects.filter(
+                status=SMSDelivery.Status.FAILED,
+                created_at__gte=now - timezone.timedelta(hours=24),
+            ).count()
+        local_today = timezone.localdate()
+        context.update(
+            {
+                "is_executive_admin": True,
+                "sms_enabled": sms_enabled,
+                "recent_sms_failures": recent_sms_failures,
+                "academic_features_enabled": feature_enabled("academic_features"),
+                "total_programmes_count": Programme.objects.count(),
+                "total_classes_count": ClassGroup.objects.count(),
+                "teaching_staff_count": UserProfile.objects.filter(
+                    Q(
+                        role__in=(
+                            StaffRole.ACADEMIC_HEAD,
+                            StaffRole.HOD,
+                            StaffRole.FORM_MASTER,
+                            StaffRole.TEACHER,
+                        )
+                    )
+                    | Q(is_teacher=True),
+                    user__is_active=True,
+                ).count(),
+                "gate_movements_today_count": ExeatMovement.objects.filter(
+                    Q(actual_departure__date=local_today)
+                    | Q(actual_return__date=local_today)
+                ).count(),
+                "open_sick_bay_count": SickBayVisit.objects.filter(
+                    checked_out_at__isnull=True
+                ).count(),
+                "active_staff_count": UserProfile.objects.filter(user__is_active=True)
+                .exclude(role=StaffRole.UNASSIGNED)
+                .count(),
+            }
+        )
+        return render(request, "core/index.html", context)
+
+    if profile and profile.role == StaffRole.SENIOR_HOUSEMASTER:
+        local_today = timezone.localdate()
+        today_sessions_qs = RollCallSession.objects.filter(date=local_today)
+        context.update(
+            {
+                "is_executive_admin": False,
+                "today_roll_calls_completed": today_sessions_qs.filter(
+                    status=RollCallSession.Status.COMPLETED
+                ).count(),
+                "today_roll_calls_open": today_sessions_qs.filter(
+                    status=RollCallSession.Status.IN_PROGRESS
+                ).count(),
+                "pending_corrections_count": RollCallCorrection.objects.filter(
+                    status=RollCallCorrection.Status.PENDING
+                ).count(),
+                "pending_followups_count": RollCallAbsenceFollowUp.objects.filter(
+                    status=RollCallAbsenceFollowUp.Status.PENDING
+                ).count(),
+                "open_late_return_count": LateReturnIncident.objects.filter(
+                    status__in=(
+                        LateReturnIncident.Status.OPEN,
+                        LateReturnIncident.Status.INVESTIGATING,
+                    )
+                ).count(),
+                "open_dispute_count": DisputeCase.objects.filter(
+                    status__in=(
+                        DisputeCase.Status.OPEN,
+                        DisputeCase.Status.UNDER_REVIEW,
+                    )
+                ).count(),
+                "pending_teacher_reports_count": TeacherIncidentReport.objects.filter(
+                    status=TeacherIncidentReport.Status.PENDING
+                ).count(),
+            }
+        )
+        return render(request, "core/senior_housemaster_dashboard.html", context)
+
+    context.update({"is_executive_admin": False, "sms_enabled": False, "recent_sms_failures": 0})
     return render(request, "core/index.html", context)
+
+
+@never_cache
+@login_required
+@role_required(StaffRole.DOMESTIC_HEAD, *ADMIN_ROLES)
+def domestic_head_dashboard_view(request):
+    """Chief Domestic & Boarding Welfare dashboard for Assistant Headmaster (Domestic)."""
+    profile = get_user_profile(request.user)
+    context = _boarding_dashboard_context(request, house_scope=None, profile=profile)
+    if request.htmx and request.GET.get("table_only"):
+        return render(request, "core/partials/dashboard_table.html", context)
+
+    confirmed_out_q = Q(status=Exeat.Status.APPROVED) & confirmed_out_exeat_filter()
+    now = context["current_time"]
+    houses = list(House.objects.order_by("display_order", "name"))
+    house_students = {
+        row["house_id"]: row
+        for row in active_students()
+        .filter(residency=Student.ResidencyStatus.BOARDING, house__isnull=False)
+        .values("house_id")
+        .annotate(
+            boarders_count=Count("id"),
+            unplaced_count=Count(
+                "id",
+                filter=Q(dormitory__isnull=True)
+                | Q(room__isnull=True)
+                | Q(bed_number__isnull=True),
+            ),
+        )
+    }
+    house_capacities = {
+        row["house_id"]: row["dorm_capacity"] or 0
+        for row in Dormitory.objects.values("house_id").annotate(
+            dorm_capacity=Sum("capacity")
+        )
+    }
+    house_exeats = {
+        row["student__house_id"]: row
+        for row in Exeat.objects.filter(student__house__isnull=False)
+        .values("student__house_id")
+        .annotate(
+            pending_count=Count("id", filter=Q(status=Exeat.Status.PENDING), distinct=True),
+            active_out_count=Count("id", filter=confirmed_out_q, distinct=True),
+            overdue_count=Count(
+                "id",
+                filter=confirmed_out_q & Q(expected_return__lte=now),
+                distinct=True,
+            ),
+        )
+    }
+    house_conduct = {
+        row["student__house_id"]: row["active_conduct_count"]
+        for row in DisciplinaryRecord.objects.filter(
+            corrected_at__isnull=True, student__house__isnull=False
+        )
+        .values("student__house_id")
+        .annotate(active_conduct_count=Count("id"))
+    }
+    house_matrix = []
+    for house in houses:
+        s_stats = house_students.get(house.pk, {})
+        e_stats = house_exeats.get(house.pk, {})
+        boarders_count = s_stats.get("boarders_count", 0)
+        cap = house_capacities.get(house.pk, 0)
+        house_matrix.append(
+            {
+                "house": house,
+                "boarders_count": boarders_count,
+                "unplaced_count": s_stats.get("unplaced_count", 0),
+                "dorm_capacity": cap,
+                "occupancy_pct": round((boarders_count / cap * 100), 1) if cap > 0 else 0,
+                "pending_exeats_count": e_stats.get("pending_count", 0),
+                "active_out_count": e_stats.get("active_out_count", 0),
+                "overdue_count": e_stats.get("overdue_count", 0),
+                "active_conduct_count": house_conduct.get(house.pk, 0),
+                "roster_url": reverse("core:house_roster", args=(house.pk,)),
+            }
+        )
+
+    context.update(
+        {
+            "house_matrix": house_matrix,
+            "active_capacity_exceptions_count": DormitoryCapacityException.objects.filter(
+                cancelled_at__isnull=True,
+                starts_at__lte=now,
+                ends_at__gte=now,
+            ).count(),
+            "pending_exeat_reviews_count": ExeatReview.objects.filter(
+                status=ExeatReview.Status.PENDING
+            ).count(),
+            "open_boarding_sick_bay_count": SickBayVisit.objects.filter(
+                checked_out_at__isnull=True,
+                student__residency=Student.ResidencyStatus.BOARDING,
+            ).count(),
+            "pending_corrections_count": RollCallCorrection.objects.filter(
+                status=RollCallCorrection.Status.PENDING
+            ).count(),
+            "pending_followups_count": RollCallAbsenceFollowUp.objects.filter(
+                status=RollCallAbsenceFollowUp.Status.PENDING
+            ).count(),
+            "open_late_return_count": LateReturnIncident.objects.filter(
+                status__in=(
+                    LateReturnIncident.Status.OPEN,
+                    LateReturnIncident.Status.INVESTIGATING,
+                )
+            ).count(),
+            "open_dispute_count": DisputeCase.objects.filter(
+                status__in=(
+                    DisputeCase.Status.OPEN,
+                    DisputeCase.Status.UNDER_REVIEW,
+                )
+            ).count(),
+        }
+    )
+    return render(request, "core/domestic_head_dashboard.html", context)
 
 
 @login_required
 @role_required(
     StaffRole.TEACHER,
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
 )
 @require_POST
@@ -1317,8 +1517,7 @@ def exeat_approvals_hub_view(request):
 
     hub_profile = get_user_profile(request.user)
     can_update_guardian_decision = request.user.is_superuser or bool(
-        hub_profile
-        and (hub_profile.is_admin or hub_profile.is_senior_housemaster)
+        hub_profile and hub_profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)
     )
     active_filters_count = sum(1 for v in [query, house_id] if v)
 
@@ -1553,7 +1752,7 @@ def house_list_view(request):
 @role_required(*STUDENT_REGISTRY_ROLES)
 def student_registry_view(request):
     _require_academic_head_workspace(
-        request, other_roles=STUDENT_MANAGEMENT_ROLES
+        request, other_roles=SCHOOL_WIDE_BOARDING_ROLES
     )
     profile = get_user_profile(request.user)
     query = request.GET.get("q", "").strip()
@@ -1683,7 +1882,7 @@ def _resolve_house_for_roster(request, house_pk=None):
     """Resolve the House instance for roster/placement views with strict scoping."""
     profile = get_user_profile(request.user)
     is_admin = request.user.is_superuser or bool(
-        profile and profile.role in ADMIN_ROLES
+        profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)
     )
     all_houses = []
     if is_admin:
@@ -1730,8 +1929,7 @@ def _resolve_house_for_roster(request, house_pk=None):
 
 @login_required
 @role_required(
-    StaffRole.ADMIN,
-    StaffRole.SENIOR_HOUSEMASTER,
+    *SCHOOL_WIDE_BOARDING_ROLES,
     StaffRole.HOUSEMASTER,
     StaffRole.HOUSE_TUTOR,
 )
@@ -2012,7 +2210,7 @@ def house_student_roster_view(request, house_pk=None):
             profile
             and (
                 profile.role == StaffRole.HOUSEMASTER
-                or profile.role in ADMIN_ROLES
+                or profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)
             )
         )
     )
@@ -2077,12 +2275,14 @@ def house_student_roster_view(request, house_pk=None):
 
 
 @login_required
-@role_required(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.ADMIN)
+@role_required(*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.HOUSEMASTER)
 @require_http_methods(["GET", "POST"])
 def house_student_assignment_view(request, student_pk):
     """Assign a boarder in the Housemaster's house to a dormitory, room, and bed."""
     profile = get_user_profile(request.user)
-    is_admin = request.user.is_superuser or bool(profile and profile.role in ADMIN_ROLES)
+    is_admin = request.user.is_superuser or bool(
+        profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)
+    )
     if is_admin:
         student = get_object_or_404(
             Student.objects.exclude(
@@ -2295,7 +2495,7 @@ def _parse_nonneg_int(raw_value, default):
 
 
 @login_required
-@role_required(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.ADMIN)
+@role_required(*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.HOUSEMASTER)
 @require_http_methods(["GET", "POST"])
 def house_bulk_room_assignment_view(request, house_pk):
     """Modal/view to assign multiple selected boarders in a house to rooms.
@@ -2560,7 +2760,7 @@ def house_bulk_room_assignment_view(request, house_pk):
 
 
 @login_required
-@role_required(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.ADMIN)
+@role_required(*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.HOUSEMASTER)
 @require_http_methods(["GET", "POST"])
 def house_auto_placement_view(request, house_pk):
     """Modal/view for configuring form-mix quotas and running automatic placement."""
@@ -2727,7 +2927,7 @@ def house_auto_placement_view(request, house_pk):
 
 
 @login_required
-@role_required(StaffRole.HOUSEMASTER, StaffRole.SENIOR_HOUSEMASTER, StaffRole.ADMIN)
+@role_required(*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.HOUSEMASTER)
 @require_http_methods(["GET", "POST"])
 def house_room_bed_allocation_view(request, house_pk, room_pk):
     """Modal/view to allocate beds individually or dually (Upper+Lower bunk) in a room."""
@@ -2862,8 +3062,7 @@ def house_room_bed_allocation_view(request, house_pk, room_pk):
 
 @login_required
 @role_required(
-    StaffRole.ADMIN,
-    StaffRole.SENIOR_HOUSEMASTER,
+    *SCHOOL_WIDE_BOARDING_ROLES,
     StaffRole.HOUSEMASTER,
     StaffRole.HOUSE_TUTOR,
 )
@@ -2994,8 +3193,7 @@ def house_assign_vacant_bed_view(request, house_pk, room_pk, slot_number):
 
 @login_required
 @role_required(
-    StaffRole.ADMIN,
-    StaffRole.SENIOR_HOUSEMASTER,
+    *SCHOOL_WIDE_BOARDING_ROLES,
     StaffRole.HOUSEMASTER,
     StaffRole.HOUSE_TUTOR,
 )
@@ -3150,7 +3348,7 @@ def house_bunk_chart_view(request, house_pk):
 def student_registration_view(request, student_pk=None):
     profile = get_user_profile(request.user)
     _require_academic_head_workspace(
-        request, other_roles=STUDENT_MANAGEMENT_ROLES
+        request, other_roles=SCHOOL_WIDE_BOARDING_ROLES
     )
     if (
         student_pk is None
@@ -3158,7 +3356,7 @@ def student_registration_view(request, student_pk=None):
         and not (profile and profile.has_role(*STUDENT_MANAGEMENT_ROLES))
     ):
         raise PermissionDenied(
-            "Academic Heads may edit existing students but cannot register students."
+            "Only school administrators can register new students; you may update existing student records."
         )
     student = (
         get_object_or_404(
@@ -3303,7 +3501,7 @@ def student_promotion_view(request):
 @require_GET
 def student_registration_options_view(request):
     _require_academic_head_workspace(
-        request, other_roles=STUDENT_MANAGEMENT_ROLES
+        request, other_roles=SCHOOL_WIDE_BOARDING_ROLES
     )
     option_type = request.GET.get("type")
     if option_type == "class_groups":
@@ -3559,7 +3757,8 @@ def student_import_template_view(request):
 @role_required(*STUDENT_RECORD_ROLES)
 def student_record_view(request, student_pk):
     _require_academic_head_workspace(
-        request, other_roles=STUDENT_RECORD_ROLES[:-1]
+        request,
+        other_roles=(*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR),
     )
     profile = get_user_profile(request.user)
     students = Student.all_objects.select_related(
@@ -3662,7 +3861,9 @@ def student_photo_view(request, student_pk):
     _require_academic_head_workspace(
         request,
         other_roles=(
-            *STUDENT_RECORD_ROLES[:-1],
+            *SCHOOL_WIDE_BOARDING_ROLES,
+            StaffRole.HOUSEMASTER,
+            StaffRole.HOUSE_TUTOR,
             StaffRole.GATE_OFFICER,
             StaffRole.TEACHER,
         ),
@@ -4188,7 +4389,7 @@ def conduct_list_view(request):
             or (
                 profile
                 and profile.role
-                in (*ADMIN_ROLES, StaffRole.ACADEMIC_HEAD)
+                in (*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.ACADEMIC_HEAD)
             )
             or (house_scope is not None and profile and profile.role == StaffRole.HOUSEMASTER)
         )
@@ -4208,8 +4409,7 @@ def conduct_list_view(request):
             profile
             and profile.role
             in (
-                StaffRole.ADMIN,
-                StaffRole.SENIOR_HOUSEMASTER,
+                *SCHOOL_WIDE_BOARDING_ROLES,
                 StaffRole.HOUSEMASTER,
             )
         ):
@@ -4231,8 +4431,7 @@ def conduct_list_view(request):
             profile
             and profile.role
             in (
-                StaffRole.ADMIN,
-                StaffRole.SENIOR_HOUSEMASTER,
+                *SCHOOL_WIDE_BOARDING_ROLES,
                 StaffRole.HOUSEMASTER,
                 StaffRole.HOUSE_TUTOR,
             )
@@ -4833,7 +5032,7 @@ def _guardian_consent_permissions(user, exeat):
     """Return ``(can_manage, is_admin_or_senior)`` for guardian consent actions."""
     profile = get_user_profile(user)
     is_admin_or_senior = user.is_superuser or bool(
-        profile and (profile.is_admin or profile.is_senior_housemaster)
+        profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)
     )
     is_house_hm = False
     if profile and profile.role == StaffRole.HOUSEMASTER:
@@ -5509,7 +5708,7 @@ def global_search_view(request):
     query = request.GET.get("q", "").strip()
     profile = get_user_profile(request.user)
     role = profile.role if profile else None
-    is_admin_search = request.user.is_superuser or role in ADMIN_ROLES
+    is_admin_search = request.user.is_superuser or role in SCHOOL_WIDE_BOARDING_ROLES
 
     if len(query) < 2:
         return render(
@@ -5578,10 +5777,10 @@ def global_search_view(request):
         exeats = []
     is_super = request.user.is_superuser
 
-    # 3. Search Houses & Dormitories (Restricted to administration roles)
+    # 3. Search Houses & Dormitories (Restricted to school-wide boarding & admin roles)
     houses = []
     dormitories = []
-    if is_super or role in ADMIN_ROLES:
+    if is_super or role in SCHOOL_WIDE_BOARDING_ROLES:
         house_results = House.objects.filter(name__icontains=query)
         house_results = filter_queryset_by_house(request.user, house_results, "pk")
         houses = list(house_results[:4])
@@ -5709,7 +5908,7 @@ def global_search_view(request):
 
     if (
         is_super
-        or role in ADMIN_ROLES
+        or role in SCHOOL_WIDE_BOARDING_ROLES
         or (house_scope is not None and role in ROLL_CALL_ROLES)
     ):
         system_quick_actions.append(
@@ -5787,6 +5986,8 @@ def global_search_view(request):
                 "keywords": ["reports", "stats", "analytics", "metrics", "graphs"],
             }
         )
+
+    if is_super or role in ADMIN_ROLES:
         system_quick_actions.append(
             {
                 "title": "System Configuration Hub",
@@ -6057,7 +6258,7 @@ def roll_call_sessions_view(request):
         "available_roll_call_dormitories": available_dormitories,
         "can_manage_roll_call_staff": bool(
             profile
-            and profile.role == StaffRole.SENIOR_HOUSEMASTER
+            and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)
         ),
     }
 
@@ -7496,9 +7697,10 @@ def _reports_context(request, paginate=True):
     term = cleaned_data.get("term")
     date_from = cleaned_data.get("date_from")
     date_to = cleaned_data.get("date_to")
-    student_scope = cleaned_data.get("student_scope") or "all"
+    allowed_scopes = allowed_report_student_scopes(request.user)
+    student_scope = cleaned_data.get("student_scope") or allowed_scopes[0]
     if report_type not in REPORTS_WITH_STUDENT_SCOPE:
-        student_scope = "all"
+        student_scope = allowed_scopes[0] if len(allowed_scopes) == 1 else "all"
     if report_filters_valid:
         report = get_detailed_report(
             report_type=report_type,
@@ -7617,6 +7819,7 @@ def _reports_context(request, paginate=True):
 
     return {
         "report_categories": REPORT_CATEGORIES,
+        "total_available_reports": sum(len(cat["reports"]) for cat in REPORT_CATEGORIES),
         "current_category_id": current_category_id,
         "metrics": metrics,
         "user_house_scope": house_scope,
@@ -7633,9 +7836,10 @@ def _reports_context(request, paginate=True):
         "selected_date_to": date_to,
         "selected_term": term,
         "selected_student_scope": student_scope,
-        "student_scope_choices": StudentScopeFilterForm().fields[
+        "student_scope_choices": StudentScopeFilterForm(user=request.user).fields[
             "student_scope"
         ].choices,
+        "is_boarding_only_viewer": allowed_scopes == ("boarding",),
         "report_generated_at": timezone.localtime(),
         "print_query": strip_pagination_params(request),
         "active_tab": "reports",
@@ -7662,7 +7866,7 @@ def report_export_view(request):
         request.user, filter_data.get("report") or "housing"
     ):
         raise PermissionDenied("This report is not available to your staff role.")
-    report_filters = ReportFilterForm(filter_data)
+    report_filters = ReportFilterForm(filter_data, user=request.user)
     if not report_filters.is_valid():
         return HttpResponseBadRequest(
             "Invalid report filters. Return to Reports & Stats and correct the "
@@ -7671,9 +7875,10 @@ def report_export_view(request):
     cleaned_data = report_filters.cleaned_data
     term = cleaned_data.get("term")
     report_type = cleaned_data.get("report") or "housing"
-    student_scope = cleaned_data.get("student_scope") or "all"
+    allowed_scopes = allowed_report_student_scopes(request.user)
+    student_scope = cleaned_data.get("student_scope") or allowed_scopes[0]
     if report_type not in REPORTS_WITH_STUDENT_SCOPE:
-        student_scope = "all"
+        student_scope = allowed_scopes[0] if len(allowed_scopes) == 1 else "all"
     report = get_detailed_report(
         report_type=report_type,
         house_id=house_scope.pk if house_scope is not None else None,
@@ -7827,7 +8032,7 @@ def boarding_kpi_view(request):
     ):
         filter_data["term"] = str(current_term.pk)
 
-    report_filters = ReportFilterForm(filter_data)
+    report_filters = ReportFilterForm(filter_data, user=request.user)
     report_filters_valid = report_filters.is_valid()
     cleaned_data = report_filters.cleaned_data
     term = cleaned_data.get("term") if report_filters_valid else None
@@ -7905,7 +8110,7 @@ def boarding_kpi_export_view(request):
         current_term := AcademicTerm.objects.filter(is_current=True).first()
     ):
         filter_data["term"] = str(current_term.pk)
-    report_filters = ReportFilterForm(filter_data)
+    report_filters = ReportFilterForm(filter_data, user=request.user)
     if not report_filters.is_valid():
         return HttpResponseBadRequest("Invalid KPI report filters.")
 
@@ -7950,10 +8155,11 @@ def boarding_demographics_view(request):
     from core.services.reports import get_boarding_demographics
 
     house_scope = get_house_scope(request.user)
-    student_scope_form = StudentScopeFilterForm(request.GET)
+    student_scope_form = StudentScopeFilterForm(request.GET, user=request.user)
     if not student_scope_form.is_valid():
         return HttpResponseBadRequest("Choose all students, boarding students, or day students.")
-    student_scope = student_scope_form.cleaned_data.get("student_scope") or "all"
+    allowed_scopes = allowed_report_student_scopes(request.user)
+    student_scope = student_scope_form.cleaned_data.get("student_scope") or allowed_scopes[0]
     report = get_boarding_demographics(
         house_id=house_scope.pk if house_scope is not None else None,
         student_scope=student_scope,
@@ -7981,7 +8187,7 @@ def boarding_demographics_view(request):
 
 
 @login_required
-@role_required(*REPORT_ROLES)
+@role_required(*ADMIN_ROLES)
 @tenant_feature_required("advanced_reports")
 def sms_usage_view(request):
     """Show filtered SMS delivery health and the tenant-wide monthly quota."""
@@ -8001,7 +8207,7 @@ def sms_usage_view(request):
     house_scope = get_house_scope(request.user)
     filter_data = request.GET.copy()
     filter_data.pop("print", None)
-    report_filters = ReportFilterForm(filter_data)
+    report_filters = ReportFilterForm(filter_data, user=request.user)
     report_filters_valid = report_filters.is_valid()
     cleaned_data = report_filters.cleaned_data
     if report_filters_valid:
@@ -8080,7 +8286,7 @@ def _get_sms_delivery_for_user(user, delivery_pk):
 
 
 @login_required
-@role_required(*REPORT_ROLES)
+@role_required(*ADMIN_ROLES)
 @tenant_feature_required("advanced_reports")
 def sms_delivery_detail_view(request, delivery_pk):
     """Show the scoped details and failure information for one SMS delivery."""
@@ -8115,7 +8321,7 @@ def _sms_error_text(error):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@role_required(*DOMESTIC_LEADERSHIP_ROLES)
 @tenant_feature_required("sms_dispatch")
 def group_sms_view(request):
     """Compose guardian group messages and review campaign approvals."""
@@ -8167,8 +8373,8 @@ def group_sms_view(request):
                     approve=action == "approve",
                     decision_note=request.POST.get("decision_note", ""),
                 )
-            except ValidationError as error:
-                messages.error(request, " ".join(error.messages))
+            except (ValidationError, PermissionDenied) as error:
+                messages.error(request, _sms_error_text(error))
             else:
                 messages.success(
                     request,
@@ -8768,150 +8974,50 @@ def _save_staff_account(request, data, user=None):
     if phone_changed or profile.whatsapp_opt_in != previous_whatsapp_opt_in:
         profile.whatsapp_consent_updated_at = timezone.now()
         profile.whatsapp_consent_updated_by = request.user
-    profile.role = data["role"]
-    is_teacher_flag = (
-        True
-        if data["role"] == StaffRole.TEACHER
-        else False
-        if data["role"] in NON_TEACHING_ROLES
-        else bool(data.get("is_teacher", False))
+    profile.save(
+        update_fields=[
+            "whatsapp_opt_in",
+            "whatsapp_consent_updated_at",
+            "whatsapp_consent_updated_by",
+            "updated_at",
+        ]
     )
-    profile.is_teacher = is_teacher_flag
-    profile.phone_number = data["phone_number"]
-    update_profile_fields = [
-        "role",
-        "is_teacher",
-        "phone_number",
-        "whatsapp_opt_in",
-        "whatsapp_consent_updated_at",
-        "whatsapp_consent_updated_by",
-        "updated_at",
-    ]
-    if "department" in data:
-        profile.department = (
-            data.get("department")
-            if (is_teacher_flag or data["role"] == StaffRole.HOD)
-            else None
-        )
-        update_profile_fields.append("department")
-    profile.save(update_fields=update_profile_fields)
-    dormitories = list(data.get("roll_call_dormitories") or [])
-    profile.roll_call_dormitories.set(dormitories)
 
-    # House & HouseMaster synchronization for boarding house roles only
-    role = data.get("role")
+    from core.services.staff_account import sync_staff_account_lifecycle
+
+    dormitories = list(data.get("roll_call_dormitories") or [])
     house = data.get("house")
     if not house and dormitories:
         house = dormitories[0].house
-
-    active_house_role = (
-        role
-        if role
-        in {
-            StaffRole.SENIOR_HOUSEMASTER,
-            StaffRole.HOUSEMASTER,
-            StaffRole.HOUSE_TUTOR,
-        }
-        else None
-    )
-
-    if active_house_role and house:
-        hm = HouseMaster.objects.filter(user=user).first()
-        if not hm:
-            hm_with_staff_id = HouseMaster.objects.filter(staff_id=user.username).first()
-            if hm_with_staff_id and (hm_with_staff_id.user is None or hm_with_staff_id.user == user):
-                hm = hm_with_staff_id
-                hm.user = user
-
-        if hm:
-            hm.house = house
-            hm.full_name = f"{user.first_name} {user.last_name}".strip() or user.username
-            hm.phone_number = data.get("phone_number") or "+233000000000"
-            hm.is_senior_housemaster = (active_house_role == StaffRole.SENIOR_HOUSEMASTER)
-            if dormitories:
-                hm.assigned_dormitory = dormitories[0]
-            hm.save()
-        else:
-            staff_id_val = user.username
-            if HouseMaster.objects.filter(staff_id=staff_id_val).exists():
-                staff_id_val = f"{user.username}-{user.pk}"
-            HouseMaster.objects.create(
-                user=user,
-                house=house,
-                full_name=f"{user.first_name} {user.last_name}".strip() or user.username,
-                staff_id=staff_id_val,
-                phone_number=data.get("phone_number") or "+233000000000",
-                is_senior_housemaster=(active_house_role == StaffRole.SENIOR_HOUSEMASTER),
-                assigned_dormitory=dormitories[0] if dormitories else None,
-            )
-    elif active_house_role is None:
-        HouseMaster.objects.filter(user=user).delete()
-
-    # Sync Headed Departments (HOD) & optional Form Master Classes
     duties_submitted = bool(
         hasattr(request, "POST")
         and request.POST.get("academic_duties_submitted") == "1"
     )
-    if role == StaffRole.HOD and ("headed_departments" in data or duties_submitted):
-        headed_depts = list(data.get("headed_departments") or [])
-        if (
-            not headed_depts
-            and data.get("department")
-            and data["department"].head_id in (None, profile.pk)
-        ):
-            headed_depts = [data["department"]]
-        for dept in headed_depts:
-            if dept.head_id != profile.pk:
-                dept.head = profile
-                dept.save(update_fields=["head", "updated_at"])
-        if duties_submitted:
-            Department.objects.filter(head=profile).exclude(
-                pk__in=[d.pk for d in headed_depts]
-            ).update(head=None)
-    elif role in NON_TEACHING_ROLES or (role != StaffRole.HOD and duties_submitted):
-        Department.objects.filter(head=profile).update(head=None)
-
-    from .models import FormMasterAssignment
-    from .services.teaching_learning import assign_or_reassign_form_master
-
-    active_year = (
-        AcademicYear.objects.filter(is_current=True).first()
-        or AcademicYear.objects.order_by("-start_date").first()
+    sync_staff_account_lifecycle(
+        user,
+        profile,
+        role=data["role"],
+        is_teacher=bool(data.get("is_teacher", False)),
+        phone_number=data["phone_number"],
+        department=data.get("department"),
+        department_provided=("department" in data),
+        house=house,
+        house_provided=("house" in data),
+        dormitories=dormitories,
+        dormitories_provided=True,
+        headed_departments=(
+            data.get("headed_departments")
+            if ("headed_departments" in data or duties_submitted)
+            else None
+        ),
+        form_master_classes=(
+            data.get("form_master_classes")
+            if ("form_master_classes" in data or duties_submitted)
+            else None
+        ),
+        duties_submitted=duties_submitted,
+        actor=request.user,
     )
-    if role == StaffRole.FORM_MASTER and ("form_master_classes" in data or duties_submitted):
-        selected_cgs = list(data.get("form_master_classes") or [])
-        for cg in selected_cgs:
-            if active_year:
-                assign_or_reassign_form_master(
-                    academic_year=active_year,
-                    class_group=cg,
-                    teacher=profile,
-                    actor=request.user,
-                    notify=True,
-                )
-            elif cg.form_master_id != profile.pk:
-                cg.form_master = profile
-                cg.save(update_fields=["form_master", "updated_at"])
-        if duties_submitted:
-            if active_year:
-                FormMasterAssignment.objects.filter(
-                    academic_year=active_year,
-                    teacher=profile,
-                    is_active=True,
-                ).exclude(class_group_id__in=[c.pk for c in selected_cgs]).update(
-                    is_active=False
-                )
-            ClassGroup.objects.filter(form_master=profile).exclude(
-                pk__in=[c.pk for c in selected_cgs]
-            ).update(form_master=None)
-    elif role in NON_TEACHING_ROLES:
-        if active_year:
-            FormMasterAssignment.objects.filter(
-                academic_year=active_year,
-                teacher=profile,
-                is_active=True,
-            ).update(is_active=False)
-        ClassGroup.objects.filter(form_master=profile).update(form_master=None)
 
     ConfigurationAuditLog.objects.create(
         actor=request.user,
@@ -8933,7 +9039,7 @@ def _save_staff_account(request, data, user=None):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@role_required(*SCHOOL_WIDE_BOARDING_ROLES)
 @require_http_methods(["GET", "POST"])
 def roll_call_staff_accounts_view(request):
         """Let senior housemasters manage only house staff roll-call assignments."""
@@ -8981,6 +9087,10 @@ def roll_call_staff_accounts_view(request):
                 "phone_number": editing_user.profile.phone_number,
                 "whatsapp_opt_in": editing_user.profile.whatsapp_opt_in,
                 "role": editing_user.profile.role,
+                "is_teacher": editing_user.profile.is_teacher,
+                "department": editing_user.profile.department_id,
+                "headed_departments": editing_user.profile.headed_departments.all(),
+                "form_master_classes": editing_user.profile.managed_classes.all(),
                 "house": assigned_house_id,
                 "roll_call_dormitories": (
                     editing_user.profile.roll_call_dormitories.all()
@@ -9000,6 +9110,8 @@ def roll_call_staff_accounts_view(request):
             request.POST or None,
             initial=initial,
             is_edit=bool(editing_user),
+            editing_user=editing_user,
+            roll_call_only=not is_admin,
         )
         form.fields["house"].queryset = House.objects.order_by("display_order", "name")
         form.fields["roll_call_dormitories"].queryset = dormitory_queryset
@@ -9278,7 +9390,12 @@ def save_configuration_entity_view(request, entity, entity_id=None):
 
     if entity == "staff":
         is_edit = bool(entity_id)
-        form = StaffAccountForm(request.POST, is_edit=is_edit)
+        editing_user = (
+            get_object_or_404(get_user_model(), pk=entity_id) if entity_id else None
+        )
+        form = StaffAccountForm(
+            request.POST, is_edit=is_edit, editing_user=editing_user
+        )
         form.fields["house"].queryset = House.objects.all()
         form.fields["department"].queryset = Department.objects.all()
         form.fields["headed_departments"].queryset = Department.objects.all()
@@ -9293,10 +9410,8 @@ def save_configuration_entity_view(request, entity, entity_id=None):
             return redirect("core:configuration")
 
         data = form.cleaned_data
-        user = None
-        if entity_id:
-            user = get_object_or_404(get_user_model(), pk=entity_id)
-        else:
+        user = editing_user
+        if not entity_id:
             if not data.get("password"):
                 messages.error(request, "Add a starting password for the new staff account.")
                 return redirect("core:configuration")
@@ -9450,6 +9565,12 @@ def set_active_year_view(request, year_id):
             )
             if not year.is_current:
                 set_active_year(year_id)
+                from core.services.teaching_learning import (
+                    sync_current_year_form_masters,
+                )
+
+                year.refresh_from_db()
+                sync_current_year_form_masters(year)
                 ConfigurationAuditLog.objects.create(
                     actor=request.user,
                     event=ConfigurationAuditLog.Event.ACTIVE_YEAR_CHANGED,
@@ -9705,7 +9826,7 @@ def _whatsapp_thread_context(conversation: WhatsAppConversation | None) -> dict:
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@role_required(*DOMESTIC_LEADERSHIP_ROLES)
 def whatsapp_inbox_view(request):
     """Lightweight built-in WhatsApp parent help log and staff reply inbox."""
     from core.services.whatsapp import is_whatsapp_available_for_current_tenant
@@ -9788,7 +9909,7 @@ def whatsapp_inbox_view(request):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@role_required(*DOMESTIC_LEADERSHIP_ROLES)
 @require_POST
 def whatsapp_reply_view(request, pk):
     """Send a manual staff reply to a parent inside Meta's 24-hour service window."""
@@ -9823,7 +9944,7 @@ def whatsapp_reply_view(request, pk):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@role_required(*DOMESTIC_LEADERSHIP_ROLES)
 @require_POST
 def whatsapp_resolve_conversation_view(request, pk):
     """Mark a WhatsApp parent help conversation as resolved or reopen it."""
@@ -10063,7 +10184,7 @@ def exeat_override_view(request, pk):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@role_required(*DOMESTIC_LEADERSHIP_ROLES)
 def exeat_review_queue_view(request):
     """Show pending emergency/medical reviews and recent decisions."""
     pending = (
@@ -10093,7 +10214,7 @@ def exeat_review_queue_view(request):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@role_required(*DOMESTIC_LEADERSHIP_ROLES)
 @require_http_methods(["GET", "POST"])
 def exeat_review_decision_view(request, review_pk):
     """Record the independent post-hoc decision on an emergency/medical review."""
@@ -10128,7 +10249,7 @@ def exeat_review_decision_view(request, review_pk):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@role_required(*ADMIN_ROLES)
 @require_http_methods(["GET", "POST"])
 def gate_duty_assignments_view(request):
     """Manage time-bound gate shifts and temporary cover."""
@@ -10174,7 +10295,7 @@ def gate_duty_assignments_view(request):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@role_required(*ADMIN_ROLES)
 @require_POST
 def gate_duty_cancel_view(request, assignment_pk):
     assignment = get_object_or_404(GateDutyAssignment, pk=assignment_pk)
@@ -10193,7 +10314,7 @@ def gate_duty_cancel_view(request, assignment_pk):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSEMASTER)
+@role_required(*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.HOUSEMASTER)
 def late_return_incidents_view(request):
     """Review late-return incidents and record investigation outcomes."""
     exeat_id = request.GET.get("exeat", "").strip()
@@ -10248,7 +10369,7 @@ def late_return_incidents_view(request):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSEMASTER)
+@role_required(*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.HOUSEMASTER)
 @require_http_methods(["GET", "POST"])
 def late_return_incident_resolve_view(request, incident_pk):
     incident = get_object_or_404(
@@ -10368,8 +10489,7 @@ def roll_call_correction_request_view(request, entry_pk):
 
 @login_required
 @role_required(
-    StaffRole.ADMIN,
-    StaffRole.SENIOR_HOUSEMASTER,
+    *SCHOOL_WIDE_BOARDING_ROLES,
     StaffRole.HOUSEMASTER,
 )
 def roll_call_corrections_view(request):
@@ -10401,8 +10521,7 @@ def roll_call_corrections_view(request):
 
 @login_required
 @role_required(
-    StaffRole.ADMIN,
-    StaffRole.SENIOR_HOUSEMASTER,
+    *SCHOOL_WIDE_BOARDING_ROLES,
     StaffRole.HOUSEMASTER,
 )
 @require_http_methods(["GET", "POST"])
@@ -10415,7 +10534,9 @@ def roll_call_correction_review_view(request, correction_pk):
         "reviewed_by",
     )
     profile = get_user_profile(request.user)
-    if not request.user.is_superuser and not (profile and profile.role in ADMIN_ROLES):
+    if not request.user.is_superuser and not (
+        profile and profile.role in SCHOOL_WIDE_BOARDING_ROLES
+    ):
         house = get_house_scope(request.user)
         if house is not None:
             corrections = corrections.filter(
@@ -10432,7 +10553,14 @@ def roll_call_correction_review_view(request, correction_pk):
     profile = get_user_profile(request.user)
     can_decide = bool(
         request.user.is_superuser
-        or (profile and (profile.is_admin or profile.is_senior_housemaster))
+        or (
+            profile
+            and (
+                profile.is_admin
+                or profile.is_domestic_head
+                or profile.is_senior_housemaster
+            )
+        )
     )
     if request.method == "POST":
         if not can_decide:
@@ -10459,7 +10587,7 @@ def roll_call_correction_review_view(request, correction_pk):
 
 
 @login_required
-@role_required(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+@role_required(*DOMESTIC_LEADERSHIP_ROLES)
 @require_http_methods(["GET", "POST"])
 def dormitory_capacity_exceptions_view(request):
     form = DormitoryCapacityExceptionForm(request.POST or None)
@@ -10934,13 +11062,13 @@ def dispute_detail_view(request, pk):
     profile = get_user_profile(request.user)
     can_decide = bool(
         request.user.is_superuser
-        or (profile and (profile.is_admin or profile.is_senior_housemaster))
+        or (profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES))
     )
     form = DisputeDecisionForm(request.POST or None)
     if request.method == "POST":
         if not can_decide:
             return HttpResponseForbidden(
-                "Only the Headmaster/ADMIN or a Senior Housemaster can decide a dispute."
+                "Only the Headmaster/ADMIN, Assistant Headmaster (Domestic), or a Senior Housemaster can decide a dispute."
             )
         if form.is_valid():
             try:

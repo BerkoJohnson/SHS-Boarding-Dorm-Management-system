@@ -23,6 +23,8 @@ from core.services.whatsapp import (
 from core.services.occupancy import ACTIVE_ENROLLMENT_STATUSES, active_boarders
 from core.permissions import (
     ADMIN_ROLES,
+    DOMESTIC_LEADERSHIP_ROLES,
+    SCHOOL_WIDE_BOARDING_ROLES,
     STUDENT_MANAGEMENT_ROLES,
     STUDENT_RECORD_ROLES,
     ROLL_CALL_ROLES,
@@ -32,6 +34,7 @@ from core.permissions import (
     EXEAT_CREATE_ROLES,
     CONDUCT_ROLES,
     REPORT_ROLES,
+    can_access_report_type,
     can_log_gate_check,
     can_manage_timetable,
     is_academic_head_or_admin,
@@ -235,9 +238,14 @@ def _guest_context(school_configuration: SchoolConfiguration) -> Dict[str, Any]:
         "can_view_exeat_reviews": False,
         "can_view_late_returns": False,
         "can_view_roll_call_corrections": False,
+        "can_manage_roll_call_corrections": False,
         "can_view_disputes": False,
         "can_manage_gate_duty": False,
         "can_manage_capacity_exceptions": False,
+        "can_view_sms_usage": False,
+        "can_view_boarding_kpi": False,
+        "can_view_demographics": False,
+        "is_domestic_head": False,
         "can_manage_timetable": False,
         "is_academic_head_or_admin": False,
         "is_hod_user": False,
@@ -275,7 +283,9 @@ def header_context(request) -> Dict[str, Any]:
     profile = get_user_profile(user)
     role = profile.role if profile else None
     housemaster = getattr(user, 'housemaster', None)
-    is_school_wide = user.is_superuser or bool(profile and profile.has_role(*ADMIN_ROLES))
+    is_school_wide = user.is_superuser or bool(
+        profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)
+    )
     house_scope_id = (
         None if is_school_wide else housemaster.house_id if housemaster else None
     )
@@ -283,13 +293,16 @@ def header_context(request) -> Dict[str, Any]:
     is_super = user.is_superuser
     can_manage_placement = (
         is_school_wide
-        or bool(profile and profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER))
         or (has_house_scope and bool(profile and profile.has_role(StaffRole.HOUSEMASTER)))
     )
     can_view_house_overview = is_super or bool(profile and profile.has_role(*ADMIN_ROLES))
-    can_view_houses = can_view_house_overview or (
-        has_house_scope
-        and bool(profile and profile.has_role(StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR))
+    can_view_houses = (
+        can_view_house_overview
+        or is_school_wide
+        or (
+            has_house_scope
+            and bool(profile and profile.has_role(StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR))
+        )
     )
 
     if is_partial:
@@ -426,7 +439,7 @@ def header_context(request) -> Dict[str, Any]:
                 severity=DisciplinaryRecord.Severity.CRITICAL,
                 corrected_at__isnull=True,
             )
-            if role not in CONDUCT_ROLES and role not in ADMIN_ROLES:
+            if role not in CONDUCT_ROLES and role not in SCHOOL_WIDE_BOARDING_ROLES:
                 critical_records_base = critical_records_base.none()
             elif not is_school_wide:
                 critical_records_base = (
@@ -661,6 +674,8 @@ def header_context(request) -> Dict[str, Any]:
     user_initials = get_user_initials(user)
     if user.is_superuser or role == StaffRole.ADMIN:
         role_display = "System Administrator"
+    elif role == StaffRole.DOMESTIC_HEAD:
+        role_display = "Assistant Headmaster (Domestic)"
     elif role == StaffRole.ACADEMIC_HEAD:
         role_display = "Assistant Headmaster (Academics)"
     elif role == StaffRole.HOD:
@@ -695,10 +710,12 @@ def header_context(request) -> Dict[str, Any]:
     staff_id = housemaster.staff_id if housemaster else getattr(user, 'username', '')
     phone_number = housemaster.phone_number if housemaster else (profile.phone_number if profile else '')
 
-    if is_school_wide:
+    if user.is_superuser or role == StaffRole.ADMIN:
         jurisdiction_scope = "Full Institutional Authority"
+    elif role == StaffRole.DOMESTIC_HEAD:
+        jurisdiction_scope = "Chief Domestic & Boarding Welfare Oversight"
     elif role == StaffRole.SENIOR_HOUSEMASTER:
-        jurisdiction_scope = "School-Wide Boarding Oversight"
+        jurisdiction_scope = "School-Wide House & Dormitory Operations"
     elif role == StaffRole.ACADEMIC_HEAD:
         jurisdiction_scope = "School-Wide Academic Oversight"
     elif role == StaffRole.HOD:
@@ -731,6 +748,7 @@ def header_context(request) -> Dict[str, Any]:
             profile
             and profile.has_role(
                 StaffRole.ADMIN,
+                StaffRole.DOMESTIC_HEAD,
                 StaffRole.SENIOR_HOUSEMASTER,
                 StaffRole.MEDICAL,
                 StaffRole.TEACHER,
@@ -746,13 +764,19 @@ def header_context(request) -> Dict[str, Any]:
     can_send_guardian_sms = (
         False
         if is_partial
-        else ((is_super or role in ADMIN_ROLES) and sms_dispatch_entitled_safe())
+        else (
+            (is_super or role in DOMESTIC_LEADERSHIP_ROLES)
+            and sms_dispatch_entitled_safe()
+        )
     )
     sms_enabled = False if is_partial else sms_dispatch_enabled_safe()
     can_view_whatsapp_inbox = (
         False
         if is_partial
-        else ((is_super or role in ADMIN_ROLES) and whatsapp_available_safe())
+        else (
+            (is_super or role in DOMESTIC_LEADERSHIP_ROLES)
+            and whatsapp_available_safe()
+        )
     )
     whatsapp_enabled = whatsapp_enabled_safe() if can_view_whatsapp_inbox else False
     whatsapp_needs_reply_count = (
@@ -763,8 +787,20 @@ def header_context(request) -> Dict[str, Any]:
     can_manage_students = is_super or bool(profile and profile.has_role(*STUDENT_MANAGEMENT_ROLES))
     can_access_student_registry = can_manage_students or bool(
         profile
-        and profile.has_role(StaffRole.ACADEMIC_HEAD)
-        and is_active_workspace(request, "academic_head")
+        and (
+            (
+                profile.has_role(StaffRole.DOMESTIC_HEAD)
+                and is_active_workspace(request, "domestic_head")
+            )
+            or (
+                profile.has_role(StaffRole.SENIOR_HOUSEMASTER)
+                and is_active_workspace(request, "boarding")
+            )
+            or (
+                profile.has_role(StaffRole.ACADEMIC_HEAD)
+                and is_active_workspace(request, "academic_head")
+            )
+        )
     )
     can_view_student_records = is_super or (
         has_house_scope and bool(profile and profile.has_role(*STUDENT_RECORD_ROLES))
@@ -775,7 +811,7 @@ def header_context(request) -> Dict[str, Any]:
     )
     can_review_teacher_incidents = (
         is_super
-        or bool(profile and profile.has_role(*ADMIN_ROLES))
+        or bool(profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES))
         or bool(
             profile
             and profile.has_role(StaffRole.ACADEMIC_HEAD)
@@ -809,24 +845,30 @@ def header_context(request) -> Dict[str, Any]:
         has_house_scope and bool(profile and profile.has_role(*ROLL_CALL_ROLES))
     )
     can_view_exeat_reviews = is_super or bool(
-        profile and profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+        profile and profile.has_role(*DOMESTIC_LEADERSHIP_ROLES)
     )
     can_view_late_returns = (
         is_super
-        or bool(profile and profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER))
+        or bool(profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES))
         or (has_house_scope and bool(profile and profile.has_role(StaffRole.HOUSEMASTER)))
     )
-    can_view_roll_call_corrections = (
-        is_super
-        or bool(profile and profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER))
-        or (has_house_scope and bool(profile and profile.has_role(StaffRole.HOUSEMASTER)))
-    )
+    can_view_roll_call_corrections = can_view_late_returns
     can_manage_roll_call_corrections = is_super or bool(
-        profile and profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+        profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)
     )
-    can_view_disputes = can_view_roll_call_corrections
-    can_manage_gate_duty = can_view_exeat_reviews
+    can_view_disputes = (
+        is_super
+        or bool(profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES))
+        or (
+            has_house_scope
+            and bool(profile and profile.has_role(StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR))
+        )
+    )
+    can_manage_gate_duty = is_super or bool(profile and profile.has_role(*ADMIN_ROLES))
     can_manage_capacity_exceptions = can_view_exeat_reviews
+    can_view_sms_usage = is_super or bool(profile and profile.has_role(*ADMIN_ROLES))
+    can_view_boarding_kpi = can_access_report_type(user, "boarding_kpi")
+    can_view_demographics = can_access_report_type(user, "demographics")
     academic_features_enabled = feature_enabled("academic_features")
     try:
         can_manage_timetable_flag = can_manage_timetable(user) if academic_features_enabled else False
@@ -890,6 +932,7 @@ def header_context(request) -> Dict[str, Any]:
                 or (housemaster and housemaster.is_senior_housemaster)
             )
         ),
+        "is_domestic_head": bool(profile and profile.is_domestic_head),
         "is_gate_officer": bool(profile and profile.is_gate_officer),
         "can_view_houses": can_view_houses,
         "can_view_house_overview": can_view_house_overview,
@@ -923,6 +966,9 @@ def header_context(request) -> Dict[str, Any]:
         "can_view_disputes": can_view_disputes,
         "can_manage_gate_duty": can_manage_gate_duty,
         "can_manage_capacity_exceptions": can_manage_capacity_exceptions,
+        "can_view_sms_usage": can_view_sms_usage,
+        "can_view_boarding_kpi": can_view_boarding_kpi,
+        "can_view_demographics": can_view_demographics,
         "can_manage_timetable": can_manage_timetable_flag,
         "is_academic_head_or_admin": is_academic_head_or_admin_flag,
         "is_hod_user": is_hod_user_flag,

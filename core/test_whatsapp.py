@@ -605,6 +605,14 @@ class WhatsAppTwoWayHelpAndInboxTests(TestCase):
             user=self.senior_hm,
             defaults={"role": StaffRole.SENIOR_HOUSEMASTER},
         )
+        self.domestic_head = User.objects.create_user(
+            username="wa-inbox-domestic",
+            password="test-password",
+        )
+        UserProfile.objects.update_or_create(
+            user=self.domestic_head,
+            defaults={"role": StaffRole.DOMESTIC_HEAD},
+        )
         self.teacher = User.objects.create_user(
             username="wa-inbox-teacher",
             password="test-password",
@@ -870,17 +878,18 @@ class WhatsAppTwoWayHelpAndInboxTests(TestCase):
             needs_staff_reply=True,
         )
 
-        # Teachers cannot access WhatsApp inbox
-        self.client.force_login(self.teacher)
-        denied = self.client.get(reverse("core:whatsapp_inbox"))
-        self.assertRedirects(
-            denied,
-            reverse("core:dashboard"),
-            fetch_redirect_response=False,
-        )
+        # Teachers and Senior Housemasters cannot access WhatsApp inbox
+        for denied_user in (self.teacher, self.senior_hm):
+            self.client.force_login(denied_user)
+            denied = self.client.get(reverse("core:whatsapp_inbox"))
+            self.assertRedirects(
+                denied,
+                reverse("core:dashboard"),
+                fetch_redirect_response=False,
+            )
 
-        # Senior Housemaster can open inbox and send a reply within 24h
-        self.client.force_login(self.senior_hm)
+        # Assistant Headmaster (Domestic) can open inbox and send a reply within 24h
+        self.client.force_login(self.domestic_head)
         inbox_resp = self.client.get(reverse("core:whatsapp_inbox"))
         self.assertEqual(inbox_resp.status_code, 200)
         self.assertContains(inbox_resp, "Akosua Mensah")

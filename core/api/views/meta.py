@@ -121,11 +121,22 @@ def reference(request):
     years = list(AcademicYear.objects.order_by("-start_date"))
     access = capabilities(request.api_user)
     house_id = access["house_id"]
-    school_wide = access["is_admin"] or access["is_senior_housemaster"]
+    school_wide = (
+        access["is_admin"]
+        or access["is_domestic_head"]
+        or access["is_senior_housemaster"]
+    )
+    is_academic_head = access.get("is_academic_head", False)
     if school_wide:
         houses_queryset = House.objects.all()
         dormitories_queryset = Dormitory.objects.all()
         rooms_queryset = DormitoryRoom.objects.all()
+        staff_queryset = User.objects.filter(is_active=True, profile__isnull=False)
+        student_queryset = Student.objects.all()
+    elif is_academic_head:
+        houses_queryset = House.objects.all()
+        dormitories_queryset = Dormitory.objects.none()
+        rooms_queryset = DormitoryRoom.objects.none()
         staff_queryset = User.objects.filter(is_active=True, profile__isnull=False)
         student_queryset = Student.objects.all()
     elif house_id:

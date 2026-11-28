@@ -222,7 +222,15 @@
                 <td class="px-3 py-2.5">{{ tr.lessons_logged }}</td>
                 <td class="px-3 py-2.5 font-semibold">{% if tr.lesson_attendance_rate is not None %}{{ tr.lesson_attendance_rate }}%{% else %}—{% endif %}</td>
                 <td class="px-3 py-2.5">{{ tr.sba_count }}</td>
-                <td class="px-3 py-2.5 text-right"><span class="inline-flex rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">Read-only</span></td>
+                <td class="px-3 py-2.5 text-right">
+                  <form method="post" class="inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="toggle_assessment_lock">
+                    <input type="hidden" name="class_group_id" value="{{ tr.class_group.pk }}">
+                    <input type="hidden" name="subject_id" value="{{ tr.subject.pk }}">
+                    <button type="submit" class="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-amber-300 dark:hover:bg-slate-700 transition">Lock / Unlock</button>
+                  </form>
+                </td>
               </tr>
               {% empty %}
               <tr><td colspan="8" class="px-3 py-6 text-center text-slate-500">No teacher subject-classgroup allocations yet.</td></tr>

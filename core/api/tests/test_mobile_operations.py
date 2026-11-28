@@ -44,6 +44,7 @@ class MobileOperationsApiTests(TestCase):
         )
         self.admin = create_staff("admin", role=StaffRole.ADMIN)
         create_staff("second-admin", role=StaffRole.ADMIN)
+        create_staff("domestic", role=StaffRole.DOMESTIC_HEAD)
         create_staff("senior", role=StaffRole.SENIOR_HOUSEMASTER, senior=True)
         create_staff("hm", role=StaffRole.HOUSEMASTER, house=self.house)
         SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": True})
@@ -81,10 +82,13 @@ class MobileOperationsApiTests(TestCase):
         self.assertEqual(demographics.status_code, 403, demographics.content)
 
     def test_housemaster_report_api_rejects_staff_hygiene_and_allows_selected_categories(self):
-        denied = self._get("hm", "/api/v1/reports/?report=staff_activity")
-        self.assertEqual(denied.status_code, 403, denied.content)
+        denied_hygiene = self._get("hm", "/api/v1/reports/?report=staff_activity")
+        self.assertEqual(denied_hygiene.status_code, 403, denied_hygiene.content)
 
-        allowed = self._get("hm", "/api/v1/reports/?report=conduct_normalized")
+        denied_normalized = self._get("hm", "/api/v1/reports/?report=conduct_normalized")
+        self.assertEqual(denied_normalized.status_code, 403, denied_normalized.content)
+
+        allowed = self._get("hm", "/api/v1/reports/?report=discipline")
         self.assertEqual(allowed.status_code, 200, allowed.content)
 
     @patch("core.services.reports.get_sms_usage_summary")
@@ -100,15 +104,22 @@ class MobileOperationsApiTests(TestCase):
             "record_count": 1,
         }
 
-        response = self._get(
+        hm_denied = self._get(
             "hm",
+            f"/api/v1/reports/sms-usage/?date_from=2026-11-01"
+            f"&date_to=2026-11-10&term={term.pk}&page_size=1",
+        )
+        self.assertEqual(hm_denied.status_code, 403, hm_denied.content)
+
+        response = self._get(
+            "admin",
             f"/api/v1/reports/sms-usage/?date_from=2026-11-01"
             f"&date_to=2026-11-10&term={term.pk}&page_size=1",
         )
 
         self.assertEqual(response.status_code, 200, response.content)
         get_report.assert_called_once_with(
-            house_id=self.house.pk,
+            house_id=None,
             date_from=date(2026, 11, 1),
             date_to=date(2026, 11, 10),
             term_id=term.pk,
@@ -389,11 +400,13 @@ class MobileOperationsApiTests(TestCase):
 
         preview = self._post("admin", "/api/v1/sms/campaigns/preview/", payload)
         created = self._post("admin", "/api/v1/sms/campaigns/", payload)
-        listing = self._get("senior", "/api/v1/sms/campaigns/")
+        senior_denied = self._get("senior", "/api/v1/sms/campaigns/")
+        listing = self._get("domestic", "/api/v1/sms/campaigns/")
 
         self.assertEqual(preview.status_code, 409)
         self.assertEqual(preview.json()["error"]["code"], "sms_dispatch_disabled")
         self.assertEqual(created.status_code, 409)
+        self.assertEqual(senior_denied.status_code, 403)
         self.assertEqual(listing.status_code, 200, listing.content)
         self.assertFalse(listing.json()["data"]["sms_enabled"])
         self.assertFalse(GroupSMSCampaign.objects.exists())
@@ -404,7 +417,10 @@ class MobileOperationsApiTests(TestCase):
             "message": "Urgent safety notice",
             "reason": "A safety incident requires immediate contact.",
         }
-        sent = self._post("senior", "/api/v1/sms/campaigns/emergency/", payload)
+        senior_denied = self._post("senior", "/api/v1/sms/campaigns/emergency/", payload)
+        self.assertEqual(senior_denied.status_code, 403)
+
+        sent = self._post("domestic", "/api/v1/sms/campaigns/emergency/", payload)
         self.assertEqual(sent.status_code, 201, sent.content)
         campaign = sent.json()["data"]
         self.assertEqual(campaign["status"], GroupSMSCampaign.Status.EMERGENCY_SENT)
@@ -420,7 +436,7 @@ class MobileOperationsApiTests(TestCase):
 
         SMSConfiguration.objects.update_or_create(pk=1, defaults={"enabled": False})
         self_review = self._post(
-            "senior",
+            "domestic",
             f"/api/v1/sms/campaigns/{campaign['id']}/emergency-review/",
             {"outcome": GroupSMSCampaign.ReviewOutcome.UPHELD},
         )
@@ -437,3 +453,45 @@ class MobileOperationsApiTests(TestCase):
             GroupSMSCampaign.ReviewOutcome.UPHELD,
         )
         self.assertEqual(reviewed.json()["data"]["reviewed_by"], "admin")
+
+    def test_classgroup_entity_api_and_staff_role_transition_cleanup(self):
+        from core.models import HouseMaster, Programme
+
+        prog = Programme.objects.create(name="Visual Arts", code="VA")
+        created = self._post(
+            "admin",
+            "/api/v1/configuration/entities/classgroup/",
+            {"form_level": "2", "programme": str(prog.pk), "division": 3},
+        )
+        self.assertEqual(created.status_code, 201, created.content)
+        cg_id = created.json()["data"]["id"]
+        self.assertEqual(created.json()["data"]["name"], "2VA3")
+
+        patched = self.client.patch(
+            f"/api/v1/configuration/entities/classgroup/{cg_id}/",
+            data=json.dumps({"division": 4}),
+            content_type="application/json",
+            **auth(self._token("admin")),
+        )
+        self.assertEqual(patched.status_code, 200, patched.content)
+        self.assertEqual(patched.json()["data"]["name"], "2VA4")
+
+        # Reassigning a Housemaster -> DOMESTIC_HEAD via API removes stale HouseMaster record
+        hm_user = HouseMaster.objects.get(house=self.house).user
+        hm_user.is_staff = True
+        hm_user.save(update_fields=["is_staff"])
+        reassigned = self.client.patch(
+            f"/api/v1/configuration/staff/{hm_user.pk}/",
+            data=json.dumps(
+                {
+                    "first_name": "Unity",
+                    "last_name": "Master",
+                    "role": StaffRole.DOMESTIC_HEAD,
+                }
+            ),
+            content_type="application/json",
+            **auth(self._token("admin")),
+        )
+        self.assertEqual(reassigned.status_code, 200, reassigned.content)
+        self.assertFalse(HouseMaster.objects.filter(user=hm_user).exists())
+        self.assertIsNone(reassigned.json()["data"]["house_id"])

@@ -267,9 +267,6 @@
               <input type="text" name="remarks_{{ row.student.pk }}" value="{{ row.remarks }}" placeholder="Optional note" aria-label="Attendance remarks for {{ row.student.full_name }}" class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 dark:border-slate-700 dark:bg-[#131b2e] dark:text-white">
             </div>
           </div>
-              <input type="text" name="remarks_{{ row.student.pk }}" value="{{ row.remarks }}" placeholder="Optional note" aria-label="Attendance remarks for {{ row.student.full_name }}" class="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 dark:border-slate-700 dark:bg-[#131b2e] dark:text-white">
-            </div>
-          </div>
           {% empty %}
           <div class="rounded-lg border border-dashed border-slate-300 p-6 text-center text-slate-500 dark:border-slate-700">No enrolled students found in this class group.</div>
           {% endfor %}

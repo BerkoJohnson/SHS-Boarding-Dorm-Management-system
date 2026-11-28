@@ -723,6 +723,21 @@ class AdvancedReportsTests(TestCase):
         )
         self.client.force_login(user)
 
+        hm_response = self.client.get(
+            reverse("core:sms_delivery_detail", args=(own_delivery.pk,))
+        )
+        self.assertEqual(hm_response.status_code, 302)
+
+        admin_user = get_user_model().objects.create_user(
+            username="advanced-sms-admin",
+            password="test-password",
+        )
+        UserProfile.objects.update_or_create(
+            user=admin_user,
+            defaults={"role": StaffRole.ADMIN},
+        )
+        self.client.force_login(admin_user)
+
         own_response = self.client.get(
             reverse("core:sms_delivery_detail", args=(own_delivery.pk,))
         )
@@ -732,7 +747,7 @@ class AdvancedReportsTests(TestCase):
 
         self.assertEqual(own_response.status_code, 200)
         self.assertContains(own_response, "Own house provider error")
-        self.assertEqual(other_response.status_code, 404)
+        self.assertEqual(other_response.status_code, 200)
 
     def test_staff_activity_counts_actions_and_unattributed_records_in_scope(self):
         approver_user = get_user_model().objects.create_user(

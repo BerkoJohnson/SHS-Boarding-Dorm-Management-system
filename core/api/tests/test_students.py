@@ -496,6 +496,7 @@ class StudentAccessTests(TestCase):
 
     def test_roster_preview_token_is_bound_to_the_authorized_user(self):
         create_staff("senior", role=StaffRole.SENIOR_HOUSEMASTER)
+        create_staff("other-admin", role=StaffRole.ADMIN)
         roster = (
             "Admission No,Index Number,Full Name,Gender,Programme,Residency\n"
             "ROSTER-004,IDX-ROSTER-004,Bound Student,male,General Science,Day\n"
@@ -513,7 +514,7 @@ class StudentAccessTests(TestCase):
         preview_data = preview.json()["data"]
         self.assertTrue(preview_data["valid"], preview_data["errors"])
         preview_token = preview_data["preview_token"]
-        response = self.client.post(
+        shm_denied = self.client.post(
             "/api/v1/students/import/commit/",
             data={
                 "preview_token": preview_token,
@@ -522,6 +523,17 @@ class StudentAccessTests(TestCase):
                 ),
             },
             **auth(self._token("senior")),
+        )
+        self.assertEqual(shm_denied.status_code, 403)
+        response = self.client.post(
+            "/api/v1/students/import/commit/",
+            data={
+                "preview_token": preview_token,
+                "roster_file": SimpleUploadedFile(
+                    "students.csv", roster, content_type="text/csv"
+                ),
+            },
+            **auth(self._token("other-admin")),
         )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(
@@ -636,6 +648,7 @@ class StudentAccessTests(TestCase):
 
     def test_progression_preview_token_is_bound_to_the_authorized_user(self):
         create_staff("senior", role=StaffRole.SENIOR_HOUSEMASTER)
+        create_staff("other-admin", role=StaffRole.ADMIN)
         target_class = ClassGroup.objects.create(
             name="3A1", programme=self.programme
         )
@@ -650,7 +663,7 @@ class StudentAccessTests(TestCase):
             content_type="application/json",
             **auth(self._token("admin")),
         )
-        response = self.client.post(
+        shm_denied = self.client.post(
             "/api/v1/students/progression/confirm/",
             data=json.dumps(
                 {
@@ -660,6 +673,18 @@ class StudentAccessTests(TestCase):
             ),
             content_type="application/json",
             **auth(self._token("senior")),
+        )
+        self.assertEqual(shm_denied.status_code, 403)
+        response = self.client.post(
+            "/api/v1/students/progression/confirm/",
+            data=json.dumps(
+                {
+                    **payload,
+                    "preview_token": preview.json()["data"]["preview_token"],
+                }
+            ),
+            content_type="application/json",
+            **auth(self._token("other-admin")),
         )
         self.assertEqual(response.status_code, 409)
         self.assertEqual(

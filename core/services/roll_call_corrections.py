@@ -46,7 +46,7 @@ def _requires_evidence(entry, requested_status):
 def _notify_approvers(correction):
     users = (
         UserProfile.objects.filter(
-            role__in=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+            role__in=(StaffRole.ADMIN, StaffRole.DOMESTIC_HEAD, StaffRole.SENIOR_HOUSEMASTER),
             user__is_active=True,
         )
         .exclude(user_id=correction.requested_by_id)
@@ -179,9 +179,16 @@ def review_roll_call_correction(correction, *, reviewer, approve, review_note=""
             code="correction_decided",
         )
     profile = get_user_profile(reviewer)
-    if profile is None or not (profile.is_admin or profile.is_senior_housemaster):
+    if not getattr(reviewer, "is_superuser", False) and (
+        profile is None
+        or not (
+            profile.is_admin
+            or profile.is_domestic_head
+            or profile.is_senior_housemaster
+        )
+    ):
         raise RollCallCorrectionError(
-            "Only an administrator or Senior Housemaster can decide corrections.",
+            "Only an administrator, Assistant Headmaster (Domestic), or Senior Housemaster can decide corrections.",
             code="approval_forbidden",
         )
     if locked.requested_by_id == reviewer.pk:

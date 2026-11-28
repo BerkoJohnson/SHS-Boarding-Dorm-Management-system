@@ -36,10 +36,12 @@ from core.models import (
     Student,
 )
 from core.permissions import (
-    CONDUCT_ROLES,
+    CONDUCT_MANAGEMENT_ROLES,
     DISPUTE_ROLES,
+    SCHOOL_WIDE_BOARDING_ROLES,
     filter_exeats_for_user,
     filter_queryset_by_house,
+    get_academic_school_wide_roles,
 )
 from core.services.disputes import decide_dispute, open_dispute
 from core.services.occupancy import ACTIVE_ENROLLMENT_STATUSES
@@ -103,6 +105,7 @@ def _conduct_queryset(user):
             "corrected_by",
         ),
         "student__house_id",
+        school_wide_roles=get_academic_school_wide_roles(),
     )
 
 
@@ -119,7 +122,7 @@ def _filter_uuid(request, parameter):
         ) from error
 
 
-@api_endpoint(["GET", "POST"], roles=CONDUCT_ROLES)
+@api_endpoint(["GET", "POST"], roles=CONDUCT_MANAGEMENT_ROLES)
 @idempotent
 def conduct_records(request):
     if request.method == "POST":
@@ -181,6 +184,7 @@ def _create_conduct_record(request):
         request.api_user,
         Student.objects.exclude(status=Student.EnrollmentStatus.COMPLETED),
         "house_id",
+        school_wide_roles=get_academic_school_wide_roles(),
     )
     if not form.is_valid():
         raise APIError(
@@ -224,7 +228,7 @@ def _create_conduct_record(request):
     return success(request, _conduct_payload(request, record), status=201)
 
 
-@api_endpoint(["GET"], roles=CONDUCT_ROLES)
+@api_endpoint(["GET"], roles=CONDUCT_MANAGEMENT_ROLES)
 def conduct_detail(request, record_id):
     record = _conduct_queryset(request.api_user).filter(pk=record_id).first()
     if record is None:
@@ -386,7 +390,7 @@ def dispute_detail(request, dispute_id):
     return success(request, _dispute_payload(request, dispute))
 
 
-@api_endpoint(["POST"], roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER))
+@api_endpoint(["POST"], roles=SCHOOL_WIDE_BOARDING_ROLES)
 @idempotent
 def dispute_decision(request, dispute_id):
     dispute = _dispute_queryset(request.api_user).filter(pk=dispute_id).first()

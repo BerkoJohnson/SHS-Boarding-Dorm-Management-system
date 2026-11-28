@@ -11,7 +11,12 @@ from django.db import transaction
 from django.utils import timezone
 
 from core.models import AuditEvent, ScheduledReportEmail, StaffRole, get_user_profile
-from core.permissions import REPORT_ROLES, can_access_report_type, get_house_scope
+from core.permissions import (
+    REPORT_ROLES,
+    allowed_report_student_scopes,
+    can_access_report_type,
+    get_house_scope,
+)
 from core.services.report_export import export_report_response
 from core.services.reports import get_detailed_report
 from tenancy.entitlements import feature_enabled
@@ -67,11 +72,15 @@ def _deliver_report(subscription):
     house = get_house_scope(user)
     today = timezone.localdate()
     date_from, date_to = _report_period(subscription, today)
+    default_scope = (
+        "all" if "all" in allowed_report_student_scopes(user) else "boarding"
+    )
     report = get_detailed_report(
         subscription.report_type,
         house_id=house.pk if house else None,
         date_from=date_from,
         date_to=date_to,
+        student_scope=default_scope,
     )
     export = export_report_response(
         report,

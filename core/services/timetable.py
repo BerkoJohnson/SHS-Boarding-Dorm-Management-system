@@ -2859,6 +2859,8 @@ class GeneticTimetableGeneratorV2:
             self._period_by_id = {str(p.pk): p for p in self.periods}
             self._lesson_periods_by_day = self._group_lesson_periods_by_day()
             self._double_period_pairs_by_day = self._build_double_period_cache()
+            self.reserved_by_class = self._load_reserved_periods_by_class()
+            self.teacher_preferred_periods = self._load_advisory_teacher_preferences()
 
         population: List[Chromosome] = []
         for idx in range(self.population_size):
@@ -3253,4 +3255,189 @@ def build_teacher_timetable_matrix(
         "teacher": teacher,
         "timeslots": timeslots,
         "rows": rows,
+    }
+
+
+def update_timetable_slot(
+    timetable: Optional[TimeTable],
+    class_group: ClassGroup,
+    period: Optional[Period],
+    *,
+    clear: bool = False,
+    subject: Optional[Subject] = None,
+    teacher: Optional[UserProfile] = None,
+) -> Dict[str, str]:
+    """
+    Validate and apply a manual slot assignment or clear operation on a classroom timetable.
+
+    Enforces:
+    - Rejects `ARCHIVED` and in-flight `GENERATING` timetables.
+    - Restricts edits strictly to `TimeSlot.SlotType.LESSON` periods (never `BREAK` or `PREP`).
+    - Protects `ReservedPeriod` cells (Worship, Assembly, PLC) from accidental overwrite/deletion.
+    - Validates `teacher` against `get_teaching_eligible_profiles_queryset()` and `subject`
+      against `class_group.programme` when programme restrictions are configured.
+    - Allows teacher co-scheduling across classes only when an active `joint_group` links them.
+    - Detaches `block_id` on double-period partner cells so clearing/replacing one half never
+      leaves an orphaned half-double block.
+    """
+    if not timetable:
+        return {
+            "level": "error",
+            "message": "No active timetable found for the selected academic year.",
+        }
+    if timetable.status == TimeTable.Status.ARCHIVED:
+        return {
+            "level": "error",
+            "message": "Archived timetables are read-only and cannot be modified.",
+        }
+    if timetable.status == TimeTable.Status.GENERATING:
+        return {
+            "level": "error",
+            "message": "Timetable generation is currently in progress. Wait for it to finish before editing slots.",
+        }
+    if not period or period.timetable_id != timetable.pk:
+        return {
+            "level": "error",
+            "message": "Please select a valid timetable period.",
+        }
+    if period.timeslot.type != TimeSlot.SlotType.LESSON:
+        return {
+            "level": "error",
+            "message": f"Lessons cannot be placed or cleared on {period.timeslot.get_type_display()} slots.",
+        }
+
+    matching_reserved = [
+        rp
+        for rp in ReservedPeriod.objects.filter(
+            timetable=timetable,
+            day=period.day,
+            timeslot_id=period.timeslot_id,
+        )
+        if rp.matches_class_group(class_group)
+    ]
+    if matching_reserved:
+        rp_name = matching_reserved[0].name
+        return {
+            "level": "error",
+            "message": (
+                f"{period.get_day_display()} {period.timeslot.label} is reserved for '{rp_name}'. "
+                "Update Bell Schedule & Reserved Periods to change reserved events."
+            ),
+        }
+
+    def _clear_existing_cell_entries() -> None:
+        existing_entries = list(
+            Schedule.objects.select_for_update().filter(
+                timetable=timetable,
+                class_group=class_group,
+                period=period,
+            )
+        )
+        block_ids = {entry.block_id for entry in existing_entries if entry.block_id}
+        if block_ids:
+            Schedule.objects.filter(
+                timetable=timetable,
+                class_group=class_group,
+                block_id__in=block_ids,
+            ).exclude(period=period).update(block_id="")
+        if existing_entries:
+            Schedule.objects.filter(
+                pk__in=[entry.pk for entry in existing_entries]
+            ).delete()
+
+    if clear:
+        with transaction.atomic():
+            _clear_existing_cell_entries()
+        return {
+            "level": "success",
+            "message": f"Cleared {period.get_day_display()} {period.timeslot.label}.",
+        }
+
+    if not subject:
+        return {
+            "level": "error",
+            "message": "Please select a subject to assign, or click Clear.",
+        }
+
+    if (
+        class_group.programme_id
+        and subject.programmes.exists()
+        and not subject.programmes.filter(pk=class_group.programme_id).exists()
+    ):
+        return {
+            "level": "error",
+            "message": (
+                f"Subject '{subject.display_label}' is not offered under "
+                f"{class_group.programme.name}."
+            ),
+        }
+
+    joint_tag = ""
+    if teacher is not None:
+        from core.permissions import get_teaching_eligible_profiles_queryset
+
+        if not get_teaching_eligible_profiles_queryset().filter(pk=teacher.pk).exists():
+            return {
+                "level": "error",
+                "message": "Selected staff member is not an active classroom teacher.",
+            }
+        own_tc = TeacherClassification.objects.filter(
+            academic_year=timetable.academic_year,
+            class_group=class_group,
+            subject=subject,
+            teacher=teacher,
+        ).first()
+        joint_tag = (own_tc.joint_group or "").strip() if own_tc else ""
+
+        other_schedules = list(
+            Schedule.objects.filter(
+                timetable=timetable,
+                period=period,
+                teacher=teacher,
+            )
+            .exclude(class_group=class_group)
+            .select_related("class_group", "subject")
+        )
+        if other_schedules:
+            allowed_joint = False
+            if joint_tag:
+                partner_class_ids = {s.class_group_id for s in other_schedules}
+                same_subject = all(s.subject_id == subject.pk for s in other_schedules)
+                matching_partner_count = TeacherClassification.objects.filter(
+                    academic_year=timetable.academic_year,
+                    class_group_id__in=partner_class_ids,
+                    subject=subject,
+                    teacher=teacher,
+                    joint_group=joint_tag,
+                ).count()
+                allowed_joint = same_subject and matching_partner_count == len(
+                    partner_class_ids
+                )
+            if not allowed_joint:
+                conflict_cls = other_schedules[0]
+                return {
+                    "level": "error",
+                    "message": (
+                        f"Teacher clash: {teacher} is already teaching "
+                        f"{conflict_cls.class_group.name} in that period."
+                    ),
+                }
+
+    with transaction.atomic():
+        _clear_existing_cell_entries()
+        Schedule.objects.create(
+            timetable=timetable,
+            class_group=class_group,
+            period=period,
+            subject=subject,
+            teacher=teacher,
+            joint_group=joint_tag,
+        )
+
+    return {
+        "level": "success",
+        "message": (
+            f"Assigned {subject.display_label} to {class_group.name} "
+            f"({period.get_day_display()} {period.timeslot.label})."
+        ),
     }

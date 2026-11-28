@@ -10,15 +10,18 @@ from django.utils import timezone
 from core.models import APIAccessToken, StaffRole, get_user_profile
 from core.permissions import (
     ADMIN_ROLES,
-    CONDUCT_ROLES,
+    CONDUCT_MANAGEMENT_ROLES,
     EXEAT_APPROVAL_ROLES,
     EXEAT_CREATE_ROLES,
     EXEAT_ROLES,
     GATE_ROLES,
     REPORT_ROLES,
     ROLL_CALL_ROLES,
+    SCHOOL_WIDE_BOARDING_ROLES,
     STUDENT_MANAGEMENT_ROLES,
     STUDENT_RECORD_ROLES,
+    STUDENT_REGISTRY_ROLES,
+    has_entitled_role,
 )
 
 FEATURE_KEYS = (
@@ -68,12 +71,7 @@ def authenticate_bearer(request):
 
 
 def user_has_any_role(user, roles):
-    if not user or not user.is_authenticated:
-        return False
-    if user.is_superuser:
-        return True
-    profile = get_user_profile(user)
-    return bool(profile and profile.role in roles)
+    return has_entitled_role(user, *roles)
 
 
 def role_value(user):
@@ -99,25 +97,29 @@ def capabilities(user):
     return {
         "role": role,
         "is_admin": is_admin,
+        "is_domestic_head": bool(profile and profile.is_domestic_head),
+        "is_academic_head": has_entitled_role(user, StaffRole.ACADEMIC_HEAD),
         "is_senior_housemaster": bool(profile and profile.is_senior_housemaster),
         "is_housemaster": bool(profile and profile.is_housemaster),
+        "is_teacher": has_entitled_role(user, StaffRole.TEACHER),
         "is_gate_officer": bool(profile and profile.is_gate_officer),
         "is_medical": bool(profile and profile.is_medical),
         "house_id": str(house.pk) if house else None,
         "house_name": house.name if house else None,
-        "students_view": is_admin or role in STUDENT_RECORD_ROLES,
-        "students_manage": is_admin or role in STUDENT_MANAGEMENT_ROLES,
-        "exeats_view": is_admin or role in EXEAT_ROLES,
-        "exeats_create": is_admin or role in EXEAT_CREATE_ROLES,
-        "exeats_approve": is_admin or role in EXEAT_APPROVAL_ROLES,
-        "gate_operate": is_admin or role in GATE_ROLES,
-        "roll_call": is_admin or role in ROLL_CALL_ROLES,
-        "conduct": is_admin or role in CONDUCT_ROLES,
-        "reports": is_admin or role in REPORT_ROLES,
+        "students_view": is_admin or has_entitled_role(user, *STUDENT_RECORD_ROLES),
+        "students_edit": is_admin or has_entitled_role(user, *STUDENT_REGISTRY_ROLES),
+        "students_manage": is_admin or has_entitled_role(user, *STUDENT_MANAGEMENT_ROLES),
+        "exeats_view": is_admin or has_entitled_role(user, *EXEAT_ROLES, StaffRole.FORM_MASTER),
+        "exeats_create": is_admin or has_entitled_role(user, *EXEAT_CREATE_ROLES),
+        "exeats_approve": is_admin or has_entitled_role(user, *EXEAT_APPROVAL_ROLES),
+        "gate_operate": is_admin or has_entitled_role(user, *GATE_ROLES),
+        "roll_call": is_admin or has_entitled_role(user, *ROLL_CALL_ROLES),
+        "conduct": is_admin or has_entitled_role(user, *CONDUCT_MANAGEMENT_ROLES),
+        "reports": is_admin or has_entitled_role(user, *REPORT_ROLES),
         "configuration": is_admin,
         "roll_call_dormitory_ids": (
             None
-            if user.is_superuser or role in ADMIN_ROLES
+            if user.is_superuser or has_entitled_role(user, *SCHOOL_WIDE_BOARDING_ROLES)
             else (
                 [
                     str(dormitory_id)

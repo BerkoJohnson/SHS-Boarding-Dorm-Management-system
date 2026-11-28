@@ -304,6 +304,12 @@ def execute_academic_year_rollover(
             locked_current.save(
                 update_fields=["students_phased_out_at", "updated_at"]
             )
+            if locked_next.is_current:
+                from core.services.teaching_learning import (
+                    sync_current_year_form_masters,
+                )
+
+                sync_current_year_form_masters(locked_next)
         else:
             transaction.set_rollback(True)
 

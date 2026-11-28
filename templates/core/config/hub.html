@@ -341,7 +341,7 @@
                   <span class="rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-700">FM: {{ mc.name }}</span>
                 {% endfor %}
                 <span class="rounded-full bg-sky-50 px-2 py-0.5 text-xs text-sky-700">
-                  {% if staff.profile.is_admin or staff.profile.is_senior_housemaster %}All dormitories{% else %}{% for dormitory in staff.profile.roll_call_dormitories.all %}{% if not forloop.first %}, {% endif %}{{ dormitory.name }}{% empty %}No dormitory assigned{% endfor %}{% endif %}
+                  {% if staff.profile.is_admin or staff.profile.is_domestic_head or staff.profile.is_senior_housemaster %}All dormitories{% else %}{% for dormitory in staff.profile.roll_call_dormitories.all %}{% if not forloop.first %}, {% endif %}{{ dormitory.name }}{% empty %}No dormitory assigned{% endfor %}{% endif %}
                 </span>
                 <form method="post" action="{% url 'core:send_staff_password_reset' staff.pk %}" class="inline-block" onsubmit="return confirm('Send a secure password reset email to {{ staff.email|default:staff.username }}?');">
                   {% csrf_token %}
@@ -393,12 +393,13 @@
           </div>
           <div class="grid grid-cols-1 gap-2 p-4 text-xs text-slate-600">
             <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Unassigned</strong><br>No primary school role has been assigned.</div>
-            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">System Administrator</strong><br>Manages school settings and staff access.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">System Administrator</strong><br>Manages school settings, student registration, and full operational oversight.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Assistant Headmaster (Domestic)</strong><br>Chief of boarding, domestic welfare, capacity exceptions, override reviews, and guardian outreach.</div>
             <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Assistant Headmaster (Academics)</strong><br>Oversees academic programmes, timetable generation, and Form Master assignments.</div>
             <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Head of Department</strong><br>Leads an academic department and allocates subjects to teachers.</div>
             <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Form Master</strong><br>Marks daily class attendance and manages class conduct (classes assigned now or later).</div>
             <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Teacher</strong><br>Teaches assigned classes, marks lesson attendance, and records SBA/exam scores.</div>
-            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Senior Housemaster</strong><br>Oversees house leaders and escalated boarding matters.</div>
+            <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Senior Housemaster</strong><br>Directs daily dormitory roll calls, bed placements, exeats, and house teams.</div>
             <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Housemaster / Housemistress</strong><br>Looks after a house and its students.</div>
             <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">House Tutor</strong><br>Supports students assigned to a house or dormitory.</div>
             <div class="rounded-lg border border-slate-200 px-3 py-2"><strong class="text-slate-800">Security / Gate Officer</strong><br>Records and monitors student entry and departure.</div>

@@ -34,6 +34,9 @@ class GateDutyAndLateReturnApiTests(TestCase):
         self.student_a = create_student("OPS-A-001", house=self.house_a)
         self.student_b = create_student("OPS-B-001", house=self.house_b)
         self.admin = create_staff("admin", role=StaffRole.ADMIN)
+        self.domestic = create_staff(
+            "domestic", role=StaffRole.DOMESTIC_HEAD
+        )
         self.senior = create_staff(
             "senior", role=StaffRole.SENIOR_HOUSEMASTER
         )
@@ -92,7 +95,7 @@ class GateDutyAndLateReturnApiTests(TestCase):
     def test_admin_can_create_gate_duty_and_audit_approver(self):
         starts_at = timezone.now() + timedelta(minutes=5)
         ends_at = starts_at + timedelta(hours=4)
-        token = self._token("senior")
+        token = self._token("admin")
         payload = {
             "user": str(self.gate_officer.pk),
             "gate_name": "North Gate",
@@ -111,14 +114,14 @@ class GateDutyAndLateReturnApiTests(TestCase):
 
         self.assertEqual(response.status_code, 201, response.content)
         assignment = GateDutyAssignment.objects.get()
-        self.assertEqual(assignment.approved_by, self.senior)
+        self.assertEqual(assignment.approved_by, self.admin)
         self.assertEqual(assignment.user, self.gate_officer)
         self.assertEqual(response.json()["data"]["gate_name"], "North Gate")
         event = AuditEvent.objects.get(
             action=AuditEvent.Action.GATE_DUTY_CHANGED,
             target_id=str(assignment.pk),
         )
-        self.assertEqual(event.actor, self.senior)
+        self.assertEqual(event.actor, self.admin)
 
         replay = self.client.post(
             "/api/v1/gate/duty-assignments/",
@@ -155,17 +158,18 @@ class GateDutyAndLateReturnApiTests(TestCase):
         self.assertEqual(GateDutyAssignment.objects.count(), 1)
 
     def test_only_admin_and_senior_can_manage_gate_duty(self):
-        response = self._post(
-            "gate-officer",
-            "/api/v1/gate/duty-assignments/",
-            {},
-        )
-        self.assertEqual(response.status_code, 403)
-        listing = self.client.get(
-            "/api/v1/gate/duty-assignments/",
-            **auth(self._token("gate-officer")),
-        )
-        self.assertEqual(listing.status_code, 403)
+        for role_username in ("gate-officer", "senior"):
+            response = self._post(
+                role_username,
+                "/api/v1/gate/duty-assignments/",
+                {},
+            )
+            self.assertEqual(response.status_code, 403)
+            listing = self.client.get(
+                "/api/v1/gate/duty-assignments/",
+                **auth(self._token(role_username)),
+            )
+            self.assertEqual(listing.status_code, 403)
 
     def test_gate_duty_cancel_is_audited_and_idempotent(self):
         assignment = GateDutyAssignment.objects.create(
@@ -215,7 +219,7 @@ class GateDutyAndLateReturnApiTests(TestCase):
             "additional_capacity": 2,
             "reason": "Temporary overflow while a room is repaired.",
         }
-        token = self._token("senior")
+        token = self._token("domestic")
         response = self.client.post(
             "/api/v1/operations/capacity-exceptions/",
             data=json.dumps(payload),
@@ -226,7 +230,7 @@ class GateDutyAndLateReturnApiTests(TestCase):
 
         self.assertEqual(response.status_code, 201, response.content)
         exception = DormitoryCapacityException.objects.get()
-        self.assertEqual(exception.approved_by, self.senior)
+        self.assertEqual(exception.approved_by, self.domestic)
         self.assertEqual(exception.dormitory_id, self.student_a.dormitory_id)
         self.assertTrue(response.json()["data"]["is_active"])
         self.assertTrue(
@@ -251,7 +255,7 @@ class GateDutyAndLateReturnApiTests(TestCase):
         now = timezone.now()
         active = DormitoryCapacityException.objects.create(
             dormitory=self.student_a.dormitory,
-            approved_by=self.senior,
+            approved_by=self.domestic,
             reason="Active temporary capacity.",
             starts_at=now - timedelta(minutes=5),
             ends_at=now + timedelta(hours=2),
@@ -259,7 +263,7 @@ class GateDutyAndLateReturnApiTests(TestCase):
         )
         upcoming = DormitoryCapacityException.objects.create(
             dormitory=self.student_b.dormitory,
-            approved_by=self.senior,
+            approved_by=self.domestic,
             reason="Upcoming temporary capacity.",
             starts_at=now + timedelta(days=1),
             ends_at=now + timedelta(days=2),
@@ -289,7 +293,7 @@ class GateDutyAndLateReturnApiTests(TestCase):
         starts_at = timezone.now() + timedelta(days=1)
         first = DormitoryCapacityException.objects.create(
             dormitory=self.student_a.dormitory,
-            approved_by=self.senior,
+            approved_by=self.domestic,
             reason="Scheduled repair.",
             starts_at=starts_at,
             ends_at=starts_at + timedelta(days=2),
@@ -330,17 +334,23 @@ class GateDutyAndLateReturnApiTests(TestCase):
         )
 
     def test_capacity_exceptions_are_admin_and_senior_only(self):
-        response = self._post(
-            "hm-a",
+        for role_username in ("hm-a", "senior"):
+            response = self._post(
+                role_username,
+                "/api/v1/operations/capacity-exceptions/",
+                {},
+            )
+            self.assertEqual(response.status_code, 403)
+            listing = self.client.get(
+                "/api/v1/operations/capacity-exceptions/",
+                **auth(self._token(role_username)),
+            )
+            self.assertEqual(listing.status_code, 403)
+        domestic_listing = self.client.get(
             "/api/v1/operations/capacity-exceptions/",
-            {},
+            **auth(self._token("domestic")),
         )
-        self.assertEqual(response.status_code, 403)
-        listing = self.client.get(
-            "/api/v1/operations/capacity-exceptions/",
-            **auth(self._token("hm-a")),
-        )
-        self.assertEqual(listing.status_code, 403)
+        self.assertEqual(domestic_listing.status_code, 200)
 
     def test_late_return_list_is_house_scoped_and_status_filterable(self):
         response = self.client.get(

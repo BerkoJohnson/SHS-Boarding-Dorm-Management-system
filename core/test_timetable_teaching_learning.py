@@ -3282,6 +3282,332 @@ class TimetableAndTeachingViewsTests(TestCase):
             fetch_redirect_response=False,
         )
 
+    def test_zero_weight_assessment_math_mark_clearing_and_leadership_only_locking(self):
+        from core.models import Assessment, ClassWork, ClassWorkMark, Examination, ExamMark
+        from core.services.teaching_learning import (
+            create_classwork_exercise,
+            recalculate_total_assessments,
+            record_classwork_marks,
+            record_exam_marks,
+            set_assessment_lock_state,
+        )
+
+        assign_teacher_to_subject_class(
+            academic_year=self.academic_year,
+            teacher=self.teacher_profile,
+            subject=self.subject,
+            class_group=self.cg_2as,
+            assigned_by=self.hod_user,
+        )
+
+        # 1. Invalid ClassWork max_score=0 raises ValidationError via full_clean()
+        assessment = Assessment.objects.create(
+            academic_year=self.academic_year,
+            academic_term=self.term,
+            class_group=self.cg_2as,
+            subject=self.subject,
+            teacher=self.teacher_profile,
+            classwork_percentage=Decimal("0.00"),
+            exam_percentage=Decimal("100.00"),
+        )
+        with self.assertRaises(ValidationError):
+            ClassWork.objects.create(
+                assessment=assessment, title="Invalid Zero Max", max_score=Decimal("0.00")
+            )
+
+        cw = create_classwork_exercise(
+            assessment,
+            title="Quiz 1",
+            max_score=Decimal("20.00"),
+            date_conducted=date(2026, 10, 5),
+        )
+        exam = Examination.objects.create(
+            assessment=assessment, title="End Term Exam", max_score=Decimal("100.00")
+        )
+        record_classwork_marks(cw, {self.student.pk: Decimal("20.00")}, recalculate=False)
+        record_exam_marks(exam, {self.student.pk: Decimal("80.00")}, recalculate=False)
+
+        # 0% SBA / 100% Exam must yield 80.00% (never 110.00% / 130.00%)
+        totals = recalculate_total_assessments(assessment)
+        self.assertEqual(totals[0].total_score, Decimal("80.00"))
+
+        # 100% SBA / 0% Exam must yield 100.00% (never 156.00% / 170.00%)
+        assessment.classwork_percentage = Decimal("100.00")
+        assessment.exam_percentage = Decimal("0.00")
+        assessment.save()
+        totals = recalculate_total_assessments(assessment)
+        self.assertEqual(totals[0].total_score, Decimal("100.00"))
+
+        # 2. Subject Teacher CANNOT lock gradebook; HOD & Academic Head CAN lock/unlock
+        with self.assertRaises(PermissionDenied):
+            set_assessment_lock_state(assessment, locked=True, actor=self.teacher_user)
+
+        self.client.force_login(self.teacher_user)
+        url = reverse(
+            "core:subject_assessment", args=[self.cg_2as.pk, self.subject.pk]
+        )
+        # Clearing an existing mark via blank input deletes the mark row
+        clear_resp = self.client.post(
+            url,
+            {
+                "action": "save_marks",
+                f"cw_{cw.pk}_{self.student.pk}": "",
+                f"exam_{self.student.pk}": "75.00",
+            },
+        )
+        self.assertEqual(clear_resp.status_code, 302)
+        self.assertFalse(
+            ClassWorkMark.objects.filter(classwork=cw, student=self.student).exists()
+        )
+        self.assertTrue(
+            ExamMark.objects.filter(examination=exam, student=self.student).exists()
+        )
+
+        # HOD locks the gradebook via HOD dashboard
+        self.client.force_login(self.hod_user)
+        lock_resp = self.client.post(
+            reverse("core:hod_dashboard"),
+            {
+                "action": "toggle_assessment_lock",
+                "department": str(self.dept.pk),
+                "class_group_id": str(self.cg_2as.pk),
+                "subject_id": str(self.subject.pk),
+                "locked": "1",
+            },
+        )
+        self.assertEqual(lock_resp.status_code, 302)
+        assessment.refresh_from_db()
+        self.assertTrue(assessment.is_locked)
+
+        # Locked gradebook blocks teacher weight & classwork mutations
+        self.client.force_login(self.teacher_user)
+        self.client.post(
+            url,
+            {
+                "action": "update_weights",
+                "classwork_percentage": "40.00",
+                "exam_percentage": "60.00",
+            },
+        )
+        assessment.refresh_from_db()
+        self.assertEqual(assessment.classwork_percentage, Decimal("100.00"))
+
+        # Academic Head unlocks the gradebook via Academic Head dashboard
+        self.client.force_login(self.acad_head_user)
+        unlock_resp = self.client.post(
+            reverse("core:academic_head_dashboard"),
+            {
+                "action": "toggle_assessment_lock",
+                "class_group_id": str(self.cg_2as.pk),
+                "subject_id": str(self.subject.pk),
+                "locked": "0",
+            },
+        )
+        self.assertEqual(unlock_resp.status_code, 302)
+        assessment.refresh_from_db()
+        self.assertFalse(assessment.is_locked)
+
+    def test_future_year_form_master_does_not_overwrite_live_class_and_remarks_persist(self):
+        from core.models import ClassAttendanceRecord
+        from core.services.teaching_learning import sync_current_year_form_masters
+
+        self.academic_year.is_current = True
+        self.academic_year.save()
+
+        assign_or_reassign_form_master(
+            academic_year=self.academic_year,
+            class_group=self.cg_2as,
+            teacher=self.teacher_profile,
+            actor=self.acad_head_user,
+        )
+        self.cg_2as.refresh_from_db()
+        self.assertEqual(self.cg_2as.form_master_id, self.teacher_profile.pk)
+
+        future_year = AcademicYear.objects.create(
+            name="2027/2028",
+            start_date=date(2027, 9, 1),
+            end_date=date(2028, 7, 31),
+            is_current=False,
+        )
+        future_fm_user = User.objects.create_user(
+            username="future_fm_t", password="password123", is_staff=True
+        )
+        future_fm_profile, _ = UserProfile.objects.update_or_create(
+            user=future_fm_user,
+            defaults={"role": StaffRole.TEACHER, "is_teacher": True},
+        )
+        assign_or_reassign_form_master(
+            academic_year=future_year,
+            class_group=self.cg_2as,
+            teacher=future_fm_profile,
+            actor=self.acad_head_user,
+        )
+
+        # Live ClassGroup.form_master stays with current year's teacher!
+        self.cg_2as.refresh_from_db()
+        self.assertEqual(self.cg_2as.form_master_id, self.teacher_profile.pk)
+        self.assertFalse(future_fm_profile.is_form_master)
+
+        # Daily attendance remarks submitted from Form Master dashboard persist cleanly
+        self.client.force_login(self.teacher_user)
+        self.client.post(reverse("core:switch_workspace"), {"workspace": "form_master"})
+        dash_get = self.client.get(reverse("core:form_master_dashboard"))
+        self.assertEqual(dash_get.status_code, 200)
+        self.assertEqual(
+            dash_get.content.decode("utf-8").count(f'name="remarks_{self.student.pk}"'),
+            1,
+        )
+        att_post = self.client.post(
+            reverse("core:form_master_dashboard"),
+            {
+                "action": "save_class_attendance",
+                "class_group": str(self.cg_2as.pk),
+                "attendance_date": date.today().isoformat(),
+                f"status_{self.student.pk}": ClassAttendanceRecord.Status.LATE,
+                f"remarks_{self.student.pk}": "Arrived 15 mins after assembly",
+            },
+        )
+        self.assertEqual(att_post.status_code, 302)
+        rec = ClassAttendanceRecord.objects.get(student=self.student)
+        self.assertEqual(rec.remarks, "Arrived 15 mins after assembly")
+
+        # Rolling over active year syncs ClassGroup.form_master to future_fm_profile
+        future_year.is_current = True
+        future_year.save()
+        sync_current_year_form_masters(future_year)
+        self.cg_2as.refresh_from_db()
+        self.assertEqual(self.cg_2as.form_master_id, future_fm_profile.pk)
+
+    def test_lazy_period_solver_and_manual_slot_update_constraints(self):
+        from core.models import ReservedPeriod, Schedule, SubjectAllocation, TimeSlot
+        from core.services.timetable import (
+            GeneticTimetableGeneratorV2,
+            configure_yearly_bell_schedule,
+            update_timetable_slot,
+        )
+
+        fresh_tt, _ = TimeTable.objects.get_or_create(
+            academic_year=self.academic_year,
+            defaults={
+                "title": "Lazy Init Timetable",
+                "status": TimeTable.Status.DRAFT,
+            },
+        )
+        fresh_tt.status = TimeTable.Status.DRAFT
+        fresh_tt.save(update_fields=["status", "updated_at"])
+        assign_teacher_to_subject_class(
+            academic_year=self.academic_year,
+            teacher=self.teacher_profile,
+            subject=self.subject,
+            class_group=self.cg_2as,
+            assigned_by=self.hod_user,
+        )
+        Period.objects.filter(timetable=fresh_tt).delete()
+        TimeSlot.objects.filter(timetable=fresh_tt).delete()
+        SubjectAllocation.objects.update_or_create(
+            academic_year=self.academic_year,
+            subject=self.subject,
+            form=2,
+            defaults={"required_slots": 2},
+        )
+        TeacherPreference.objects.update_or_create(
+            academic_year=self.academic_year,
+            teacher=self.teacher_profile,
+            defaults={"preferred_days": ["Mon"]},
+        )
+        gen = GeneticTimetableGeneratorV2(
+            self.academic_year, population_size=6, generations=4
+        )
+        result = gen.generate(triggered_by=self.acad_head_user)
+        self.assertGreaterEqual(result["stats"]["preferences_evaluated"], 1)
+
+        # Manual slot constraint checks: Break slot & ReservedPeriod & non-teaching staff blocked
+        configure_yearly_bell_schedule(fresh_tt)
+        break_period = Period.objects.filter(
+            timetable=fresh_tt, timeslot__type=TimeSlot.SlotType.BREAK
+        ).select_related("timeslot").first()
+        self.assertEqual(
+            update_timetable_slot(
+                fresh_tt, self.cg_2as, break_period, subject=self.subject, teacher=self.teacher_profile
+            )["level"],
+            "error",
+        )
+
+        lesson_periods = list(
+            Period.objects.filter(
+                timetable=fresh_tt, day="Tue", timeslot__type=TimeSlot.SlotType.LESSON
+            )
+            .select_related("timeslot")
+            .order_by("timeslot__order")[:2]
+        )
+        ReservedPeriod.objects.create(
+            timetable=fresh_tt,
+            name="Morning Worship",
+            day="Tue",
+            timeslot=lesson_periods[0].timeslot,
+            applies_to_level="ALL",
+        )
+        self.assertEqual(
+            update_timetable_slot(
+                fresh_tt,
+                self.cg_2as,
+                lesson_periods[0],
+                subject=self.subject,
+                teacher=self.teacher_profile,
+            )["level"],
+            "error",
+        )
+
+        gate_user = User.objects.create_user(
+            username="gate_slot_test", password="password123", is_staff=True
+        )
+        gate_profile, _ = UserProfile.objects.update_or_create(
+            user=gate_user, defaults={"role": StaffRole.GATE_OFFICER}
+        )
+        self.assertEqual(
+            update_timetable_slot(
+                fresh_tt,
+                self.cg_2as,
+                lesson_periods[1],
+                subject=self.subject,
+                teacher=gate_profile,
+            )["level"],
+            "error",
+        )
+
+        # Clearing one half of a double-period block detaches partner block_id cleanly
+        Schedule.objects.filter(timetable=fresh_tt, class_group=self.cg_2as).delete()
+        p_wed = list(
+            Period.objects.filter(
+                timetable=fresh_tt, day="Wed", timeslot__type=TimeSlot.SlotType.LESSON
+            )
+            .select_related("timeslot")
+            .order_by("timeslot__order")[:2]
+        )
+        s1 = Schedule.objects.create(
+            timetable=fresh_tt,
+            class_group=self.cg_2as,
+            period=p_wed[0],
+            subject=self.subject,
+            teacher=self.teacher_profile,
+            block_id="DBL-1",
+        )
+        s2 = Schedule.objects.create(
+            timetable=fresh_tt,
+            class_group=self.cg_2as,
+            period=p_wed[1],
+            subject=self.subject,
+            teacher=self.teacher_profile,
+            block_id="DBL-1",
+        )
+        clear_res = update_timetable_slot(
+            fresh_tt, self.cg_2as, p_wed[0], clear=True
+        )
+        self.assertEqual(clear_res["level"], "success")
+        self.assertFalse(Schedule.objects.filter(pk=s1.pk).exists())
+        s2.refresh_from_db()
+        self.assertEqual(s2.block_id, "")
+
 
 
 

@@ -256,6 +256,33 @@ def carry_over_form_masters_to_year(
     }
 
 
+@transaction.atomic
+def sync_current_year_form_masters(academic_year: AcademicYear) -> int:
+    """
+    Synchronize every `ClassGroup.form_master` pointer to match the active
+    `FormMasterAssignment` rows for `academic_year` (clearing classes that have
+    no active Form Master in `academic_year`).
+    """
+    if academic_year is None:
+        return 0
+    active_by_class_id = {
+        a.class_group_id: a.teacher
+        for a in FormMasterAssignment.objects.filter(
+            academic_year=academic_year,
+            is_active=True,
+        ).select_related("teacher")
+    }
+    updated = 0
+    for cg in ClassGroup.objects.all():
+        target_teacher = active_by_class_id.get(cg.pk)
+        target_id = target_teacher.pk if target_teacher else None
+        if cg.form_master_id != target_id:
+            cg.form_master = target_teacher
+            cg.save(update_fields=["form_master", "updated_at"])
+            updated += 1
+    return updated
+
+
 def get_academic_head_overview(
     academic_year: AcademicYear,
     target_date: Optional[date] = None,
@@ -592,13 +619,11 @@ def get_form_master_class_overview(
     - Classroom conduct reports & disciplinary records for students in the class
     """
     if actor is not None and getattr(actor, "is_authenticated", False):
-        profile = get_user_profile(actor)
-        is_assigned_fm = FormMasterAssignment.objects.filter(
-            academic_year=academic_year,
-            class_group=class_group,
-            teacher=profile,
-            is_active=True,
-        ).exists() or (profile and class_group.form_master_id == profile.pk)
+        from core.permissions import is_form_master_for_class
+
+        is_assigned_fm = is_form_master_for_class(
+            actor, class_group, academic_year=academic_year
+        )
 
         if not (actor.is_superuser or is_assigned_fm):
             raise PermissionDenied(
@@ -1055,6 +1080,11 @@ def record_classwork_marks(
         student = students_by_id.get(str(raw_sid))
         if not student:
             continue
+        if raw_score is None or str(raw_score).strip() == "":
+            ClassWorkMark.objects.filter(
+                classwork=classwork, student=student
+            ).delete()
+            continue
         score_dec = Decimal(str(raw_score)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
         mark, created = ClassWorkMark.objects.get_or_create(
             classwork=classwork,
@@ -1096,6 +1126,11 @@ def record_exam_marks(
     for raw_sid, raw_score in scores_by_student_id.items():
         student = students_by_id.get(str(raw_sid))
         if not student:
+            continue
+        if raw_score is None or str(raw_score).strip() == "":
+            ExamMark.objects.filter(
+                examination=examination, student=student
+            ).delete()
             continue
         score_dec = Decimal(str(raw_score)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
         mark, created = ExamMark.objects.get_or_create(
@@ -1150,8 +1185,16 @@ def recalculate_total_assessments(
         for em in ExamMark.objects.filter(examination=exam):
             exam_marks_by_student[em.student_id] = em.score
 
-    cw_weight = assessment.classwork_percentage or Decimal("30.00")
-    exam_weight = assessment.exam_percentage or Decimal("70.00")
+    cw_weight = (
+        Decimal("30.00")
+        if assessment.classwork_percentage is None
+        else assessment.classwork_percentage
+    )
+    exam_weight = (
+        Decimal("70.00")
+        if assessment.exam_percentage is None
+        else assessment.exam_percentage
+    )
 
     upserted: List[TotalAssessment] = []
     for student in students:
@@ -1205,6 +1248,151 @@ def recalculate_total_assessments(
             tot.save(update_fields=["position", "updated_at"])
 
     return upserted
+
+
+@transaction.atomic
+def set_assessment_lock_state(
+    assessment: Assessment,
+    *,
+    locked: bool,
+    actor: Any,
+) -> Assessment:
+    """
+    Lock or unlock an `Assessment` gradebook.
+
+    Strictly restricted to HODs (for subjects in their headed department),
+    Assistant Headmasters (Academics), and System Administrators.
+    """
+    from core.permissions import can_lock_subject_assessment
+
+    if not can_lock_subject_assessment(actor, assessment.subject):
+        raise PermissionDenied(
+            "Only the Head of Department, Assistant Headmaster (Academics), or System Administrator may lock or unlock assessments."
+        )
+    locked_assessment = Assessment.objects.select_for_update().get(pk=assessment.pk)
+    locked_assessment.is_locked = bool(locked)
+    locked_assessment.save(update_fields=["is_locked", "updated_at"])
+    return locked_assessment
+
+
+@transaction.atomic
+def update_assessment_weights(
+    assessment: Assessment,
+    *,
+    classwork_percentage: Decimal,
+    exam_percentage: Decimal,
+) -> Assessment:
+    """Update SBA and Exam weights on an unlocked `Assessment` and recalculate totals."""
+    locked_assessment = Assessment.objects.select_for_update().get(pk=assessment.pk)
+    if locked_assessment.is_locked:
+        raise ValidationError("This assessment is locked and cannot be modified.")
+    locked_assessment.classwork_percentage = classwork_percentage
+    locked_assessment.exam_percentage = exam_percentage
+    locked_assessment.save()
+    recalculate_total_assessments(locked_assessment)
+    return locked_assessment
+
+
+@transaction.atomic
+def create_classwork_exercise(
+    assessment: Assessment,
+    *,
+    title: str,
+    max_score: Decimal,
+    date_conducted: Any,
+) -> ClassWork:
+    """Create a validated `ClassWork` exercise on an unlocked `Assessment`."""
+    locked_assessment = Assessment.objects.select_for_update().get(pk=assessment.pk)
+    if locked_assessment.is_locked:
+        raise ValidationError("This assessment is locked and cannot be modified.")
+    cw = ClassWork.objects.create(
+        assessment=locked_assessment,
+        title=(title or "Class Exercise").strip() or "Class Exercise",
+        max_score=max_score,
+        date_conducted=date_conducted or timezone.localdate(),
+    )
+    recalculate_total_assessments(locked_assessment)
+    return cw
+
+
+@transaction.atomic
+def update_classwork_exercise(
+    classwork: ClassWork,
+    *,
+    title: str,
+    max_score: Decimal,
+    date_conducted: Any,
+) -> ClassWork:
+    """Update a `ClassWork` exercise on an unlocked `Assessment`, guarding existing marks."""
+    locked_assessment = Assessment.objects.select_for_update().get(
+        pk=classwork.assessment_id
+    )
+    if locked_assessment.is_locked:
+        raise ValidationError("This assessment is locked and cannot be modified.")
+    highest_mark = (
+        ClassWorkMark.objects.filter(classwork=classwork)
+        .order_by("-score")
+        .values_list("score", flat=True)
+        .first()
+    )
+    if highest_mark is not None and max_score < highest_mark:
+        raise ValidationError(
+            f"Max score ({max_score}) cannot be lower than an already recorded student score ({highest_mark})."
+        )
+    classwork.title = (title or "Class Exercise").strip() or "Class Exercise"
+    classwork.max_score = max_score
+    if date_conducted:
+        classwork.date_conducted = date_conducted
+    classwork.save()
+    recalculate_total_assessments(locked_assessment)
+    return classwork
+
+
+@transaction.atomic
+def delete_classwork_exercise(classwork: ClassWork) -> None:
+    """Delete a `ClassWork` exercise from an unlocked `Assessment` and recalculate totals."""
+    locked_assessment = Assessment.objects.select_for_update().get(
+        pk=classwork.assessment_id
+    )
+    if locked_assessment.is_locked:
+        raise ValidationError("This assessment is locked and cannot be modified.")
+    classwork.delete()
+    recalculate_total_assessments(locked_assessment)
+
+
+@transaction.atomic
+def update_examination_config(
+    examination: Examination,
+    *,
+    title: str,
+    max_score: Decimal,
+    date_conducted: Any = None,
+) -> Examination:
+    """Update `Examination` metadata/max_score on an unlocked `Assessment`."""
+    locked_assessment = Assessment.objects.select_for_update().get(
+        pk=examination.assessment_id
+    )
+    if locked_assessment.is_locked:
+        raise ValidationError("This assessment is locked and cannot be modified.")
+    highest_mark = (
+        ExamMark.objects.filter(examination=examination)
+        .order_by("-score")
+        .values_list("score", flat=True)
+        .first()
+    )
+    if highest_mark is not None and max_score < highest_mark:
+        raise ValidationError(
+            f"Exam max score ({max_score}) cannot be lower than an already recorded student score ({highest_mark})."
+        )
+    examination.title = (
+        (title or "End of Term Examination").strip() or "End of Term Examination"
+    )
+    examination.max_score = max_score
+    if date_conducted:
+        examination.date_conducted = date_conducted
+    examination.save()
+    recalculate_total_assessments(locked_assessment)
+    return examination
 
 
 # ==============================================================================
@@ -1678,17 +1866,10 @@ def record_daily_class_attendance(
         else None
     )
     if actor is not None and getattr(actor, "is_authenticated", False):
-        is_assigned_fm = bool(
-            actor_profile
-            and (
-                FormMasterAssignment.objects.filter(
-                    academic_year=academic_year,
-                    class_group=class_group,
-                    teacher=actor_profile,
-                    is_active=True,
-                ).exists()
-                or class_group.form_master_id == actor_profile.pk
-            )
+        from core.permissions import is_form_master_for_class
+
+        is_assigned_fm = is_form_master_for_class(
+            actor, class_group, academic_year=academic_year
         )
         if not (actor.is_superuser or is_assigned_fm):
             raise PermissionDenied(

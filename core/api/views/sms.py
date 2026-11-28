@@ -20,6 +20,7 @@ from core.models import (
     StaffRole,
     get_user_profile,
 )
+from core.permissions import DOMESTIC_LEADERSHIP_ROLES
 
 
 def _campaign_payload(campaign):
@@ -112,7 +113,7 @@ def _campaign_with_relations(campaign_id):
 
 @api_endpoint(
     ["GET", "POST"],
-    roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    roles=DOMESTIC_LEADERSHIP_ROLES,
     features=("sms_dispatch",),
 )
 @idempotent
@@ -130,10 +131,10 @@ def campaigns(request):
 
     profile = get_user_profile(request.api_user)
     if not request.api_user.is_superuser and (
-        not profile or profile.role != StaffRole.ADMIN
+        not profile or not profile.has_role(*DOMESTIC_LEADERSHIP_ROLES)
     ):
         raise Forbidden(
-            "Only an administrator may create a standard guardian SMS campaign.",
+            "Only an administrator or Assistant Headmaster (Domestic) may create a standard guardian SMS campaign.",
         )
     if not SMSConfiguration.is_enabled():
         raise Conflict(
@@ -159,7 +160,7 @@ def campaigns(request):
 
 @api_endpoint(
     ["POST"],
-    roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    roles=DOMESTIC_LEADERSHIP_ROLES,
     features=("sms_dispatch",),
 )
 def preview_campaign(request):
@@ -204,7 +205,7 @@ def preview_campaign(request):
 
 @api_endpoint(
     ["POST"],
-    roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    roles=DOMESTIC_LEADERSHIP_ROLES,
     features=("sms_dispatch",),
 )
 @idempotent
@@ -234,7 +235,7 @@ def send_emergency_campaign(request):
 
 @api_endpoint(
     ["POST"],
-    roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    roles=DOMESTIC_LEADERSHIP_ROLES,
     features=("sms_dispatch",),
 )
 @idempotent

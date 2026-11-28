@@ -13,15 +13,28 @@ from core.api.serializers import (
 from core.api.views.conduct import _conduct_payload, _conduct_queryset
 from core.models import Dormitory, Exeat, House, StaffRole, Student
 from core.permissions import (
-    ADMIN_ROLES,
-    CONDUCT_ROLES,
+    CONDUCT_MANAGEMENT_ROLES,
+    EXEAT_CREATE_ROLES,
     EXEAT_ROLES,
+    SCHOOL_WIDE_BOARDING_ROLES,
     STUDENT_RECORD_ROLES,
     filter_exeats_for_user,
     filter_queryset_by_house,
+    get_academic_school_wide_roles,
+    has_entitled_role,
 )
 
-SEARCH_ROLES = tuple(dict.fromkeys((*EXEAT_ROLES, *CONDUCT_ROLES, StaffRole.GATE_OFFICER)))
+SEARCH_ROLES = tuple(
+    dict.fromkeys(
+        (
+            *EXEAT_ROLES,
+            *EXEAT_CREATE_ROLES,
+            *CONDUCT_MANAGEMENT_ROLES,
+            *STUDENT_RECORD_ROLES,
+            StaffRole.GATE_OFFICER,
+        )
+    )
+)
 
 
 @api_endpoint(["GET"], roles=SEARCH_ROLES)
@@ -47,11 +60,10 @@ def global_search(request):
         )
 
     user = request.api_user
-    role = getattr(getattr(user, "profile", None), "role", None)
     results = {**empty, "query": query, "is_short": False}
 
     student_roles = (*STUDENT_RECORD_ROLES, StaffRole.HOUSE_TUTOR)
-    if role in student_roles or user.is_superuser:
+    if has_entitled_role(user, *student_roles):
         students = Student.objects.filter(
             Q(full_name__icontains=query)
             | Q(admission_no__icontains=query)
@@ -65,12 +77,17 @@ def global_search(request):
             "guardian",
             "secondary_guardian",
         )
-        students = filter_queryset_by_house(user, students, "house_id")
+        students = filter_queryset_by_house(
+            user,
+            students,
+            "house_id",
+            school_wide_roles=get_academic_school_wide_roles(),
+        )
         results["students"] = [
             student_summary(request, row) for row in students[:5]
         ]
 
-    if role in EXEAT_ROLES or user.is_superuser:
+    if has_entitled_role(user, *EXEAT_ROLES, *EXEAT_CREATE_ROLES):
         exeats = filter_exeats_for_user(
             user,
             Exeat.objects.select_related(
@@ -91,7 +108,7 @@ def global_search(request):
         )
         results["exeats"] = [exeat_summary(row) for row in exeats[:5]]
 
-    if role in ADMIN_ROLES or user.is_superuser:
+    if has_entitled_role(user, *SCHOOL_WIDE_BOARDING_ROLES):
         houses = filter_queryset_by_house(
             user,
             House.objects.filter(name__icontains=query).order_by(
@@ -111,7 +128,7 @@ def global_search(request):
             dormitory_payload(row) for row in dormitories[:4]
         ]
 
-    if role in CONDUCT_ROLES or user.is_superuser:
+    if has_entitled_role(user, *CONDUCT_MANAGEMENT_ROLES):
         conduct = _conduct_queryset(user).filter(
             Q(offense__icontains=query)
             | Q(student__full_name__icontains=query)

@@ -14,6 +14,7 @@ from core.models import AcademicTerm, AuditEvent
 from core.permissions import (
     ADMIN_ROLES,
     REPORT_ROLES,
+    allowed_report_student_scopes,
     can_access_report_type,
     get_house_scope,
 )
@@ -32,7 +33,7 @@ def _report_filters(request):
     values = request.GET.copy()
     if not values.get("report"):
         values["report"] = "housing"
-    form = ReportFilterForm(values)
+    form = ReportFilterForm(values, user=request.api_user)
     if not form.is_valid():
         fields = {
             field: [str(error) for error in errors]
@@ -187,7 +188,7 @@ def boarding_demographics(request):
     from core.services.reports import get_boarding_demographics
 
     _require_report_access(request.api_user, "demographics")
-    scope_form = StudentScopeFilterForm(request.GET)
+    scope_form = StudentScopeFilterForm(request.GET, user=request.api_user)
     if not scope_form.is_valid():
         raise APIError(
             "validation_error",
@@ -198,14 +199,17 @@ def boarding_demographics(request):
             },
         )
     house = get_house_scope(request.api_user)
+    default_scope = (
+        "all" if "all" in allowed_report_student_scopes(request.api_user) else "boarding"
+    )
     report = get_boarding_demographics(
         house_id=house.pk if house else None,
-        student_scope=scope_form.cleaned_data.get("student_scope") or "all",
+        student_scope=scope_form.cleaned_data.get("student_scope") or default_scope,
     )
     return _paginated_report_response(request, report)
 
 
-@api_endpoint(["GET"], roles=REPORT_ROLES, features=("advanced_reports",))
+@api_endpoint(["GET"], roles=ADMIN_ROLES, features=("advanced_reports",))
 def sms_usage(request):
     from core.services.reports import get_sms_usage_summary
 
@@ -243,6 +247,9 @@ def _build_report(request, get_detailed_report):
     house = get_house_scope(request.api_user)
     term = filters.get("term")
     report_type = filters.get("report") or "housing"
+    default_scope = (
+        "all" if "all" in allowed_report_student_scopes(request.api_user) else "boarding"
+    )
     report = get_detailed_report(
         report_type=report_type,
         house_id=house.pk if house else None,
@@ -250,9 +257,9 @@ def _build_report(request, get_detailed_report):
         date_to=filters.get("date_to"),
         term_id=term.pk if term else None,
         student_scope=(
-            filters.get("student_scope") or "all"
+            filters.get("student_scope") or default_scope
             if report_type in REPORTS_WITH_STUDENT_SCOPE
-            else "all"
+            else default_scope
         ),
     )
     report["record_count"] = len(report.get("rows") or ())
@@ -278,7 +285,14 @@ def export_report(request):
                 "academic_term": str(term) if term else "All terms",
                 "date_from": filters.get("date_from"),
                 "date_to": filters.get("date_to"),
-                "student_group": filters.get("student_scope") or "all",
+                "student_group": (
+                    filters.get("student_scope")
+                    or (
+                        "all"
+                        if "all" in allowed_report_student_scopes(request.api_user)
+                        else "boarding"
+                    )
+                ),
             },
             purpose=request.GET.get("purpose", ""),
         )

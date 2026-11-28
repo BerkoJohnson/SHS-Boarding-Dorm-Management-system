@@ -174,13 +174,26 @@
                 {% endif %}
               </td>
               <td class="px-3 py-2.5 text-right">
-                <form method="post" class="inline">
-                  {% csrf_token %}
-                  <input type="hidden" name="action" value="remove_assignment">
-                  {% if active_department %}<input type="hidden" name="department" value="{{ active_department.pk }}">{% endif %}
-                  <input type="hidden" name="classification_id" value="{{ tc.pk }}">
-                  <button type="submit" class="text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400">Remove</button>
-                </form>
+                <div class="inline-flex items-center gap-3">
+                  <form method="post" class="inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="toggle_assessment_lock">
+                    {% if active_department %}<input type="hidden" name="department" value="{{ active_department.pk }}">{% endif %}
+                    <input type="hidden" name="class_group_id" value="{{ tc.class_group.pk }}">
+                    <input type="hidden" name="subject_id" value="{{ tc.subject.pk }}">
+                    <input type="hidden" name="locked" value="{% if tc.assessment_is_locked %}0{% else %}1{% endif %}">
+                    <button type="submit" class="text-[11px] font-semibold {% if tc.assessment_is_locked %}text-emerald-600 dark:text-emerald-400{% else %}text-amber-600 dark:text-amber-400{% endif %} hover:underline">
+                      {% if tc.assessment_is_locked %}Unlock Marks{% else %}Lock Marks{% endif %}
+                    </button>
+                  </form>
+                  <form method="post" class="inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="action" value="remove_assignment">
+                    {% if active_department %}<input type="hidden" name="department" value="{{ active_department.pk }}">{% endif %}
+                    <input type="hidden" name="classification_id" value="{{ tc.pk }}">
+                    <button type="submit" class="text-[11px] font-semibold text-rose-600 hover:underline dark:text-rose-400">Remove</button>
+                  </form>
+                </div>
               </td>
             </tr>
             {% empty %}

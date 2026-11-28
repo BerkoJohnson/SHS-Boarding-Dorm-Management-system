@@ -13,6 +13,7 @@ from core.models import (
     StaffRole,
     Student,
 )
+from core.permissions import SCHOOL_WIDE_BOARDING_ROLES
 from core.services.occupancy import ACTIVE_ENROLLMENT_STATUSES
 
 
@@ -130,7 +131,7 @@ def _house_payload(house):
     }
 
 
-@api_endpoint(["GET"], roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER))
+@api_endpoint(["GET"], roles=SCHOOL_WIDE_BOARDING_ROLES)
 def housing_overview(request):
     now = timezone.now()
     active_exceptions = DormitoryCapacityException.objects.filter(

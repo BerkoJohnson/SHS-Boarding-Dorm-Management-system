@@ -142,11 +142,15 @@ def generate_daily_boarding_digest() -> int:
         )
         already_notified_user_ids.add(user.pk)
 
-    # 2. Senior Housemaster & Administrators (Campus-wide digest)
+    # 2. Senior Housemaster, Domestic Head & Administrators (Campus-wide digest)
     leadership_profiles = (
         UserProfile.objects.filter(
             user__is_active=True,
-            role__in=[StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER],
+            role__in=[
+                StaffRole.ADMIN,
+                StaffRole.DOMESTIC_HEAD,
+                StaffRole.SENIOR_HOUSEMASTER,
+            ],
         )
         .select_related("user")
     )

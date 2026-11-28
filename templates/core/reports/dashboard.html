@@ -11,6 +11,8 @@
       <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
         {% if user_house_scope %}
           House-scoped boarding operations and metrics for {{ user_house_scope.name }}.
+        {% elif is_boarding_only_viewer %}
+          School-wide boarding operations and housing registers across all houses.
         {% else %}
           Executive institutional metrics and detailed operational registers across the school.
         {% endif %}
@@ -31,7 +33,7 @@
     <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-700">
       <div>
         <h2 class="text-sm font-bold text-slate-900 dark:text-white">Reporting Directory</h2>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Explore 17 comprehensive operational registers across 5 domain areas</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Explore {{ total_available_reports }} operational register{{ total_available_reports|pluralize }} across {{ report_categories|length }} domain area{{ report_categories|length|pluralize }}</p>
       </div>
       <!-- Category Tabs -->
       <div class="flex flex-wrap gap-1.5 text-xs font-semibold">
@@ -94,7 +96,7 @@
         {% if report.summary %}{{ report.title }} summary{% else %}Operational metrics{% endif %}
       </h2>
       <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-        {% if user_house_scope %}{{ user_house_scope.name }}{% else %}School-wide{% endif %}
+        {% if user_house_scope %}{{ user_house_scope.name }}{% elif is_boarding_only_viewer %}School-wide (Boarding){% else %}School-wide{% endif %}
         {% if report.point_in_time %} · Current occupancy snapshot
         {% else %}
           · Total Boarders: {{ metrics.total_boarders }}
@@ -149,7 +151,7 @@
       <div>
         <h2 class="text-sm font-bold text-slate-900 dark:text-white">{{ report.title }}</h2>
         <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          {% if user_house_scope %}{{ user_house_scope.name }}{% else %}School-wide{% endif %}
+          {% if user_house_scope %}{{ user_house_scope.name }}{% elif is_boarding_only_viewer %}School-wide (Boarding){% else %}School-wide{% endif %}
           {% if report.point_in_time %} · Current occupancy snapshot
           {% else %}
             {% if selected_date_from %} · From {{ selected_date_from|date:"M d, Y" }}{% endif %}

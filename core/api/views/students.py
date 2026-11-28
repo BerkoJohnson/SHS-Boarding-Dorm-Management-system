@@ -60,7 +60,14 @@ from core.models import (
     Student,
     StudentIDExport,
 )
-from core.permissions import STUDENT_MANAGEMENT_ROLES, STUDENT_RECORD_ROLES
+from core.permissions import (
+    ROOM_ALLOCATION_ROLES,
+    STUDENT_MANAGEMENT_ROLES,
+    STUDENT_RECORD_ROLES,
+    STUDENT_REGISTRY_ROLES,
+    filter_queryset_by_house,
+    get_academic_school_wide_roles,
+)
 from core.services.student_import import (
     commit_student_roster,
     validate_student_roster,
@@ -99,9 +106,12 @@ def _student_queryset():
 
 
 def _scoped_students(user):
-    from core.permissions import filter_queryset_by_house
-
-    return filter_queryset_by_house(user, _student_queryset(), "house_id")
+    return filter_queryset_by_house(
+        user,
+        _student_queryset(),
+        "house_id",
+        school_wide_roles=get_academic_school_wide_roles(),
+    )
 
 
 def _apply_filters(request, queryset):
@@ -191,7 +201,12 @@ def _student_registration_form(request, instance=None):
         merged_payload.update(payload)
         payload = merged_payload
 
-    form = StudentRegistrationForm(data=payload, files=files, instance=instance)
+    form = StudentRegistrationForm(
+        data=payload,
+        files=files,
+        instance=instance,
+        actor=request.api_user,
+    )
     if not form.is_valid():
         raise APIError(
             "validation_error",
@@ -295,7 +310,7 @@ def register_student(request):
     return success(request, student_detail(request, student), status=201)
 
 
-@api_endpoint(["POST"], roles=STUDENT_MANAGEMENT_ROLES)
+@api_endpoint(["POST"], roles=STUDENT_REGISTRY_ROLES)
 @idempotent
 def update_student(request, student_id):
     student = _student_queryset().filter(pk=student_id).first()
@@ -649,7 +664,7 @@ def student_detail_view(request, student_id):
     return success(request, data)
 
 
-@api_endpoint(["POST"], roles=STUDENT_MANAGEMENT_ROLES)
+@api_endpoint(["POST"], roles=ROOM_ALLOCATION_ROLES)
 @idempotent
 def update_allocation(request, student_id):
     """Move a boarding student to a room without changing their house."""
@@ -722,11 +737,46 @@ def update_allocation(request, student_id):
         before = {
             "dormitory_id": str(student.dormitory_id) if student.dormitory_id else None,
             "room_id": str(student.room_id) if student.room_id else None,
+            "bed_number": student.bed_number,
         }
+        room_changed = student.room_id != room.pk
+        if "bed_number" in payload:
+            raw_bed = payload["bed_number"]
+            if raw_bed in (None, ""):
+                target_bed = None
+            else:
+                try:
+                    target_bed = int(raw_bed)
+                except (TypeError, ValueError):
+                    raise APIError(
+                        "validation_error",
+                        "bed_number must be a positive integer or null.",
+                        fields={"bed_number": ["Enter a valid bed number."]},
+                    )
+        elif room_changed:
+            occupied_beds = set(
+                Student.objects.exclude(status=Student.EnrollmentStatus.COMPLETED)
+                .filter(room=room, residency=Student.ResidencyStatus.BOARDING)
+                .exclude(pk=student.pk)
+                .exclude(bed_number__isnull=True)
+                .values_list("bed_number", flat=True)
+            )
+            free_beds = [
+                slot
+                for slot in range(1, room.capacity + 1)
+                if slot not in occupied_beds
+            ]
+            target_bed = free_beds[0] if free_beds else None
+        else:
+            target_bed = student.bed_number
+
         student.dormitory = dormitory
         student.room = room
+        student.bed_number = target_bed
         try:
-            student.save(update_fields=("dormitory", "room", "updated_at"))
+            student.save(
+                update_fields=("dormitory", "room", "bed_number", "updated_at")
+            )
         except ValidationError as error:
             raise APIError(
                 "invalid_allocation",
@@ -744,7 +794,11 @@ def update_allocation(request, student_id):
             target_type="Student",
             target_id=student.pk,
             before=before,
-            after={"dormitory_id": str(dormitory.pk), "room_id": str(room.pk)},
+            after={
+                "dormitory_id": str(dormitory.pk),
+                "room_id": str(room.pk),
+                "bed_number": student.bed_number,
+            },
             metadata={"source": "mobile_student_allocation"},
         )
         updated = _student_queryset().filter(pk=student.pk).first()
@@ -1102,7 +1156,7 @@ def rotate_public_token(request, student_id):
     )
 
 
-@api_endpoint(["GET"], roles=STUDENT_MANAGEMENT_ROLES)
+@api_endpoint(["GET"], roles=STUDENT_REGISTRY_ROLES)
 def student_options(request):
     return success(
         request,
@@ -1151,16 +1205,20 @@ def student_options(request):
     )
 
 
-@api_endpoint(["GET"], roles=STUDENT_MANAGEMENT_ROLES)
+@api_endpoint(["GET"], roles=ROOM_ALLOCATION_ROLES)
 def allocation_options(request):
     """Return only dormitory rooms needed by the mobile allocation workflow."""
-    rooms = DormitoryRoom.objects.select_related("dormitory").order_by(
-        "dormitory__name", "name"
+    rooms = filter_queryset_by_house(
+        request.api_user,
+        DormitoryRoom.objects.select_related("dormitory").order_by(
+            "dormitory__name", "name"
+        ),
+        "dormitory__house_id",
     )
     return success(request, {"rooms": [room_payload(room) for room in rooms]})
 
 
-@api_endpoint(["GET"], roles=STUDENT_MANAGEMENT_ROLES)
+@api_endpoint(["GET"], roles=STUDENT_REGISTRY_ROLES)
 def student_registration_options(request):
     option_type = (request.GET.get("type") or "").strip()
 

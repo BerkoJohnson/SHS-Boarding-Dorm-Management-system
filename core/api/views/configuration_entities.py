@@ -144,7 +144,10 @@ def _form_errors(form):
 
 
 def _form_data(payload, form_class, instance):
-    allowed = set(form_class.Meta.fields)
+    probe_form = (
+        form_class(instance=instance) if instance is not None else form_class()
+    )
+    allowed = set(probe_form.fields.keys())
     unexpected = set(payload) - allowed
     if unexpected:
         raise APIError(
@@ -155,7 +158,15 @@ def _form_data(payload, form_class, instance):
                 for field in sorted(unexpected)
             },
         )
-    initial = model_to_dict(instance, fields=form_class.Meta.fields) if instance else {}
+    initial = {}
+    if instance is not None:
+        initial.update(model_to_dict(instance, fields=form_class.Meta.fields))
+        for field_name, field in probe_form.fields.items():
+            if field_name not in initial:
+                if field_name in probe_form.initial:
+                    initial[field_name] = probe_form.initial[field_name]
+                elif field.initial is not None:
+                    initial[field_name] = field.initial
     initial.update(payload)
     return initial
 

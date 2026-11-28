@@ -951,9 +951,13 @@ def classroom_timetable_view(request, class_pk):
 @require_POST
 def timetable_update_slot_view(request, class_pk):
     """Manually assign or clear a `(class_group, period)` timetable slot."""
+    from core.services.timetable import update_timetable_slot
+
     selected_year = _resolve_selected_year(request)
     timetable = _get_or_init_timetable(selected_year)
-    class_group = get_object_or_404(ClassGroup, pk=class_pk)
+    class_group = get_object_or_404(
+        ClassGroup.objects.select_related("programme"), pk=class_pk
+    )
 
     period_uid = _uuid_or_none(request.POST.get("period_id"))
     period = (
@@ -964,64 +968,24 @@ def timetable_update_slot_view(request, class_pk):
         else None
     )
 
-    slot_feedback: Optional[Dict[str, str]] = None
+    clear_flag = bool(request.POST.get("clear"))
+    subject_uid = _uuid_or_none(request.POST.get("subject_id"))
+    teacher_uid = _uuid_or_none(request.POST.get("teacher_id"))
+    subject = Subject.objects.filter(pk=subject_uid).first() if subject_uid else None
+    teacher = (
+        UserProfile.objects.filter(pk=teacher_uid).select_related("user").first()
+        if teacher_uid
+        else None
+    )
 
-    if not timetable:
-        slot_feedback = {"level": "error", "message": "No active timetable found for the selected academic year."}
-    elif not period:
-        slot_feedback = {"level": "error", "message": "Please select a valid timetable period."}
-    else:
-        clear_flag = bool(request.POST.get("clear"))
-        if clear_flag:
-            Schedule.objects.filter(
-                timetable=timetable, class_group=class_group, period=period
-            ).delete()
-            slot_feedback = {
-                "level": "success",
-                "message": f"Cleared {period.get_day_display()} {period.timeslot.label}.",
-            }
-        else:
-            subject_uid = _uuid_or_none(request.POST.get("subject_id"))
-            teacher_uid = _uuid_or_none(request.POST.get("teacher_id"))
-            subject = Subject.objects.filter(pk=subject_uid).first() if subject_uid else None
-            teacher = UserProfile.objects.filter(pk=teacher_uid).select_related("user").first() if teacher_uid else None
-
-            if not subject:
-                slot_feedback = {
-                    "level": "error",
-                    "message": "Please select a subject to assign, or click Clear.",
-                }
-            elif teacher and Schedule.objects.filter(
-                timetable=timetable, period=period, teacher=teacher
-            ).exclude(class_group=class_group).exists():
-                conflict_cls = (
-                    Schedule.objects.filter(
-                        timetable=timetable, period=period, teacher=teacher
-                    )
-                    .exclude(class_group=class_group)
-                    .select_related("class_group")
-                    .first()
-                )
-                slot_feedback = {
-                    "level": "error",
-                    "message": f"Teacher clash: {teacher} is already teaching {conflict_cls.class_group.name} in that period.",
-                }
-            else:
-                with transaction.atomic():
-                    Schedule.objects.filter(
-                        timetable=timetable, class_group=class_group, period=period
-                    ).delete()
-                    Schedule.objects.create(
-                        timetable=timetable,
-                        class_group=class_group,
-                        period=period,
-                        subject=subject,
-                        teacher=teacher,
-                    )
-                slot_feedback = {
-                    "level": "success",
-                    "message": f"Assigned {subject.display_label} to {class_group.name} ({period.get_day_display()} {period.timeslot.label}).",
-                }
+    slot_feedback = update_timetable_slot(
+        timetable,
+        class_group,
+        period,
+        clear=clear_flag,
+        subject=subject,
+        teacher=teacher,
+    )
 
     if request.htmx:
         ctx = _build_classroom_grid_context(

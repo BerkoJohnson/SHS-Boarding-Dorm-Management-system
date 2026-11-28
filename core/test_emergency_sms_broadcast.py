@@ -95,6 +95,13 @@ class _SeniorStaffFixture(TestCase):
         )
         return user
 
+    def _domestic_head(self, username="domestic-head"):
+        user = User.objects.create_user(username=username, password="password123")
+        UserProfile.objects.update_or_create(
+            user=user, defaults={"role": StaffRole.DOMESTIC_HEAD}
+        )
+        return user
+
     def _housemaster(self, username="housemaster-plain"):
         user = User.objects.create_user(username=username, password="password123")
         UserProfile.objects.update_or_create(
@@ -117,7 +124,7 @@ class _SeniorStaffFixture(TestCase):
 
 class EmergencySendTests(_SeniorStaffFixture):
     def test_one_senior_account_can_broadcast_without_a_second_approver(self):
-        actor = self._senior_housemaster()
+        actor = self._domestic_head()
 
         campaign = self._send(actor)
 
@@ -132,6 +139,14 @@ class EmergencySendTests(_SeniorStaffFixture):
             ],
             ["Sent under emergency authorization"],
         )
+
+    def test_senior_housemaster_cannot_fire_emergency_broadcast(self):
+        actor = self._senior_housemaster()
+
+        with self.assertRaises(PermissionDenied):
+            self._send(actor)
+
+        self.assertFalse(GroupSMSCampaign.objects.exists())
 
     def test_the_broadcast_is_actually_queued_to_the_guardian_numbers(self):
         campaign = self._send(self._headmaster())
@@ -148,7 +163,7 @@ class EmergencySendTests(_SeniorStaffFixture):
             self.assertEqual(delivery.dedupe_key, f"group:{campaign.pk}:{delivery.phone_number}")
 
     def test_a_reason_is_not_optional(self):
-        actor = self._senior_housemaster()
+        actor = self._domestic_head()
 
         for blank in ("", "   "):
             with self.subTest(reason=repr(blank)):
@@ -190,7 +205,7 @@ class EmergencySendTests(_SeniorStaffFixture):
             actor=self._headmaster("registrar"),
         )
 
-        campaign = self._send(self._senior_housemaster())
+        campaign = self._send(self._domestic_head())
 
         self.assertEqual(campaign.recipient_count, 1)
         self.assertEqual(
@@ -211,10 +226,10 @@ class EmergencySendTests(_SeniorStaffFixture):
             )
 
         with self.assertRaisesMessage(ValidationError, "opted out of SMS"):
-            self._send(self._senior_housemaster())
+            self._send(self._domestic_head())
 
     def test_the_broadcast_is_written_to_the_audit_trail(self):
-        actor = self._senior_housemaster()
+        actor = self._domestic_head()
 
         campaign = self._send(actor)
 
@@ -228,7 +243,7 @@ class EmergencySendTests(_SeniorStaffFixture):
 
     def test_every_senior_account_is_told_the_moment_it_goes_out(self):
         headmaster = self._headmaster("loud-headmaster")
-        sender = self._senior_housemaster("loud-sender")
+        sender = self._domestic_head("loud-sender")
 
         self._send(sender)
 
@@ -244,10 +259,10 @@ class EmergencySendTests(_SeniorStaffFixture):
 
 class EmergencyReviewTests(_SeniorStaffFixture):
     def _sent(self, actor=None):
-        return self._send(actor or self._senior_housemaster())
+        return self._send(actor or self._domestic_head())
 
     def test_the_sender_cannot_clear_their_own_broadcast(self):
-        sender = self._senior_housemaster("self-reviewer")
+        sender = self._domestic_head("self-reviewer")
         campaign = self._sent(sender)
 
         with self.assertRaisesMessage(ValidationError, "different"):
@@ -261,7 +276,7 @@ class EmergencyReviewTests(_SeniorStaffFixture):
         self.assertIsNone(campaign.reviewed_by)
 
     def test_a_second_senior_account_records_the_outcome(self):
-        campaign = self._sent(self._senior_housemaster("upholder-sender"))
+        campaign = self._sent(self._domestic_head("upholder-sender"))
         reviewer = self._headmaster("upholder")
 
         reviewed = decide_emergency_sms_review(
@@ -301,8 +316,8 @@ class EmergencyReviewTests(_SeniorStaffFixture):
 
     def test_only_unreviewed_broadcasts_are_awaiting_a_review(self):
         reviewer = self._headmaster("pending-checker")
-        first = self._sent(self._senior_housemaster("pending-sender-one"))
-        self._sent(self._senior_housemaster("pending-sender-two"))
+        first = self._sent(self._domestic_head("pending-sender-one"))
+        self._sent(self._domestic_head("pending-sender-two"))
 
         decide_emergency_sms_review(
             campaign_id=first.pk,
@@ -324,7 +339,7 @@ class EmergencyBroadcastPageTests(_SeniorStaffFixture):
         return reverse("core:group_sms")
 
     def test_a_senior_housemaster_can_open_the_broadcast_page(self):
-        url = self._login(self._senior_housemaster("page-senior"))
+        url = self._login(self._domestic_head("page-senior"))
 
         response = self.client.get(url)
 
@@ -334,7 +349,7 @@ class EmergencyBroadcastPageTests(_SeniorStaffFixture):
         self.assertContains(response, "$event.preventDefault()")
 
     def test_sending_from_the_page_stamps_the_account_that_sent_it(self):
-        sender = self._senior_housemaster("page-sender")
+        sender = self._domestic_head("page-sender")
         url = self._login(sender)
 
         response = self.client.post(
@@ -354,7 +369,7 @@ class EmergencyBroadcastPageTests(_SeniorStaffFixture):
 
     def test_an_unreviewed_broadcast_shows_up_awaiting_review(self):
         url = self._login(self._headmaster("page-reviewer"))
-        self._send(self._senior_housemaster("page-broadcaster"))
+        self._send(self._domestic_head("page-broadcaster"))
 
         response = self.client.get(url)
 
@@ -363,7 +378,7 @@ class EmergencyBroadcastPageTests(_SeniorStaffFixture):
         self.assertContains(response, REASON)
 
     def test_reviewing_from_the_page_clears_it_from_the_pending_table(self):
-        sender = self._senior_housemaster("page-review-sender")
+        sender = self._domestic_head("page-review-sender")
         campaign = self._send(sender)
         url = self._login(self._headmaster("page-review-actor"))
 
@@ -386,7 +401,7 @@ class EmergencyBroadcastPageTests(_SeniorStaffFixture):
 
     def test_a_reviewed_broadcast_stays_readable_on_the_page(self):
         """Break-glass history is the point of the review, so it must not vanish."""
-        campaign = self._send(self._senior_housemaster("stay-visible-sender"))
+        campaign = self._send(self._domestic_head("stay-visible-sender"))
         reviewer = self._headmaster("stay-visible-reviewer")
         url = self._login(reviewer)
         decide_emergency_sms_review(
@@ -404,10 +419,10 @@ class EmergencyBroadcastPageTests(_SeniorStaffFixture):
 
     def test_a_senior_housemaster_still_needs_a_second_person_to_send_normally(self):
         """The emergency lane must not loosen the ordinary group path."""
-        sender = self._senior_housemaster("page-ordinary")
+        sender = self._domestic_head("page-ordinary")
         url = self._login(sender)
 
-        response = self.client.post(
+        submit_resp = self.client.post(
             url,
             {
                 "action": "submit",
@@ -415,9 +430,22 @@ class EmergencyBroadcastPageTests(_SeniorStaffFixture):
                 "message": MESSAGE,
             },
         )
+        self.assertEqual(submit_resp.status_code, 302)
+        campaign = GroupSMSCampaign.objects.get()
+        self.assertEqual(campaign.status, GroupSMSCampaign.Status.PENDING)
+        self.assertEqual(SMSDelivery.objects.count(), 0)
 
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(GroupSMSCampaign.objects.exists())
+        approve_resp = self.client.post(
+            url,
+            {
+                "action": "approve",
+                "campaign_id": str(campaign.pk),
+            },
+        )
+        self.assertEqual(approve_resp.status_code, 302)
+        campaign.refresh_from_db()
+        self.assertEqual(campaign.status, GroupSMSCampaign.Status.PENDING)
+        self.assertEqual(SMSDelivery.objects.count(), 0)
 
     def test_the_broadcast_message_is_checked_before_it_is_sent(self):
         url = self._login(self._headmaster("page-blank-message"))

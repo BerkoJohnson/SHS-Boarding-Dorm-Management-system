@@ -131,6 +131,12 @@ def _make_fixtures():
         email="admin@example.com",
         password="password123",
     )
+    domestic_user = User.objects.create_user(
+        username="p1_domestic", password="password123"
+    )
+    domestic_profile = get_user_profile(domestic_user)
+    domestic_profile.role = StaffRole.DOMESTIC_HEAD
+    domestic_profile.save(update_fields=["role"])
     medical_user = User.objects.create_user(
         username="p1_medical", password="password123"
     )
@@ -149,6 +155,7 @@ def _make_fixtures():
         hm=hm,
         senior_user=senior_user,
         senior_hm=senior_hm,
+        domestic_user=domestic_user,
         admin_user=admin_user,
         medical_user=medical_user,
     )
@@ -851,7 +858,7 @@ class CapacityExceptionTests(TestCase):
     def test_time_bound_exception_allows_one_extra_placement(self):
         DormitoryCapacityException.objects.create(
             dormitory=self.dorm,
-            approved_by=self.f.senior_user,
+            approved_by=self.f.domestic_user,
             reason="Temporary overflow while a room is repaired.",
             starts_at=timezone.now() - timedelta(minutes=5),
             ends_at=timezone.now() + timedelta(days=1),
@@ -868,10 +875,19 @@ class CapacityExceptionTests(TestCase):
         with self.assertRaises(ValidationError):
             DormitoryCapacityException.objects.create(
                 dormitory=self.dorm,
-                approved_by=self.f.senior_user,
+                approved_by=self.f.domestic_user,
                 reason="Too long.",
                 starts_at=timezone.now(),
                 ends_at=timezone.now() + timedelta(days=8),
+                additional_capacity=1,
+            )
+        with self.assertRaises(ValidationError):
+            DormitoryCapacityException.objects.create(
+                dormitory=self.dorm,
+                approved_by=self.f.senior_user,
+                reason="Senior Housemaster cannot approve capacity exceptions.",
+                starts_at=timezone.now(),
+                ends_at=timezone.now() + timedelta(days=1),
                 additional_capacity=1,
             )
         with self.assertRaises(ValidationError):

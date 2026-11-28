@@ -266,12 +266,12 @@
       {% else %}
       <a href="{% if active_workspace_url %}{{ active_workspace_url }}{% else %}{% url 'core:dashboard' %}{% endif %}"
          aria-label="Dashboard"
-         {% if current_url_name == 'dashboard' %}aria-current="page"{% endif %}
-         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name == 'dashboard' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
-        {% if current_url_name == 'dashboard' %}
+         {% if current_url_name in 'dashboard domestic_head_dashboard' %}aria-current="page"{% endif %}
+         class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'dashboard domestic_head_dashboard' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
+        {% if current_url_name in 'dashboard domestic_head_dashboard' %}
           <span class="absolute left-0 top-1.5 bottom-1.5 w-1 bg-brand-500 rounded-r"></span>
         {% endif %}
-        <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name == 'dashboard' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg class="w-4 h-4 shrink-0 transition-colors {% if current_url_name in 'dashboard domestic_head_dashboard' %}text-sky-400{% else %}text-slate-400 group-hover:text-slate-200{% endif %}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>
         </svg>
         <span x-show="!sidebarCollapsed" class="truncate">Dashboard</span>
@@ -280,7 +280,7 @@
 
       {% with is_scoped_boarding=False %}
       <!-- Houses & Dormitories -->
-      {% if can_view_houses and active_workspace == 'boarding' or can_view_houses and active_workspace == 'admin' %}
+      {% if can_view_houses and active_workspace == 'boarding' or can_view_houses and active_workspace == 'domestic_head' or can_view_houses and active_workspace == 'admin' %}
       <a href="{% if can_view_house_overview %}{% url 'core:house_list' %}{% elif user_assigned_house %}{% url 'core:house_roster' user_assigned_house.pk %}{% else %}{% url 'core:house_student_roster' %}{% endif %}" 
          {% if current_url_name in 'house_list house_roster house_student_roster house_student_assignment house_bulk_room_assignment house_room_bed_allocation' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'house_list house_roster house_student_roster house_student_assignment house_bulk_room_assignment house_room_bed_allocation' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -308,7 +308,7 @@
       {% endif %}
       {% endif %}
 
-      {% if can_access_student_registry and active_workspace == 'boarding' or can_access_student_registry and active_workspace == 'admin' or can_access_student_registry and active_workspace == 'academic_head' %}
+      {% if can_access_student_registry and active_workspace == 'boarding' or can_access_student_registry and active_workspace == 'domestic_head' or can_access_student_registry and active_workspace == 'admin' or can_access_student_registry and active_workspace == 'academic_head' %}
       <a href="{% url 'core:student_registry' %}"
          {% if current_url_name in 'student_registry student_create student_edit student_import student_promotion student_registration_options student_import_template student_record student_id_card student_rotate_public_token student_photo' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'student_registry student_create student_edit student_import student_promotion student_registration_options student_import_template student_record student_id_card student_rotate_public_token student_photo' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -333,7 +333,7 @@
       {% endif %}
 
       <!-- Exeats & Movement -->
-      {% if can_view_exeats and active_workspace == 'boarding' or can_view_exeats and active_workspace == 'admin' or can_view_exeats and active_workspace == 'medical' %}
+      {% if can_view_exeats and active_workspace == 'boarding' or can_view_exeats and active_workspace == 'domestic_head' or can_view_exeats and active_workspace == 'admin' or can_view_exeats and active_workspace == 'medical' %}
       <a href="{% url 'core:exeat_list' %}" 
          {% if current_url_name in 'exeat_list exeat_create exeat_detail exeat_approvals exeat_review exeat_bulk_approve exeat_action exeat_reconcile exeat_reschedule exeat_override exeat_review_queue exeat_review_decision student_search' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'exeat_list exeat_create exeat_detail exeat_approvals exeat_review exeat_bulk_approve exeat_action exeat_reconcile exeat_reschedule exeat_override exeat_review_queue exeat_review_decision student_search' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -347,7 +347,7 @@
       </a>
       {% endif %}
 
-      {% if can_view_disputes and active_workspace == 'boarding' or can_view_late_returns and active_workspace == 'boarding' or can_view_disputes and active_workspace == 'admin' or can_view_late_returns and active_workspace == 'admin' %}
+      {% if can_view_disputes and active_workspace == 'boarding' or can_view_late_returns and active_workspace == 'boarding' or can_view_disputes and active_workspace == 'domestic_head' or can_view_late_returns and active_workspace == 'domestic_head' or can_view_disputes and active_workspace == 'admin' or can_view_late_returns and active_workspace == 'admin' %}
       <div role="group" aria-label="Student concerns" class="ml-3 border-l border-slate-800/80 pl-1">
         {% if can_view_disputes %}
         <a href="{% url 'core:dispute_cases' %}"
@@ -382,7 +382,7 @@
       </div>
       {% endif %}
 
-      {% if can_submit_teacher_incident and active_workspace == 'teaching' or can_submit_teacher_incident and active_workspace == 'boarding' or can_review_teacher_incidents and active_workspace == 'admin' or can_review_teacher_incidents and active_workspace == 'boarding' or can_review_teacher_incidents and active_workspace == 'academic_head' %}
+      {% if can_submit_teacher_incident and active_workspace == 'teaching' or can_submit_teacher_incident and active_workspace == 'boarding' or can_review_teacher_incidents and active_workspace == 'admin' or can_review_teacher_incidents and active_workspace == 'domestic_head' or can_review_teacher_incidents and active_workspace == 'boarding' or can_review_teacher_incidents and active_workspace == 'academic_head' %}
       <a href="{% url 'core:teacher_incident_list' %}" aria-label="Teacher Reports" title="Teacher Reports"
          {% if current_url_name in 'teacher_incident_list teacher_incident_create teacher_incident_detail' %}aria-current="page"{% endif %}
          class="group relative flex items-center gap-3 rounded-lg px-2.5 py-2.5 font-medium transition-all {% if current_url_name in 'teacher_incident_list teacher_incident_create teacher_incident_detail' %}bg-slate-800 text-white font-semibold shadow-sm{% else %}text-slate-300 hover:bg-slate-800/70 hover:text-white{% endif %}">
@@ -442,7 +442,7 @@
       {% endif %}
 
       <!-- Conduct & Discipline -->
-      {% if can_view_conduct and active_workspace == 'boarding' or can_view_conduct and active_workspace == 'admin' or can_view_conduct and active_workspace == 'academic_head' %}
+      {% if can_view_conduct and active_workspace == 'boarding' or can_view_conduct and active_workspace == 'domestic_head' or can_view_conduct and active_workspace == 'admin' or can_view_conduct and active_workspace == 'academic_head' %}
       <a href="{% url 'core:conduct_list' %}" 
          {% if current_url_name in 'conduct_list incident_create incident_detail' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'conduct_list incident_create incident_detail' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -458,14 +458,14 @@
       {% endwith %}
 
       <!-- Section Divider -->
-      {% if can_access_roll_call and active_workspace == 'boarding' %}
+      {% if can_access_roll_call and active_workspace == 'boarding' or can_access_roll_call and active_workspace == 'domestic_head' %}
       <div class="pt-2 pb-1">
         <div class="h-px bg-slate-800/60 mx-1"></div>
       </div>
       {% endif %}
 
       <!-- Roll Call Sessions -->
-      {% if can_access_roll_call and active_workspace == 'boarding' or can_access_roll_call and active_workspace == 'admin' %}
+      {% if can_access_roll_call and active_workspace == 'boarding' or can_access_roll_call and active_workspace == 'domestic_head' or can_access_roll_call and active_workspace == 'admin' %}
       <a href="{% url 'core:roll_call_sessions' %}"
          {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg text-slate-300 hover:bg-slate-800/70 hover:text-white font-medium transition-all relative {% if current_url_name in 'roll_call_sessions roll_call_create roll_call_complete roll_call_delete roll_call_notification_read roll_call_mark_all_present roll_call_update_entry roll_call_resolve_absence_follow_up roll_call_corrections roll_call_correction_request roll_call_correction_review' %}bg-slate-800 text-white font-semibold shadow-sm{% endif %}">
@@ -520,7 +520,7 @@
       {% endif %}
 
       <!-- Guardian SMS sending (compose, approvals, emergency broadcast, review) -->
-      {% if can_send_guardian_sms and active_workspace == 'admin' or can_send_guardian_sms and active_workspace == 'boarding' %}
+      {% if can_send_guardian_sms and active_workspace == 'admin' or can_send_guardian_sms and active_workspace == 'domestic_head' %}
       <a href="{% url 'core:group_sms' %}"
          {% if current_url_name == 'group_sms' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all relative {% if not sms_enabled %}text-slate-600{% elif current_url_name == 'group_sms' %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
@@ -536,7 +536,7 @@
       {% endif %}
 
       <!-- WhatsApp Parent Help Inbox (only visible on WhatsApp-enabled school) -->
-      {% if can_view_whatsapp_inbox and active_workspace == 'admin' or can_view_whatsapp_inbox and active_workspace == 'boarding' %}
+      {% if can_view_whatsapp_inbox and active_workspace == 'admin' or can_view_whatsapp_inbox and active_workspace == 'domestic_head' %}
       <a href="{% url 'core:whatsapp_inbox' %}"
          {% if current_url_name == 'whatsapp_inbox' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all relative {% if current_url_name == 'whatsapp_inbox' %}bg-brand-600/10 text-brand-400{% elif not whatsapp_enabled %}text-slate-600{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">
@@ -552,7 +552,7 @@
       {% endif %}
 
       <!-- Analytics & Reports -->
-      {% if can_view_reports and active_workspace == 'admin' or can_view_reports and active_workspace == 'boarding' %}
+      {% if can_view_reports and active_workspace == 'admin' or can_view_reports and active_workspace == 'domestic_head' or can_view_reports and active_workspace == 'boarding' %}
       <a href="{% url 'core:reports' %}"
          {% if current_url_name in 'reports reports_print report_export scheduled_report_emails boarding_kpi boarding_kpi_export boarding_demographics sms_usage sms_opt_out config_audit' %}aria-current="page"{% endif %}
          class="group flex items-center gap-3 px-2.5 py-2.5 rounded-lg transition-all relative {% if current_url_name in 'reports reports_print report_export scheduled_report_emails boarding_kpi boarding_kpi_export boarding_demographics sms_usage sms_opt_out config_audit' %}bg-brand-600/10 text-brand-400{% else %}text-slate-400 hover:bg-slate-800/70 hover:text-slate-200{% endif %}">

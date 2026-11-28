@@ -175,6 +175,13 @@ class _FormRosterFixture(TestCase):
         )
         return user
 
+    def _domestic_head(self, username="fs-domestic"):
+        user = User.objects.create_user(username=username, password="password123")
+        UserProfile.objects.update_or_create(
+            user=user, defaults={"role": StaffRole.DOMESTIC_HEAD}
+        )
+        return user
+
 
 class FormScopeResolverTests(_FormRosterFixture):
     def test_a_form_reaches_day_and_boarding_guardians_alike(self):
@@ -316,7 +323,7 @@ class FormScopeCampaignTests(_FormRosterFixture):
     def test_an_emergency_form_broadcast_remembers_its_form(self):
         with self.captureOnCommitCallbacks(execute=True):
             campaign = send_emergency_sms_campaign(
-                actor=self._senior_housemaster(),
+                actor=self._domestic_head(),
                 scope=GroupSMSCampaign.Scope.FORM,
                 house=None,
                 message=MESSAGE,
@@ -529,7 +536,7 @@ class GuardianSmsPageTests(_FormRosterFixture):
     def test_a_review_row_shows_which_form_the_broadcast_reached(self):
         with self.captureOnCommitCallbacks(execute=True):
             send_emergency_sms_campaign(
-                actor=self._senior_housemaster("page-row-sender"),
+                actor=self._domestic_head("page-row-sender"),
                 scope=GroupSMSCampaign.Scope.FORM,
                 house=None,
                 message=MESSAGE,

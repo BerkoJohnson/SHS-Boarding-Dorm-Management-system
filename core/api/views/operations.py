@@ -35,7 +35,8 @@ from core.models import (
 )
 from core.permissions import (
     ADMIN_ROLES,
-    STUDENT_RECORD_ROLES,
+    DOMESTIC_LEADERSHIP_ROLES,
+    LATE_RETURN_ROLES,
     filter_queryset_by_house,
 )
 from core.services.late_returns import resolve_late_return_incident
@@ -254,7 +255,7 @@ def cancel_gate_duty_assignment(request, assignment_id):
     return success(request, gate_duty_payload(assignment))
 
 
-@api_endpoint(["GET", "POST"], roles=ADMIN_ROLES)
+@api_endpoint(["GET", "POST"], roles=DOMESTIC_LEADERSHIP_ROLES)
 @idempotent
 def dormitory_capacity_exceptions(request):
     if request.method == "POST":
@@ -348,7 +349,7 @@ def dormitory_capacity_exceptions(request):
 
 @api_endpoint(
     ["GET"],
-    roles=STUDENT_RECORD_ROLES,
+    roles=LATE_RETURN_ROLES,
     features=("exeat_gate",),
 )
 def late_return_incidents(request):
@@ -386,7 +387,7 @@ def late_return_incidents(request):
 
 @api_endpoint(
     ["GET"],
-    roles=STUDENT_RECORD_ROLES,
+    roles=LATE_RETURN_ROLES,
     features=("exeat_gate",),
 )
 def late_return_detail(request, incident_id):
@@ -398,7 +399,7 @@ def late_return_detail(request, incident_id):
 
 @api_endpoint(
     ["POST"],
-    roles=STUDENT_RECORD_ROLES,
+    roles=LATE_RETURN_ROLES,
     features=("exeat_gate",),
 )
 @idempotent

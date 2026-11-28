@@ -26,16 +26,34 @@ from core.models import (
 # These constants define which official StaffRole values may use each
 # functional area. Active-workspace routing separately scopes multi-role users.
 
-# Administration: System config, reports, academic term management
-ADMIN_ROLES = (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+# Administration: System config, whole-school reports, academic term & staff management
+ADMIN_ROLES = (StaffRole.ADMIN,)
 
-# Student registry: school-wide student records and placement
-STUDENT_MANAGEMENT_ROLES = ADMIN_ROLES
-STUDENT_REGISTRY_ROLES = (*STUDENT_MANAGEMENT_ROLES, StaffRole.ACADEMIC_HEAD)
+# Domestic Department Leadership: Chief Domestic Officer (Assistant Headmaster, Domestic) + System Admin
+DOMESTIC_LEADERSHIP_ROLES = (StaffRole.ADMIN, StaffRole.DOMESTIC_HEAD)
 
-# Student records: school-wide access for senior staff, house-scoped for house staff
+# School-wide Boarding & Housing Operations: Admin, Domestic Head, and Senior Housemaster
+SCHOOL_WIDE_BOARDING_ROLES = (
+    StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
+    StaffRole.SENIOR_HOUSEMASTER,
+)
+
+# Student creation, bulk import, cohort promotion & ID cards: System Admin only
+STUDENT_MANAGEMENT_ROLES = (StaffRole.ADMIN,)
+
+# Student registry view & update of existing student info (no creation/import/promotion)
+STUDENT_REGISTRY_ROLES = (
+    StaffRole.ADMIN,
+    StaffRole.ACADEMIC_HEAD,
+    StaffRole.DOMESTIC_HEAD,
+    StaffRole.SENIOR_HOUSEMASTER,
+)
+
+# Student records: school-wide access for senior/domestic/academic leadership, house-scoped for house staff
 STUDENT_RECORD_ROLES = (
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
     StaffRole.HOUSE_TUTOR,
@@ -46,15 +64,17 @@ STUDENT_RECORD_ROLES = (
 # their own house's roll call but cannot approve exeats or use gate controls.
 ROLL_CALL_ROLES = (
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
     StaffRole.HOUSE_TUTOR,
 )
 
 # Roll-call corrections: house staff request; Housemasters, Senior Housemasters,
-# and administrators can review the queue. Only ADMIN_ROLES may decide.
+# Domestic Heads, and administrators can review the queue. School-wide leaders may decide.
 ROLL_CALL_CORRECTION_ROLES = (
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
 )
@@ -68,6 +88,7 @@ GATE_ROLES = (
 # Exeat Management: Creating and viewing exeat requests
 EXEAT_ROLES = (
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
     StaffRole.HOUSE_TUTOR,
@@ -79,6 +100,7 @@ EXEAT_ROLES = (
 # The Medical role is further restricted by can_approve_exeat_check().
 EXEAT_APPROVAL_ROLES = (
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
     StaffRole.MEDICAL,
@@ -88,14 +110,16 @@ EXEAT_APPROVAL_ROLES = (
 # emergency override. Medical staff may authorize only medical passes.
 EXEAT_OVERRIDE_ROLES = (
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.MEDICAL,
 )
 
-# Exeat Creation: Tutors, Housemasters, Admins, Teachers, and Form Masters can apply on behalf of students.
-# Only EXEAT_APPROVAL_ROLES (Admins, Senior Housemasters, Housemasters, Medical) may approve.
+# Exeat Creation: Tutors, Housemasters, Admins, Domestic Heads, Teachers, and Form Masters can apply on behalf of students.
+# Only EXEAT_APPROVAL_ROLES may approve.
 EXEAT_CREATE_ROLES = (
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
     StaffRole.HOUSE_TUTOR,
@@ -106,6 +130,7 @@ EXEAT_CREATE_ROLES = (
 # Conduct & Discipline: Recording infractions
 CONDUCT_ROLES = (
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
     StaffRole.HOUSE_TUTOR,
@@ -114,19 +139,70 @@ CONDUCT_MANAGEMENT_ROLES = (*CONDUCT_ROLES, StaffRole.ACADEMIC_HEAD)
 
 DISPUTE_ROLES = (
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
 )
 
-# Reports are restricted to administrators, the Senior Housemaster, and
-# assigned Housemasters. Housemasters see only their assigned house.
+LATE_RETURN_ROLES = (
+    *SCHOOL_WIDE_BOARDING_ROLES,
+    StaffRole.HOUSEMASTER,
+)
+
+ROOM_ALLOCATION_ROLES = (
+    *SCHOOL_WIDE_BOARDING_ROLES,
+    StaffRole.HOUSEMASTER,
+)
+
+ACADEMIC_ENTITLEMENT_ROLES = frozenset(
+    {
+        StaffRole.ACADEMIC_HEAD,
+        StaffRole.HOD,
+        StaffRole.FORM_MASTER,
+        StaffRole.TEACHER,
+    }
+)
+
+
+def get_academic_school_wide_roles() -> tuple:
+    """Return ACADEMIC_HEAD for school-wide student/conduct reads only when academic_features is enabled."""
+    if feature_enabled("academic_features"):
+        return (StaffRole.ACADEMIC_HEAD,)
+    return ()
+
+
+def has_entitled_role(user, *allowed_roles) -> bool:
+    """
+    Check whether `user` holds any of `allowed_roles` via `UserProfile.has_role`,
+    suppressing academic roles when the tenant's `academic_features` entitlement is disabled.
+    """
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    profile = get_user_profile(user)
+    if not profile:
+        return False
+    effective_allowed = (
+        tuple(allowed_roles)
+        if feature_enabled("academic_features")
+        else tuple(r for r in allowed_roles if r not in ACADEMIC_ENTITLEMENT_ROLES)
+    )
+    if not effective_allowed:
+        return False
+    return profile.has_role(*effective_allowed)
+
+# Reports are restricted to System Admin (whole-school), Assistant Headmaster (Domestic)
+# (chief of housing/welfare, boarding-scoped), Senior Housemaster (core housing registers,
+# boarding-scoped), and assigned Housemasters (own house).
 REPORT_ROLES = (
     StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
 )
 
-HOUSEMASTER_ALLOWED_REPORT_TYPES = frozenset(
+SENIOR_HOUSEMASTER_ALLOWED_REPORT_TYPES = frozenset(
     {
         "housing",
         "placement_exceptions",
@@ -136,14 +212,21 @@ HOUSEMASTER_ALLOWED_REPORT_TYPES = frozenset(
         "gate_conflicts",
         "exeats",
         "overdue_register",
-        "approval_turnaround",
-        "exeat_analytics",
         "movement_concerns",
         "discipline",
+    }
+)
+
+HOUSEMASTER_ALLOWED_REPORT_TYPES = SENIOR_HOUSEMASTER_ALLOWED_REPORT_TYPES
+
+DOMESTIC_HEAD_ALLOWED_REPORT_TYPES = SENIOR_HOUSEMASTER_ALLOWED_REPORT_TYPES | frozenset(
+    {
+        "boarding_kpi",
+        "demographics",
+        "approval_turnaround",
+        "exeat_analytics",
         "conduct_normalized",
-        "intervention_effectiveness",
         "welfare_infirmary",
-        "sms_usage",
     }
 )
 
@@ -156,12 +239,29 @@ def can_access_report_type(user, report_type):
         return True
 
     profile = get_user_profile(user)
-    return (
-        not profile
-        or not profile.has_role(StaffRole.HOUSEMASTER)
-        or profile.has_role(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
-        or report_type in HOUSEMASTER_ALLOWED_REPORT_TYPES
-    )
+    if not profile:
+        return False
+    if profile.has_role(*ADMIN_ROLES):
+        return True
+    if profile.has_role(StaffRole.DOMESTIC_HEAD):
+        return report_type in DOMESTIC_HEAD_ALLOWED_REPORT_TYPES
+    if profile.has_role(StaffRole.SENIOR_HOUSEMASTER):
+        return report_type in SENIOR_HOUSEMASTER_ALLOWED_REPORT_TYPES
+    if profile.has_role(StaffRole.HOUSEMASTER):
+        return report_type in HOUSEMASTER_ALLOWED_REPORT_TYPES
+    return False
+
+
+def allowed_report_student_scopes(user) -> tuple:
+    """Return allowed student_scope filter keys ('all', 'boarding', 'day') for `user`."""
+    if not user or not user.is_authenticated:
+        return ("boarding",)
+    if user.is_superuser:
+        return ("all", "boarding", "day")
+    profile = get_user_profile(user)
+    if profile and profile.has_role(*ADMIN_ROLES):
+        return ("all", "boarding", "day")
+    return ("boarding",)
 
 
 def get_house_scope(user, *, school_wide_roles=()):
@@ -172,7 +272,7 @@ def get_house_scope(user, *, school_wide_roles=()):
     profile = get_user_profile(user)
     if (
         user.is_superuser
-        or (profile and profile.has_role(*ADMIN_ROLES))
+        or (profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES))
         or (
             profile
             and school_wide_roles
@@ -260,7 +360,7 @@ def get_roll_call_dormitories(user):
         raise PermissionDenied("An authenticated staff account is required.")
 
     profile = get_user_profile(user)
-    if user.is_superuser or (profile and profile.has_role(*ADMIN_ROLES)):
+    if user.is_superuser or (profile and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)):
         return None
     if profile is None:
         return Dormitory.objects.none()
@@ -286,8 +386,7 @@ def filter_exeats_for_user(user, queryset):
         profile
         and not user.is_superuser
         and not profile.has_role(
-            *ADMIN_ROLES,
-            StaffRole.SENIOR_HOUSEMASTER,
+            *SCHOOL_WIDE_BOARDING_ROLES,
             StaffRole.HOUSEMASTER,
             StaffRole.HOUSE_TUTOR,
             StaffRole.MEDICAL,
@@ -311,7 +410,7 @@ def filter_exeats_for_user(user, queryset):
         profile
         and profile.has_role(StaffRole.MEDICAL)
         and not user.is_superuser
-        and not profile.has_role(*ADMIN_ROLES, StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSEMASTER)
+        and not profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.HOUSEMASTER)
     ):
         return queryset.filter(exeat_type=Exeat.ExeatType.MEDICAL)
     if profile and profile.role == StaffRole.GATE_OFFICER and not user.is_superuser:
@@ -362,7 +461,7 @@ def can_approve_exeat_check(user, exeat, profile=None) -> bool:
     if not profile.has_role(*EXEAT_APPROVAL_ROLES):
         return False
     if (
-        not profile.has_role(*ADMIN_ROLES, StaffRole.SENIOR_HOUSEMASTER, StaffRole.MEDICAL)
+        not profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.MEDICAL)
         and profile.has_role(StaffRole.HOUSEMASTER)
     ):
         housemaster = getattr(user, "housemaster", None)
@@ -429,6 +528,7 @@ NON_TEACHING_ROLES = (
 
 DUAL_HAT_OFFICIAL_ROLES = (
     StaffRole.ACADEMIC_HEAD,
+    StaffRole.DOMESTIC_HEAD,
     StaffRole.SENIOR_HOUSEMASTER,
     StaffRole.HOUSEMASTER,
     StaffRole.HOD,
@@ -544,7 +644,7 @@ def is_form_master_user(user) -> bool:
 
 
 def is_form_master_for_class(user, class_group, academic_year=None) -> bool:
-    """Return True strictly if `user` is assigned as Form Master of `class_group`."""
+    """Return True strictly if `user` is assigned as Form Master of `class_group` for the given year."""
     if (
         not user
         or not getattr(user, "is_authenticated", False)
@@ -554,18 +654,65 @@ def is_form_master_for_class(user, class_group, academic_year=None) -> bool:
     profile = get_user_profile(user)
     if not profile or profile.role in NON_TEACHING_ROLES:
         return False
+    if not (profile.role == StaffRole.FORM_MASTER or profile.is_teaching_staff):
+        return False
+    from core.models import AcademicYear, FormMasterAssignment
+
+    if academic_year is not None:
+        if FormMasterAssignment.objects.filter(
+            academic_year=academic_year,
+            class_group=class_group,
+            teacher=profile,
+            is_active=True,
+        ).exists():
+            return True
+        is_live_year = academic_year.is_current or not AcademicYear.objects.filter(
+            is_current=True
+        ).exists()
+        if not is_live_year:
+            return False
+        if FormMasterAssignment.objects.filter(
+            academic_year=academic_year,
+            class_group=class_group,
+            is_active=True,
+        ).exists():
+            return False
+        return class_group.form_master_id == profile.pk
+
     if class_group.form_master_id == profile.pk:
         return True
-    from core.models import FormMasterAssignment
-
     qs = FormMasterAssignment.objects.filter(
         class_group=class_group,
         teacher=profile,
         is_active=True,
     )
-    if academic_year is not None:
-        qs = qs.filter(academic_year=academic_year)
+    if AcademicYear.objects.filter(is_current=True).exists():
+        qs = qs.filter(academic_year__is_current=True)
     return qs.exists()
+
+
+def can_lock_subject_assessment(user, subject=None) -> bool:
+    """
+    Return True strictly if `user` may lock or unlock an `Assessment` gradebook:
+    System Administrators, Assistant Headmasters (Academics), and HODs (scoped to
+    subjects in the department(s) they head). Subject teachers cannot lock/unlock.
+    """
+    if not user or not getattr(user, "is_authenticated", False):
+        return False
+    if not feature_enabled("academic_features"):
+        return False
+    if user.is_superuser or is_academic_head_or_admin(user):
+        return True
+    profile = get_user_profile(user)
+    if not profile or not profile.is_hod:
+        return False
+    if subject is None:
+        return True
+    if not getattr(subject, "department_id", None):
+        return False
+    from core.models import Department
+
+    return Department.objects.filter(pk=subject.department_id, head=profile).exists()
 
 
 def can_submit_classroom_conduct(user) -> bool:
@@ -626,6 +773,7 @@ def get_available_workspaces(user):
         return workspaces
 
     academic_enabled = feature_enabled("academic_features")
+    has_domestic_head = profile.is_domestic_head
     has_boarding = bool(
         profile.has_role(
             StaffRole.SENIOR_HOUSEMASTER, StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR
@@ -641,11 +789,22 @@ def get_available_workspaces(user):
         ("Teacher Workspace", "core:dashboard")
         if (
             profile.role == StaffRole.TEACHER
-            and not (has_boarding or has_acad_head or has_hod or has_form_master)
+            and not (
+                has_domestic_head
+                or has_boarding
+                or has_acad_head
+                or has_hod
+                or has_form_master
+            )
         )
         else ("Subject Teacher", "core:teaching_hub")
     )
     hat_specs = {}
+    if has_domestic_head:
+        hat_specs["domestic_head"] = (
+            "Assistant Headmaster (Domestic)",
+            "core:domestic_head_dashboard",
+        )
     if has_boarding:
         hat_specs["boarding"] = ("Boarding & House", "core:dashboard")
     if has_acad_head:
@@ -667,6 +826,7 @@ def get_available_workspaces(user):
         hat_specs["teaching"] = teaching_spec
 
     primary_key_map = {
+        StaffRole.DOMESTIC_HEAD: "domestic_head",
         StaffRole.SENIOR_HOUSEMASTER: "boarding",
         StaffRole.HOUSEMASTER: "boarding",
         StaffRole.HOUSE_TUTOR: "boarding",
@@ -684,6 +844,7 @@ def get_available_workspaces(user):
         _add(primary_key, label, url_name)
 
     for key in (
+        "domestic_head",
         "boarding",
         "academic_head",
         "hod",
@@ -703,6 +864,7 @@ def get_available_workspaces(user):
 # Tuples represent shared routes that accept more than one active workspace;
 # the existing role checks still authorize each specific action.
 _WORKSPACE_URL_ROUTE_MAP = {
+    "domestic_head_dashboard": "domestic_head",
     "academic_head_dashboard": "academic_head",
     "timetable_dashboard": "academic_head",
     "timetable_curriculum": "academic_head",
@@ -724,68 +886,68 @@ _WORKSPACE_URL_ROUTE_MAP = {
     "lesson_attendance": "teaching",
     "subject_assessment": "teaching",
     "teacher_student_lookup": ("admin", "teaching"),
-    "teacher_incident_list": ("admin", "boarding", "teaching", "academic_head"),
+    "teacher_incident_list": ("admin", "domestic_head", "boarding", "teaching", "academic_head"),
     "teacher_incident_create": ("admin", "boarding", "teaching"),
-    "teacher_incident_detail": ("admin", "boarding", "teaching", "academic_head"),
-    "student_registry": ("admin", "boarding", "academic_head"),
-    "student_create": ("admin", "boarding"),
-    "student_promotion": ("admin", "boarding"),
-    "student_registration_options": ("admin", "boarding", "academic_head"),
-    "student_import": ("admin", "boarding"),
-    "student_import_template": ("admin", "boarding"),
-    "student_record": ("admin", "boarding", "academic_head"),
-    "student_id_card": ("admin", "boarding"),
-    "student_rotate_public_token": ("admin", "boarding"),
-    "student_edit": ("admin", "boarding", "academic_head"),
-    "student_photo": ("admin", "boarding", "gate", "teaching", "academic_head"),
-    "house_list": ("admin", "boarding"),
-    "house_roster": ("admin", "boarding"),
-    "house_student_roster": ("admin", "boarding"),
-    "house_student_assignment": ("admin", "boarding"),
-    "house_bulk_room_assignment": ("admin", "boarding"),
-    "house_auto_placement": ("admin", "boarding"),
-    "house_room_bed_allocation": ("admin", "boarding"),
-    "house_assign_vacant_bed": ("admin", "boarding"),
-    "house_bunk_chart": ("admin", "boarding"),
-    "exeat_list": ("admin", "boarding", "medical", "teaching", "form_master"),
-    "exeat_approvals": ("admin", "boarding", "medical"),
-    "exeat_create": ("admin", "boarding", "teaching", "form_master"),
-    "exeat_detail": ("admin", "boarding", "medical", "teaching", "form_master"),
-    "exeat_review": ("admin", "boarding", "medical"),
-    "exeat_bulk_approve": ("admin", "boarding", "medical"),
-    "exeat_action": ("admin", "boarding", "medical", "teaching"),
-    "exeat_reissue_guardian_link": ("admin", "boarding"),
-    "exeat_reconcile": ("admin", "boarding", "teaching"),
-    "exeat_reschedule": ("admin", "boarding"),
-    "exeat_override": ("admin", "boarding", "medical"),
-    "exeat_review_queue": ("admin", "boarding", "medical"),
-    "exeat_review_decision": ("admin", "boarding", "medical"),
-    "student_search": ("admin", "boarding", "medical", "teaching", "gate"),
-    "roll_call_sessions": ("admin", "boarding"),
-    "roll_call_create": ("admin", "boarding"),
-    "roll_call_print_sheet": ("admin", "boarding"),
-    "roll_call_complete": ("admin", "boarding"),
-    "roll_call_delete": ("admin", "boarding"),
-    "roll_call_notification_read": ("admin", "boarding"),
-    "roll_call_mark_all_present": ("admin", "boarding"),
-    "roll_call_update_entry": ("admin", "boarding"),
-    "roll_call_resolve_absence_follow_up": ("admin", "boarding"),
-    "roll_call_corrections": ("admin", "boarding"),
-    "roll_call_correction_request": ("admin", "boarding"),
-    "roll_call_correction_review": ("admin", "boarding"),
-    "roll_call_staff_accounts": ("admin", "boarding"),
-    "conduct_list": ("admin", "boarding", "academic_head"),
-    "conduct_export": ("admin", "boarding", "academic_head"),
-    "incident_create": ("admin", "boarding", "academic_head"),
-    "incident_detail": ("admin", "boarding", "academic_head"),
-    "dispute_cases": ("admin", "boarding"),
-    "dispute_create": ("admin", "boarding"),
-    "dispute_roll_call_entries": ("admin", "boarding"),
-    "dispute_exeats": ("admin", "boarding"),
-    "dispute_detail": ("admin", "boarding"),
-    "late_return_incidents": ("admin", "boarding"),
-    "late_return_incident_resolve": ("admin", "boarding"),
-    "dormitory_capacity_exceptions": ("admin", "boarding"),
+    "teacher_incident_detail": ("admin", "domestic_head", "boarding", "teaching", "academic_head"),
+    "student_registry": ("admin", "domestic_head", "boarding", "academic_head"),
+    "student_create": ("admin",),
+    "student_promotion": ("admin",),
+    "student_registration_options": ("admin", "domestic_head", "boarding", "academic_head"),
+    "student_import": ("admin",),
+    "student_import_template": ("admin",),
+    "student_record": ("admin", "domestic_head", "boarding", "academic_head"),
+    "student_id_card": ("admin",),
+    "student_rotate_public_token": ("admin",),
+    "student_edit": ("admin", "domestic_head", "boarding", "academic_head"),
+    "student_photo": ("admin", "domestic_head", "boarding", "gate", "teaching", "academic_head"),
+    "house_list": ("admin", "domestic_head", "boarding"),
+    "house_roster": ("admin", "domestic_head", "boarding"),
+    "house_student_roster": ("admin", "domestic_head", "boarding"),
+    "house_student_assignment": ("admin", "domestic_head", "boarding"),
+    "house_bulk_room_assignment": ("admin", "domestic_head", "boarding"),
+    "house_auto_placement": ("admin", "domestic_head", "boarding"),
+    "house_room_bed_allocation": ("admin", "domestic_head", "boarding"),
+    "house_assign_vacant_bed": ("admin", "domestic_head", "boarding"),
+    "house_bunk_chart": ("admin", "domestic_head", "boarding"),
+    "exeat_list": ("admin", "domestic_head", "boarding", "medical", "teaching", "form_master"),
+    "exeat_approvals": ("admin", "domestic_head", "boarding", "medical"),
+    "exeat_create": ("admin", "domestic_head", "boarding", "teaching", "form_master"),
+    "exeat_detail": ("admin", "domestic_head", "boarding", "medical", "teaching", "form_master"),
+    "exeat_review": ("admin", "domestic_head", "boarding", "medical"),
+    "exeat_bulk_approve": ("admin", "domestic_head", "boarding", "medical"),
+    "exeat_action": ("admin", "domestic_head", "boarding", "medical", "teaching"),
+    "exeat_reissue_guardian_link": ("admin", "domestic_head", "boarding"),
+    "exeat_reconcile": ("admin", "domestic_head", "boarding", "teaching"),
+    "exeat_reschedule": ("admin", "domestic_head", "boarding"),
+    "exeat_override": ("admin", "domestic_head", "boarding", "medical"),
+    "exeat_review_queue": ("admin", "domestic_head", "medical"),
+    "exeat_review_decision": ("admin", "domestic_head", "medical"),
+    "student_search": ("admin", "domestic_head", "boarding", "medical", "teaching", "gate"),
+    "roll_call_sessions": ("admin", "domestic_head", "boarding"),
+    "roll_call_create": ("admin", "domestic_head", "boarding"),
+    "roll_call_print_sheet": ("admin", "domestic_head", "boarding"),
+    "roll_call_complete": ("admin", "domestic_head", "boarding"),
+    "roll_call_delete": ("admin", "domestic_head", "boarding"),
+    "roll_call_notification_read": ("admin", "domestic_head", "boarding"),
+    "roll_call_mark_all_present": ("admin", "domestic_head", "boarding"),
+    "roll_call_update_entry": ("admin", "domestic_head", "boarding"),
+    "roll_call_resolve_absence_follow_up": ("admin", "domestic_head", "boarding"),
+    "roll_call_corrections": ("admin", "domestic_head", "boarding"),
+    "roll_call_correction_request": ("admin", "domestic_head", "boarding"),
+    "roll_call_correction_review": ("admin", "domestic_head", "boarding"),
+    "roll_call_staff_accounts": ("admin", "domestic_head", "boarding"),
+    "conduct_list": ("admin", "domestic_head", "boarding", "academic_head"),
+    "conduct_export": ("admin", "domestic_head", "boarding", "academic_head"),
+    "incident_create": ("admin", "domestic_head", "boarding", "academic_head"),
+    "incident_detail": ("admin", "domestic_head", "boarding", "academic_head"),
+    "dispute_cases": ("admin", "domestic_head", "boarding"),
+    "dispute_create": ("admin", "domestic_head", "boarding"),
+    "dispute_roll_call_entries": ("admin", "domestic_head", "boarding"),
+    "dispute_exeats": ("admin", "domestic_head", "boarding"),
+    "dispute_detail": ("admin", "domestic_head", "boarding"),
+    "late_return_incidents": ("admin", "domestic_head", "boarding"),
+    "late_return_incident_resolve": ("admin", "domestic_head", "boarding"),
+    "dormitory_capacity_exceptions": ("admin", "domestic_head"),
     "gate_dashboard": ("admin", "gate"),
     "gate_security": ("admin", "gate"),
     "gate_find_student": ("admin", "gate"),
@@ -800,26 +962,26 @@ _WORKSPACE_URL_ROUTE_MAP = {
     "gate_duty_cancel": ("admin", "gate"),
     "sick_bay_visits": ("admin", "medical"),
     "sick_bay_visit_checkout": ("admin", "medical"),
-    "reports": ("admin", "boarding"),
-    "reports_print": ("admin", "boarding"),
-    "report_export": ("admin", "boarding"),
-    "scheduled_report_emails": ("admin", "boarding"),
-    "boarding_kpi": ("admin", "boarding"),
-    "boarding_kpi_export": ("admin", "boarding"),
-    "boarding_demographics": ("admin", "boarding"),
-    "sms_usage": ("admin", "boarding"),
-    "sms_delivery_detail": ("admin", "boarding"),
-    "group_sms": ("admin", "boarding"),
+    "reports": ("admin", "domestic_head", "boarding"),
+    "reports_print": ("admin", "domestic_head", "boarding"),
+    "report_export": ("admin", "domestic_head", "boarding"),
+    "scheduled_report_emails": ("admin", "domestic_head", "boarding"),
+    "boarding_kpi": ("admin", "domestic_head"),
+    "boarding_kpi_export": ("admin", "domestic_head"),
+    "boarding_demographics": ("admin", "domestic_head"),
+    "sms_usage": ("admin",),
+    "sms_delivery_detail": ("admin",),
+    "group_sms": ("admin", "domestic_head"),
     "sms_opt_out": ("admin",),
-    "config_audit": ("admin", "boarding"),
+    "config_audit": ("admin",),
     "operational_settings": ("admin",),
     "school_identity_settings": ("admin",),
     "send_staff_password_reset": ("admin",),
     "student_id_export_create": ("admin",),
     "student_id_export_download": ("admin",),
-    "whatsapp_inbox": ("admin", "boarding"),
-    "whatsapp_reply": ("admin", "boarding"),
-    "whatsapp_resolve_conversation": ("admin", "boarding"),
+    "whatsapp_inbox": ("admin", "domestic_head"),
+    "whatsapp_reply": ("admin", "domestic_head"),
+    "whatsapp_resolve_conversation": ("admin", "domestic_head"),
     "configuration": ("admin",),
     "configuration_entity_create": ("admin",),
     "configuration_entity_update": ("admin",),

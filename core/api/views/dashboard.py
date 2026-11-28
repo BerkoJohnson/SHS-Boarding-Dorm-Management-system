@@ -22,11 +22,11 @@ from core.models import (
     get_user_profile,
 )
 from core.permissions import (
-    ADMIN_ROLES,
     EXEAT_APPROVAL_ROLES,
     EXEAT_ROLES,
     GATE_ROLES,
     ROLL_CALL_ROLES,
+    SCHOOL_WIDE_BOARDING_ROLES,
     STUDENT_RECORD_ROLES,
     filter_exeats_for_user,
     get_house_scope,
@@ -63,10 +63,15 @@ def dashboard(request):
     }
 
     # House scope is only meaningful for roles that operate on a single house.
+    from core.permissions import get_academic_school_wide_roles, has_entitled_role
+
     scoped_roles = set(STUDENT_RECORD_ROLES) | set(ROLL_CALL_ROLES)
-    is_school_wide = user.is_superuser or role in ADMIN_ROLES
+    is_school_wide_boarding = has_entitled_role(user, *SCHOOL_WIDE_BOARDING_ROLES)
+    is_school_wide = is_school_wide_boarding or has_entitled_role(
+        user, *get_academic_school_wide_roles()
+    )
     house = None
-    if not is_school_wide and role in scoped_roles:
+    if not is_school_wide and has_entitled_role(user, *scoped_roles):
         try:
             house = get_house_scope(user)
         except DjangoPermissionDenied:
@@ -95,13 +100,13 @@ def dashboard(request):
                 status=Exeat.Status.APPROVED, expected_departure__gte=now
             ).count(),
         }
-        if role in EXEAT_APPROVAL_ROLES or user.is_superuser:
+        if has_entitled_role(user, *EXEAT_APPROVAL_ROLES):
             pending = get_approvable_pending_for_user(user)
             data["exeats"]["pending_approvals"] = pending.count()
             data["exeats"]["latest_pending"] = [
                 exeat_summary(row) for row in pending[:5]
             ]
-        if role in GATE_ROLES or user.is_superuser:
+        if has_entitled_role(user, *GATE_ROLES):
             data["gate"] = {
                 "on_pass": out_on_pass.count(),
                 "overdue": out_on_pass.filter(
@@ -109,8 +114,8 @@ def dashboard(request):
                 ).count(),
             }
 
-    if (is_school_wide or house is not None) and (
-        role in STUDENT_RECORD_ROLES or user.is_superuser
+    if (is_school_wide or house is not None) and has_entitled_role(
+        user, *STUDENT_RECORD_ROLES
     ):
         students = Student.objects.all()
         if house is not None:
@@ -129,8 +134,8 @@ def dashboard(request):
         }
 
     if (
-        (is_school_wide or house is not None)
-        and (role in ROLL_CALL_ROLES or user.is_superuser)
+        (is_school_wide_boarding or house is not None)
+        and has_entitled_role(user, *ROLL_CALL_ROLES)
         and feature_enabled("roll_call")
     ):
         sessions = RollCallSession.objects.exclude(

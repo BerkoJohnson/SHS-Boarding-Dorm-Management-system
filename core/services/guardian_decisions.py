@@ -325,13 +325,17 @@ def record_guardian_phone_decision(
                 getattr(actor, "is_superuser", False)
                 or (
                     actor_profile
-                    and (actor_profile.is_admin or actor_profile.is_senior_housemaster)
+                    and (
+                        actor_profile.is_admin
+                        or actor_profile.is_domestic_head
+                        or actor_profile.is_senior_housemaster
+                    )
                 )
             )
         )
         if not can_override_answer:
             raise GuardianDecisionError(
-                "Only an Administrator or Senior Housemaster can update an existing guardian decision."
+                "Only an Administrator, Assistant Headmaster (Domestic), or Senior Housemaster can update an existing guardian decision."
             )
         if not cleaned_notes:
             raise GuardianDecisionError(
@@ -549,7 +553,10 @@ def _notify_staff_of_guardian_decision(exeat, decision):
             housemaster = getattr(profile.user, "housemaster", None)
             is_house_hm = bool(house_id and housemaster and housemaster.house_id == house_id)
             if not (
-                profile.is_senior_housemaster or profile.is_admin or is_house_hm
+                profile.is_admin
+                or profile.is_domestic_head
+                or profile.is_senior_housemaster
+                or is_house_hm
             ):
                 continue
             user = profile.user

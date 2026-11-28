@@ -72,13 +72,35 @@ def decide_exeat_confirmation(exeat, *, confirmation_type, status, actor, notes=
         raise ValueError("This exeat does not require that confirmation.")
 
     profile = get_user_profile(actor)
-    is_admin = bool(actor and actor.is_authenticated and actor.is_superuser)
-    if profile is not None and profile.role == StaffRole.ADMIN:
-        is_admin = True
-    if not is_admin:
-        role = getattr(profile, "role", "")
-        if role and role.lower() != confirmation_type:
+    is_leadership_override = bool(
+        actor
+        and actor.is_authenticated
+        and (
+            actor.is_superuser
+            or (
+                profile is not None
+                and (
+                    profile.is_admin
+                    or profile.is_domestic_head
+                    or profile.is_senior_housemaster
+                )
+            )
+        )
+    )
+    if not is_leadership_override:
+        if profile is None:
             raise ValueError("This account is not authorized to give this confirmation.")
+        if confirmation_type == "teacher":
+            if not profile.is_teaching_staff:
+                raise ValueError(
+                    "This account is not authorized to give this confirmation."
+                )
+        else:
+            role = getattr(profile, "role", "")
+            if not role or role.lower() != confirmation_type:
+                raise ValueError(
+                    "This account is not authorized to give this confirmation."
+                )
 
     confirmation.status = status
     confirmation.confirmed_by = actor
@@ -362,22 +384,44 @@ def approve_with_override(exeat, *, actor, reason):
             "passes. Use the normal approval workflow for other leave types."
         )
     profile = get_user_profile(actor)
-    if profile is None or not profile.can_approve_exeat(locked):
+    is_superuser = bool(actor and getattr(actor, "is_superuser", False))
+    if not is_superuser and (profile is None or not profile.can_approve_exeat(locked)):
         raise ValueError("This account is not authorized to approve this pass.")
 
     if locked.exeat_type == Exeat.ExeatType.MEDICAL:
         review_type = ExeatReview.ReviewType.MEDICAL_AFTER_HOURS
-        if not (profile.is_admin or profile.is_senior_housemaster or profile.is_medical):
+        if not (
+            is_superuser
+            or (
+                profile is not None
+                and (
+                    profile.is_admin
+                    or profile.is_domestic_head
+                    or profile.is_senior_housemaster
+                    or profile.is_medical
+                )
+            )
+        ):
             raise ValueError(
-                "Medical overrides require a Medical/Infirmary Lead, Senior "
-                "Housemaster, or administrator."
+                "Medical overrides require a Medical/Infirmary Lead, Assistant Headmaster (Domestic), "
+                "Senior Housemaster, or administrator."
             )
     else:
         review_type = ExeatReview.ReviewType.EMERGENCY_OVERRIDE
-        if not (profile.is_admin or profile.is_senior_housemaster):
+        if not (
+            is_superuser
+            or (
+                profile is not None
+                and (
+                    profile.is_admin
+                    or profile.is_domestic_head
+                    or profile.is_senior_housemaster
+                )
+            )
+        ):
             raise ValueError(
-                "General emergency overrides require the Headmaster/ADMIN or "
-                "Senior Housemaster. Housemasters may initiate, not authorize."
+                "General emergency overrides require the Headmaster/ADMIN, Assistant Headmaster (Domestic), "
+                "or Senior Housemaster. Housemasters may initiate, not authorize."
             )
 
     locked.approved_by_user = actor
@@ -415,7 +459,7 @@ def approve_with_override(exeat, *, actor, reason):
 
     review_url = reverse("core:exeat_review_decision", args=[review.pk])
     _notify_roles(
-        roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+        roles=(StaffRole.ADMIN, StaffRole.DOMESTIC_HEAD),
         kind=StaffNotification.Kind.EXEAT_REVIEW,
         title="Emergency exeat review required",
         message=(
@@ -462,8 +506,12 @@ def decide_exeat_review(review, *, reviewer, outcome, notes=""):
     if locked.status != ExeatReview.Status.PENDING:
         raise ValueError("This review has already been decided.")
     profile = get_user_profile(reviewer)
-    if profile is None or not (profile.is_admin or profile.is_senior_housemaster):
-        raise ValueError("Only an administrator or Senior Housemaster can review this case.")
+    if not getattr(reviewer, "is_superuser", False) and (
+        profile is None or not (profile.is_admin or profile.is_domestic_head)
+    ):
+        raise ValueError(
+            "Only an administrator or Assistant Headmaster (Domestic) can review this case."
+        )
     if locked.authorized_by_id == reviewer.pk and not reviewer.is_superuser:
         raise ValueError("The authorizer cannot complete their own post-hoc review.")
 

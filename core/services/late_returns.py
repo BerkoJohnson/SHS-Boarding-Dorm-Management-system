@@ -50,7 +50,7 @@ def _notification_users_for_level(exeat, level):
         users.extend(
             profile.user
             for profile in UserProfile.objects.filter(
-                role=StaffRole.SENIOR_HOUSEMASTER,
+                role__in=(StaffRole.SENIOR_HOUSEMASTER, StaffRole.DOMESTIC_HEAD),
                 user__is_active=True,
             ).select_related("user")
             if profile.user is not None

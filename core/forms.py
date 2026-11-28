@@ -10,6 +10,7 @@ from django.db.models import Count, F, Q
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from tenancy.entitlements import feature_enabled
 from .models import (
     DORMITORY_GENDER_BY_STUDENT_GENDER,
     DisputeCase,
@@ -224,12 +225,21 @@ class ReportFilterForm(forms.Form):
     def __init__(self, *args, disabled_fields=(), user=None, **kwargs):
         super().__init__(*args, **kwargs)
         if user is not None:
-            from core.permissions import can_access_report_type
+            from core.permissions import allowed_report_student_scopes, can_access_report_type
 
             self.fields["report"].choices = tuple(
                 choice
                 for choice in self.fields["report"].choices
                 if can_access_report_type(user, choice[0])
+            )
+            allowed_scopes = allowed_report_student_scopes(user)
+            self.fields["student_scope"].choices = tuple(
+                choice
+                for choice in STUDENT_SCOPE_CHOICES
+                if choice[0] in allowed_scopes
+            )
+            self.fields["student_scope"].initial = (
+                "all" if "all" in allowed_scopes else "boarding"
             )
         for name in disabled_fields:
             field = self.fields.get(name)
@@ -259,6 +269,21 @@ class StudentScopeFilterForm(forms.Form):
             }
         ),
     )
+
+    def __init__(self, *args, user=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if user is not None:
+            from core.permissions import allowed_report_student_scopes
+
+            allowed_scopes = allowed_report_student_scopes(user)
+            self.fields["student_scope"].choices = tuple(
+                choice
+                for choice in STUDENT_SCOPE_CHOICES
+                if choice[0] in allowed_scopes
+            )
+            self.fields["student_scope"].initial = (
+                "all" if "all" in allowed_scopes else "boarding"
+            )
 
 
 class MovementConcernReportForm(forms.Form):
@@ -1028,12 +1053,13 @@ class StudentRegistrationForm(forms.ModelForm):
         if self.instance and self.instance.pk and self.instance.bed_number:
             self.initial.setdefault("bed_number", self.instance.bed_number)
 
-        # Academic Heads can reassign existing students; other editors retain
-        # the existing locked-class behavior.
+        # Academic Heads can reassign existing students only when academic_features
+        # is enabled on the tenant; other editors retain locked-class behavior.
         if not self.instance._state.adding:
             actor_profile = get_user_profile(self.actor) if self.actor else None
             self.fields["class_group"].disabled = not bool(
                 actor_profile
+                and feature_enabled("academic_features")
                 and actor_profile.has_role(StaffRole.ACADEMIC_HEAD)
             )
         self.fields["class_group"].required = False
@@ -2351,6 +2377,7 @@ class StaffAccountForm(forms.Form):
     DUAL_HAT_OFFICIAL_ROLES = frozenset(
         {
             StaffRole.ACADEMIC_HEAD,
+            StaffRole.DOMESTIC_HEAD,
             StaffRole.SENIOR_HOUSEMASTER,
             StaffRole.HOUSEMASTER,
             StaffRole.HOD,
@@ -2423,50 +2450,110 @@ class StaffAccountForm(forms.Form):
     )
     is_active = forms.BooleanField(required=False, initial=True, label="Account is active")
 
-    def __init__(self, *args, is_edit=False, **kwargs):
+    def __init__(
+        self,
+        *args,
+        is_edit=False,
+        editing_user=None,
+        roll_call_only=False,
+        **kwargs,
+    ):
         super().__init__(*args, **kwargs)
         self.is_edit = is_edit
+        self.editing_user = editing_user
+        self.roll_call_only = roll_call_only
         self.fields["house"].queryset = House.objects.order_by("display_order", "name")
         self.fields["department"].queryset = Department.objects.order_by("name")
         self.fields["headed_departments"].queryset = Department.objects.order_by("name")
         self.fields["form_master_classes"].queryset = ClassGroup.objects.order_by("name")
         if is_edit:
             self.fields.pop("password", None)
+        if roll_call_only:
+            allowed_boarding_roles = {
+                StaffRole.SENIOR_HOUSEMASTER,
+                StaffRole.HOUSEMASTER,
+                StaffRole.HOUSE_TUTOR,
+            }
+            if editing_user is not None:
+                existing_profile = get_user_profile(editing_user)
+                if existing_profile and existing_profile.role:
+                    allowed_boarding_roles.add(existing_profile.role)
+            self.fields["role"].choices = [
+                choice
+                for choice in StaffRole.choices
+                if choice[0] in allowed_boarding_roles
+            ]
+            for admin_only_field in (
+                "is_teacher",
+                "department",
+                "headed_departments",
+                "form_master_classes",
+                "is_active",
+            ):
+                self.fields.pop(admin_only_field, None)
 
     def clean(self):
         cleaned_data = super().clean()
         role = cleaned_data.get("role")
-        is_teacher = bool(cleaned_data.get("is_teacher"))
-        headed_departments = list(cleaned_data.get("headed_departments") or [])
-        form_master_classes = list(cleaned_data.get("form_master_classes") or [])
         house = cleaned_data.get("house")
         dormitories = cleaned_data.get("roll_call_dormitories")
 
-        if role == StaffRole.TEACHER:
-            is_teacher = True
-        elif role in NON_TEACHING_ROLES:
-            if is_teacher:
+        if self.roll_call_only:
+            existing_profile = (
+                get_user_profile(self.editing_user) if self.editing_user else None
+            )
+            cleaned_data["is_teacher"] = (
+                bool(existing_profile.is_teacher) if existing_profile else False
+            )
+            cleaned_data["department"] = (
+                existing_profile.department if existing_profile else None
+            )
+            cleaned_data["is_active"] = (
+                bool(self.editing_user.is_active) if self.editing_user else True
+            )
+        else:
+            is_teacher = bool(cleaned_data.get("is_teacher"))
+            headed_departments = list(cleaned_data.get("headed_departments") or [])
+            form_master_classes = list(cleaned_data.get("form_master_classes") or [])
+
+            if role == StaffRole.TEACHER:
+                is_teacher = True
+            elif role in NON_TEACHING_ROLES:
+                if is_teacher:
+                    self.add_error(
+                        "is_teacher",
+                        "Operational and administrative roles cannot be marked as classroom teachers.",
+                    )
+                is_teacher = False
+                cleaned_data["department"] = None
+
+            if headed_departments and role != StaffRole.HOD:
                 self.add_error(
-                    "is_teacher",
-                    "Operational and administrative roles cannot be marked as classroom teachers.",
+                    "headed_departments",
+                    "Headed departments can only be assigned when the Head of Department (HOD) role is selected.",
                 )
-            is_teacher = False
-            cleaned_data["department"] = None
 
-        if headed_departments and role != StaffRole.HOD:
-            self.add_error(
-                "headed_departments",
-                "Headed departments can only be assigned when the Head of Department (HOD) role is selected.",
-            )
+            if form_master_classes and role != StaffRole.FORM_MASTER:
+                self.add_error(
+                    "form_master_classes",
+                    "Form Master class(es) can only be selected here when the Form Master role is chosen (otherwise Assistant Headmaster / Admin assigns them later).",
+                )
 
-        if form_master_classes and role != StaffRole.FORM_MASTER:
-            self.add_error(
-                "form_master_classes",
-                "Form Master class(es) can only be selected here when the Form Master role is chosen (otherwise Assistant Headmaster / Admin assigns them later).",
-            )
+            if role != StaffRole.HOD and not is_teacher:
+                cleaned_data["department"] = None
 
-        if role != StaffRole.HOD and not is_teacher:
-            cleaned_data["department"] = None
+            cleaned_data["is_teacher"] = is_teacher
+
+        if role == StaffRole.SENIOR_HOUSEMASTER:
+            existing_shm = HouseMaster.objects.filter(is_senior_housemaster=True)
+            if self.editing_user is not None:
+                existing_shm = existing_shm.exclude(user=self.editing_user)
+            if existing_shm.exists():
+                holder = existing_shm.first()
+                self.add_error(
+                    "role",
+                    f"A Senior Housemaster already exists ({holder.full_name}). Reassign or unmark the active Senior Housemaster first.",
+                )
 
         if role in {StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR}:
             if not house and dormitories:
@@ -2502,7 +2589,6 @@ class StaffAccountForm(forms.Form):
             cleaned_data["house"] = None
             cleaned_data["roll_call_dormitories"] = Dormitory.objects.none()
 
-        cleaned_data["is_teacher"] = is_teacher
         return cleaned_data
 
 
@@ -3424,7 +3510,7 @@ class ReservedPeriodForm(forms.ModelForm):
 class AssessmentConfigForm(forms.ModelForm):
     class Meta:
         model = Assessment
-        fields = ("classwork_percentage", "exam_percentage", "is_locked")
+        fields = ("classwork_percentage", "exam_percentage")
         widgets = {
             "classwork_percentage": forms.NumberInput(attrs={"class": _INPUT_CLASS, "step": "0.01"}),
             "exam_percentage": forms.NumberInput(attrs={"class": _INPUT_CLASS, "step": "0.01"}),
@@ -3434,6 +3520,17 @@ class AssessmentConfigForm(forms.ModelForm):
 class ClassWorkForm(forms.ModelForm):
     class Meta:
         model = ClassWork
+        fields = ("title", "max_score", "date_conducted")
+        widgets = {
+            "title": forms.TextInput(attrs={"class": _INPUT_CLASS}),
+            "max_score": forms.NumberInput(attrs={"class": _INPUT_CLASS, "step": "0.01", "min": "1"}),
+            "date_conducted": forms.DateInput(attrs={"class": _INPUT_CLASS, "type": "date"}),
+        }
+
+
+class ExaminationConfigForm(forms.ModelForm):
+    class Meta:
+        model = Examination
         fields = ("title", "max_score", "date_conducted")
         widgets = {
             "title": forms.TextInput(attrs={"class": _INPUT_CLASS}),

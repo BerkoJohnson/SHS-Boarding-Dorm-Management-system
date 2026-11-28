@@ -35,9 +35,9 @@ from core.models import (
     StaffRole,
 )
 from core.permissions import (
-    ADMIN_ROLES,
     ROLL_CALL_CORRECTION_ROLES,
     ROLL_CALL_ROLES,
+    SCHOOL_WIDE_BOARDING_ROLES,
     filter_queryset_by_roll_call_dormitory,
 )
 from core.services.roll_call import (
@@ -769,7 +769,7 @@ def request_correction(request, session_id, entry_id):
     )
 
 
-@api_endpoint(["POST"], roles=ADMIN_ROLES, features=("roll_call",))
+@api_endpoint(["POST"], roles=SCHOOL_WIDE_BOARDING_ROLES, features=("roll_call",))
 @idempotent
 def decide_correction(request, correction_id):
     correction = _get_correction(request.api_user, correction_id)

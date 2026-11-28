@@ -782,12 +782,12 @@ class DormitoryCapacityException(BaseModel):
         if self.approved_by_id and not self.cancelled_at:
             profile = get_user_profile(self.approved_by)
             if profile is None or not (
-                profile.is_admin or profile.is_senior_housemaster
+                profile.is_admin or profile.is_domestic_head
             ):
                 raise ValidationError(
                     {
                         "approved_by": (
-                            "Only the Headmaster/ADMIN or Senior Housemaster may "
+                            "Only the Headmaster/ADMIN or Assistant Headmaster (Domestic) may "
                             "approve a dormitory capacity exception."
                         )
                     }
@@ -822,6 +822,7 @@ class StaffRole(models.TextChoices):
     UNASSIGNED = "UNASSIGNED", "Unassigned"
     ADMIN = "ADMIN", "System Administrator"
     ACADEMIC_HEAD = "ACADEMIC_HEAD", "Assistant Headmaster (Academics)"
+    DOMESTIC_HEAD = "DOMESTIC_HEAD", "Assistant Headmaster (Domestic)"
     HOD = "HOD", "Head of Department"
     FORM_MASTER = "FORM_MASTER", "Form Master"
     TEACHER = "TEACHER", "Teacher"
@@ -948,14 +949,12 @@ class UserProfile(BaseModel):
                     roles.add(StaffRole.HOD)
             elif self.headed_departments.exists():
                 roles.add(StaffRole.HOD)
-        if include_form_master and self.pk and self.role not in _NON_TEACHING_ROLE_VALUES:
-            cache_dict = getattr(self, "_prefetched_objects_cache", None) or {}
-            has_managed = (
-                bool(cache_dict["managed_classes"])
-                if "managed_classes" in cache_dict
-                else self.managed_classes.exists()
-            )
-            if has_managed or self.form_master_assignments.filter(is_active=True).exists():
+        if (
+            include_form_master
+            and self.pk
+            and (self.role == StaffRole.FORM_MASTER or self.is_teaching_staff)
+        ):
+            if self._has_active_form_master_assignment():
                 roles.add(StaffRole.FORM_MASTER)
         if include_house:
             housemaster = getattr(self.user, "housemaster", None)
@@ -1036,6 +1035,10 @@ class UserProfile(BaseModel):
         return self.role == StaffRole.ACADEMIC_HEAD
 
     @property
+    def is_domestic_head(self) -> bool:
+        return self.role == StaffRole.DOMESTIC_HEAD
+
+    @property
     def is_hod(self) -> bool:
         return StaffRole.HOD in self._compute_roles(include_hod=True, include_house=False)
 
@@ -1053,19 +1056,28 @@ class UserProfile(BaseModel):
             return False
         return bool(self.role == StaffRole.TEACHER or self.is_teacher)
 
+    def _has_active_form_master_assignment(self) -> bool:
+        """Return True if this profile currently manages a class in the active academic year."""
+        if not self.pk or self.role in _NON_TEACHING_ROLE_VALUES:
+            return False
+        cache_dict = getattr(self, "_prefetched_objects_cache", None) or {}
+        if "managed_classes" in cache_dict:
+            if cache_dict["managed_classes"]:
+                return True
+        elif self.managed_classes.exists():
+            return True
+        active_qs = self.form_master_assignments.filter(is_active=True)
+        if AcademicYear.objects.filter(is_current=True).exists():
+            return active_qs.filter(academic_year__is_current=True).exists()
+        return active_qs.exists()
+
     @property
     def is_form_master(self) -> bool:
         if self.role == StaffRole.FORM_MASTER:
             return True
-        if self.role in _NON_TEACHING_ROLE_VALUES or not self.pk:
+        if not self.is_teaching_staff or not self.pk:
             return False
-        cache_dict = getattr(self, "_prefetched_objects_cache", None) or {}
-        if "managed_classes" in cache_dict and cache_dict["managed_classes"]:
-            return True
-        return (
-            self.form_master_assignments.filter(is_active=True).exists()
-            or self.managed_classes.exists()
-        )
+        return self._has_active_form_master_assignment()
 
     def can_approve_exeat(self, exeat) -> bool:
         """
@@ -1075,9 +1087,9 @@ class UserProfile(BaseModel):
         Medical leads are deliberately scoped to medical passes; they must never
         inherit the broad house-management permissions by being assigned an
         ADMIN or HOUSEMASTER role as a workaround. General emergency departures
-        remain with the Headmaster/ADMIN and Senior Housemaster (D2).
+        remain with the Headmaster/ADMIN, Assistant Headmaster (Domestic), and Senior Housemaster (D2).
         """
-        if self.is_admin or self.is_senior_housemaster:
+        if self.is_admin or self.is_domestic_head or self.is_senior_housemaster:
             return True
         if self.role == StaffRole.MEDICAL:
             return exeat.exeat_type == Exeat.ExeatType.MEDICAL
@@ -1096,6 +1108,7 @@ class UserProfile(BaseModel):
         """
         if (
             self.is_admin
+            or self.is_domestic_head
             or self.is_senior_housemaster
             or self.has_role(StaffRole.HOUSE_TUTOR, StaffRole.HOUSEMASTER)
         ):
@@ -3220,13 +3233,11 @@ class GateDutyAssignment(BaseModel):
                 )
         if self.approved_by_id and not self.cancelled_at:
             approver_profile = get_user_profile(self.approved_by)
-            if approver_profile is None or not (
-                approver_profile.is_admin or approver_profile.is_senior_housemaster
-            ):
+            if approver_profile is None or not approver_profile.is_admin:
                 raise ValidationError(
                     {
                         "approved_by": (
-                            "Only the Headmaster/ADMIN or Senior Housemaster may "
+                            "Only the Headmaster/ADMIN may "
                             "approve gate duty."
                         )
                     }
@@ -5867,9 +5878,9 @@ def demote_profile_on_housemaster_delete(sender, instance, **kwargs):
 
     ``HouseMaster.save`` keeps the linked ``UserProfile.role`` in sync, but a
     deleted HouseMaster previously left the elevated role behind.  Since
-    ``SENIOR_HOUSEMASTER`` is in ``permissions.ADMIN_ROLES`` (school-wide
-    scope), a departed or reassigned senior housemaster could keep broad
-    access indefinitely.  Clearing the role here closes that gap.
+    ``SENIOR_HOUSEMASTER`` holds school-wide boarding scope, a departed or
+    reassigned senior housemaster could keep broad access indefinitely.
+    Clearing the role here closes that gap.
     """
     if not instance.user_id:
         return
@@ -5968,6 +5979,7 @@ def get_approvable_pending_for_user(user):
         return base_qs.none()
     if profile.role not in (
         StaffRole.ADMIN,
+        StaffRole.DOMESTIC_HEAD,
         StaffRole.SENIOR_HOUSEMASTER,
         StaffRole.HOUSEMASTER,
         StaffRole.MEDICAL,
@@ -5975,12 +5987,16 @@ def get_approvable_pending_for_user(user):
         return base_qs.none()
 
     # A Medical/Infirmary Lead sees only medical requests. General emergency
-    # departures stay with the Headmaster/ADMIN and Senior Housemaster.
+    # departures stay with the Headmaster/ADMIN, Domestic Head, and Senior Housemaster.
     if profile.role == StaffRole.MEDICAL:
         return base_qs.filter(exeat_type=Exeat.ExeatType.MEDICAL)
 
-    # ADMIN and SENIOR_HOUSEMASTER: school-wide
-    if profile.role in (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER):
+    # ADMIN, DOMESTIC_HEAD, and SENIOR_HOUSEMASTER: school-wide
+    if profile.role in (
+        StaffRole.ADMIN,
+        StaffRole.DOMESTIC_HEAD,
+        StaffRole.SENIOR_HOUSEMASTER,
+    ):
         return base_qs
 
     # HOUSEMASTER: only their directly assigned house
@@ -6079,7 +6095,11 @@ def get_exeat_queue_stats(scoped_pending_qs, user):
         user.is_superuser
         or (
             getattr(get_user_profile(user), "role", None)
-            in (StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER)
+            in (
+                StaffRole.ADMIN,
+                StaffRole.DOMESTIC_HEAD,
+                StaffRole.SENIOR_HOUSEMASTER,
+            )
         )
     ):
         overdue_returns_qs = overdue_returns_qs.filter(
@@ -6294,14 +6314,35 @@ class FormMasterAssignment(BaseModel):
         verbose_name = "Form Master Assignment"
         verbose_name_plural = "Form Master Assignments"
 
+    def _should_sync_live_class_group(self) -> bool:
+        if not self.academic_year_id:
+            return False
+        if self.academic_year.is_current:
+            return True
+        return not AcademicYear.objects.filter(is_current=True).exists()
+
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)
-        target_master = self.teacher if self.is_active else None
-        if self.class_group.form_master_id != (
-            target_master.pk if target_master else None
-        ):
-            self.class_group.form_master = target_master
-            self.class_group.save(update_fields=["form_master", "updated_at"])
+        if self._should_sync_live_class_group():
+            target_master = self.teacher if self.is_active else None
+            if self.class_group.form_master_id != (
+                target_master.pk if target_master else None
+            ):
+                self.class_group.form_master = target_master
+                self.class_group.save(update_fields=["form_master", "updated_at"])
+
+    def delete(self, *args, **kwargs):
+        should_clear = (
+            self._should_sync_live_class_group()
+            and self.class_group_id
+            and self.class_group.form_master_id == self.teacher_id
+        )
+        class_group = self.class_group if should_clear else None
+        result = super().delete(*args, **kwargs)
+        if class_group is not None:
+            class_group.form_master = None
+            class_group.save(update_fields=["form_master", "updated_at"])
+        return result
 
     def __str__(self):
         return f"{self.class_group.name} -> {self.teacher} ({self.academic_year.name})"
@@ -7146,15 +7187,28 @@ class Assessment(BaseModel):
             models.UniqueConstraint(
                 fields=["academic_year", "academic_term", "class_group", "subject"],
                 name="unique_assessment_per_term_class_subject",
-            )
+            ),
+            models.UniqueConstraint(
+                fields=["academic_year", "class_group", "subject"],
+                condition=models.Q(academic_term__isnull=True),
+                name="unique_assessment_null_term_class_subject",
+            ),
         ]
         verbose_name = "Subject Assessment"
         verbose_name_plural = "Subject Assessments"
 
     def clean(self):
         super().clean()
-        cw = self.classwork_percentage or Decimal("0.00")
-        ex = self.exam_percentage or Decimal("0.00")
+        cw = (
+            Decimal("0.00")
+            if self.classwork_percentage is None
+            else self.classwork_percentage
+        )
+        ex = (
+            Decimal("0.00")
+            if self.exam_percentage is None
+            else self.exam_percentage
+        )
         if cw < Decimal("0.00") or ex < Decimal("0.00"):
             raise ValidationError("Assessment percentage weights cannot be negative.")
         if cw + ex != Decimal("100.00"):
@@ -7191,6 +7245,10 @@ class ClassWork(BaseModel):
         ordering = ["date_conducted", "created_at"]
         verbose_name = "ClassWork Exercise"
         verbose_name_plural = "ClassWork Exercises"
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.title} (/{self.max_score}) - {self.assessment}"
@@ -7268,6 +7326,10 @@ class Examination(BaseModel):
         ordering = ["-date_conducted"]
         verbose_name = "Examination"
         verbose_name_plural = "Examinations"
+
+    def save(self, *args, **kwargs):
+        self.full_clean()
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.title} (/{self.max_score}) - {self.assessment}"

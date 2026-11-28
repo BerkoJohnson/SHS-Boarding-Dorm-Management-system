@@ -22,6 +22,7 @@ from core.models import (
     UserProfile,
     get_user_profile,
 )
+from core.permissions import DOMESTIC_LEADERSHIP_ROLES
 from core.services.sms import (
     enqueue_sms_delivery_task,
     normalize_phone_number,
@@ -78,7 +79,17 @@ def _require_sms_administrator(actor):
     profile = get_user_profile(actor)
     if not actor.is_superuser and (not profile or profile.role != StaffRole.ADMIN):
         raise PermissionDenied(
-            "Only an ADMIN account may manage group SMS until a bursar role exists."
+            "Only an ADMIN account may approve or reject group SMS campaigns."
+        )
+
+
+def _require_campaign_composer(actor):
+    profile = get_user_profile(actor)
+    if not actor.is_superuser and (
+        not profile or not profile.has_role(*DOMESTIC_LEADERSHIP_ROLES)
+    ):
+        raise PermissionDenied(
+            "Only an administrator or Assistant Headmaster (Domestic) may compose group SMS campaigns."
         )
 
 
@@ -179,7 +190,7 @@ def count_unreachable_for_form(house=None):
 
 @transaction.atomic
 def create_group_sms_campaign(*, actor, scope, house, message, form=""):
-    _require_sms_administrator(actor)
+    _require_campaign_composer(actor)
     form = (form or "").strip()
     recipients = get_group_sms_recipients(scope, house, form)
     idempotency_key, existing = _reserve_campaign_submission(
@@ -326,27 +337,27 @@ def decide_group_sms_campaign(*, campaign_id, actor, approve, decision_note=""):
 
 
 def _require_emergency_authority(actor):
-    """The break-glass lane follows the D2 override rule, not the ADMIN-only one."""
+    """The break-glass lane is restricted to System Admin and Assistant Headmaster (Domestic)."""
     if actor.is_superuser:
         return
     profile = get_user_profile(actor)
-    if profile and (profile.is_admin or profile.is_senior_housemaster):
+    if profile and (profile.is_admin or profile.is_domestic_head):
         return
     raise PermissionDenied(
-        "Only the Headmaster account or a Senior Housemaster may send an "
+        "Only the Headmaster account or Assistant Headmaster (Domestic) may send an "
         "emergency guardian broadcast."
     )
 
 
 def _notify_senior_staff(campaign, *, actor, withheld_count):
-    """An emergency send is only safe while senior staff can see it instantly."""
+    """An emergency send is only safe while senior domestic leadership can see it instantly."""
     try:
         seen = set()
         recipients = []
         for profile in UserProfile.objects.filter(
             user__is_active=True
         ).select_related("user"):
-            if not (profile.is_admin or profile.is_senior_housemaster):
+            if not (profile.is_admin or profile.is_domestic_head):
                 continue
             if profile.user_id in seen:
                 continue

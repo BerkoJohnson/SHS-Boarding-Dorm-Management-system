@@ -9,6 +9,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -51,7 +52,9 @@ from core.models import (
 )
 from core.permissions import (
     ADMIN_ROLES,
+    SCHOOL_WIDE_BOARDING_ROLES,
     can_access_teaching_workspace,
+    can_lock_subject_assessment,
     can_submit_classroom_conduct,
     get_available_workspaces,
     get_form_master_eligible_profiles_queryset,
@@ -59,6 +62,7 @@ from core.permissions import (
     is_academic_head_or_admin,
     is_active_workspace,
     is_form_master_user,
+    resolve_active_workspace,
     role_required,
 )
 from core.services.teacher_conduct import (
@@ -76,6 +80,8 @@ from core.services.teaching_learning import (
     assign_or_reassign_form_master,
     carry_over_form_masters_to_year,
     create_assessment_reminder,
+    create_classwork_exercise,
+    delete_classwork_exercise,
     get_academic_head_overview,
     get_class_attendance_sheet,
     get_department_teacher_attendance_summary,
@@ -88,7 +94,11 @@ from core.services.teaching_learning import (
     record_exam_marks,
     record_lesson_attendance,
     record_teacher_attendance,
+    set_assessment_lock_state,
     toggle_assessment_reminder,
+    update_assessment_weights,
+    update_classwork_exercise,
+    update_examination_config,
 )
 from core.services.timetable import (
     assign_teacher_to_subject_class,
@@ -119,7 +129,7 @@ def _requester_exeats_context(user):
 
 
 TEACHER_REPORT_ROLES = (
-    *ADMIN_ROLES,
+    *SCHOOL_WIDE_BOARDING_ROLES,
     StaffRole.HOUSEMASTER,
     StaffRole.HOUSE_TUTOR,
     StaffRole.ACADEMIC_HEAD,
@@ -311,7 +321,7 @@ def incident_detail(request, pk):
         or (
             profile
             and (
-                profile.role in (*ADMIN_ROLES, StaffRole.HOUSEMASTER)
+                profile.role in (*SCHOOL_WIDE_BOARDING_ROLES, StaffRole.HOUSEMASTER)
                 or (
                     profile.role == StaffRole.ACADEMIC_HEAD
                     and academic_head_workspace
@@ -802,6 +812,57 @@ def hod_dashboard_view(request):
             )
             return _redirect_with_year(request, "core:hod_dashboard", selected_year, extra_params=redirect_params)
 
+        elif action == "toggle_assessment_lock":
+            cg_uid = _uuid_or_none(request.POST.get("class_group_id"))
+            sub_uid = _uuid_or_none(request.POST.get("subject_id"))
+            cg_obj = ClassGroup.objects.filter(pk=cg_uid).first() if cg_uid else None
+            sub_obj = (
+                Subject.objects.select_related("department").filter(pk=sub_uid).first()
+                if sub_uid
+                else None
+            )
+            if not (cg_obj and sub_obj):
+                messages.error(request, "Invalid class group or subject for gradebook lock.")
+                return _redirect_with_year(request, "core:hod_dashboard", selected_year, extra_params=redirect_params)
+            allowed_dept_ids = {d.pk for d in scoped_departments}
+            if not (is_admin or sub_obj.department_id in allowed_dept_ids):
+                messages.error(request, "You may only lock or unlock assessments in your department.")
+                return _redirect_with_year(request, "core:hod_dashboard", selected_year, extra_params=redirect_params)
+            tc_match = (
+                TeacherClassification.objects.filter(
+                    academic_year=selected_year,
+                    class_group=cg_obj,
+                    subject=sub_obj,
+                )
+                .select_related("teacher")
+                .first()
+            )
+            target_assessment, _ = Assessment.objects.get_or_create(
+                academic_year=selected_year,
+                academic_term=active_term,
+                class_group=cg_obj,
+                subject=sub_obj,
+                defaults={"teacher": tc_match.teacher if tc_match else profile},
+            )
+            desired_raw = (request.POST.get("locked") or "").strip().lower()
+            desired_locked = (
+                desired_raw in {"1", "true", "yes"}
+                if desired_raw
+                else (not target_assessment.is_locked)
+            )
+            try:
+                set_assessment_lock_state(
+                    target_assessment, locked=desired_locked, actor=request.user
+                )
+                state_word = "locked" if desired_locked else "unlocked"
+                messages.success(
+                    request,
+                    f"Gradebook for {cg_obj.name} — {sub_obj.display_label} is now {state_word}.",
+                )
+            except PermissionDenied as err:
+                messages.error(request, str(err))
+            return _redirect_with_year(request, "core:hod_dashboard", selected_year, extra_params=redirect_params)
+
         elif action == "record_teacher_attendance":
             single_teacher_uid = _uuid_or_none(request.POST.get("teacher"))
             saved_count = 0
@@ -928,6 +989,20 @@ def hod_dashboard_view(request):
     if timetable and timetable.planned_generation_date:
         days_to_generation = (timetable.planned_generation_date - timezone.localdate()).days
 
+    locked_pairs = (
+        set(
+            Assessment.objects.filter(
+                academic_year=selected_year,
+                academic_term=active_term,
+                is_locked=True,
+            ).values_list("class_group_id", "subject_id")
+        )
+        if selected_year
+        else set()
+    )
+    for tc in allocations:
+        tc.assessment_is_locked = (tc.class_group_id, tc.subject_id) in locked_pairs
+
     return render(
         request,
         "core/teachers/hod_dashboard.html",
@@ -1032,6 +1107,53 @@ def academic_head_dashboard_view(request):
                 request,
                 f"Assigned {outcome['assigned_count']} Form Master(s) from {source_year.name} to {selected_year.name}.",
             )
+            return _redirect_with_year(request, "core:academic_head_dashboard", selected_year, extra_params=redirect_params)
+
+        elif action == "toggle_assessment_lock":
+            cg_uid = _uuid_or_none(request.POST.get("class_group_id"))
+            sub_uid = _uuid_or_none(request.POST.get("subject_id"))
+            cg_obj = ClassGroup.objects.filter(pk=cg_uid).first() if cg_uid else None
+            sub_obj = (
+                Subject.objects.select_related("department").filter(pk=sub_uid).first()
+                if sub_uid
+                else None
+            )
+            if not (cg_obj and sub_obj):
+                messages.error(request, "Invalid class group or subject for gradebook lock.")
+                return _redirect_with_year(request, "core:academic_head_dashboard", selected_year, extra_params=redirect_params)
+            tc_match = (
+                TeacherClassification.objects.filter(
+                    academic_year=selected_year,
+                    class_group=cg_obj,
+                    subject=sub_obj,
+                )
+                .select_related("teacher")
+                .first()
+            )
+            target_assessment, _ = Assessment.objects.get_or_create(
+                academic_year=selected_year,
+                academic_term=active_term,
+                class_group=cg_obj,
+                subject=sub_obj,
+                defaults={"teacher": tc_match.teacher if tc_match else profile},
+            )
+            desired_raw = (request.POST.get("locked") or "").strip().lower()
+            desired_locked = (
+                desired_raw in {"1", "true", "yes"}
+                if desired_raw
+                else (not target_assessment.is_locked)
+            )
+            try:
+                set_assessment_lock_state(
+                    target_assessment, locked=desired_locked, actor=request.user
+                )
+                state_word = "locked" if desired_locked else "unlocked"
+                messages.success(
+                    request,
+                    f"Gradebook for {cg_obj.name} — {sub_obj.display_label} is now {state_word}.",
+                )
+            except PermissionDenied as err:
+                messages.error(request, str(err))
             return _redirect_with_year(request, "core:academic_head_dashboard", selected_year, extra_params=redirect_params)
 
         elif action == "record_teacher_attendance":
@@ -1175,9 +1297,23 @@ def _handle_form_master_workspace(
             is_active=True,
         ).values_list("class_group_id", flat=True)
     )
-    direct_ids = set(
-        ClassGroup.objects.filter(form_master=profile).values_list("pk", flat=True)
-    )
+    is_live_year = selected_year.is_current or not AcademicYear.objects.filter(
+        is_current=True
+    ).exists()
+    if is_live_year:
+        taken_in_year_ids = set(
+            FormMasterAssignment.objects.filter(
+                academic_year=selected_year,
+                is_active=True,
+            ).values_list("class_group_id", flat=True)
+        )
+        direct_ids = set(
+            ClassGroup.objects.filter(form_master=profile)
+            .exclude(pk__in=taken_in_year_ids)
+            .values_list("pk", flat=True)
+        )
+    else:
+        direct_ids = set()
     managed_classes = list(
         ClassGroup.objects.filter(pk__in=(assigned_ids | direct_ids))
         .select_related("programme", "form_master__user")
@@ -1555,33 +1691,58 @@ def lesson_attendance_view(request, class_pk, subject_pk):
 def subject_assessment_view(request, class_pk, subject_pk):
     """Manage SBA ClassWork exercises, Terminal Exam marks, and WASSCE grading."""
     if not can_access_teaching_workspace(request.user):
-        messages.error(request, "Access denied: Teaching workspace permission required.")
+        messages.error(
+            request, "Access denied: Teaching workspace permission required."
+        )
         return redirect("core:dashboard")
 
     profile = get_user_profile(request.user)
     selected_year, active_term = _resolve_active_year_and_term(request)
     class_group = get_object_or_404(ClassGroup, pk=class_pk)
-    subject = get_object_or_404(Subject.objects.select_related("department"), pk=subject_pk)
+    subject = get_object_or_404(
+        Subject.objects.select_related("department"), pk=subject_pk
+    )
 
-    if not _can_teach_or_oversee(
-        request.user, profile, class_group, subject, academic_year=selected_year
-    ):
-        raise PermissionDenied("You are not assigned to manage assessments for this class and subject.")
+    is_assigned_teacher = bool(
+        request.user.is_superuser
+        or (
+            selected_year
+            and profile
+            and TeacherClassification.objects.filter(
+                academic_year=selected_year,
+                teacher=profile,
+                class_group=class_group,
+                subject=subject,
+            ).exists()
+        )
+    )
+    if not is_assigned_teacher:
+        raise PermissionDenied(
+            "You are not assigned to manage assessments for this class and subject."
+        )
 
     if not selected_year:
-        messages.error(request, "Create an Academic Year before entering assessment marks.")
+        messages.error(
+            request, "Create an Academic Year before entering assessment marks."
+        )
         return redirect("core:teaching_hub")
+
+    can_lock = can_lock_subject_assessment(request.user, subject)
+    default_teacher = profile
 
     assessment, _ = Assessment.objects.get_or_create(
         academic_year=selected_year,
         academic_term=active_term,
         class_group=class_group,
         subject=subject,
-        defaults={"teacher": profile},
+        defaults={"teacher": default_teacher},
     )
     examination, _ = Examination.objects.get_or_create(
         assessment=assessment,
-        defaults={"title": "End of Term Examination", "max_score": Decimal("100.00")},
+        defaults={
+            "title": "End of Term Examination",
+            "max_score": Decimal("100.00"),
+        },
     )
 
     students = list(
@@ -1594,17 +1755,47 @@ def subject_assessment_view(request, class_pk, subject_pk):
     if request.method == "POST":
         action = request.POST.get("action", "")
 
+        if action == "toggle_lock":
+            desired_raw = (request.POST.get("locked") or "").strip().lower()
+            desired_locked = (
+                desired_raw in {"1", "true", "yes"}
+                if desired_raw
+                else (not assessment.is_locked)
+            )
+            set_assessment_lock_state(
+                assessment, locked=desired_locked, actor=request.user
+            )
+            state_word = "locked" if desired_locked else "unlocked"
+            messages.success(
+                request,
+                f"Gradebook for {class_group.name} — {subject.display_label} is now {state_word}.",
+            )
+            return _redirect_with_year(
+                request,
+                "core:subject_assessment",
+                selected_year,
+                class_pk=class_group.pk,
+                subject_pk=subject.pk,
+            )
+
+        if not is_assigned_teacher:
+            raise PermissionDenied(
+                "Only the assigned Subject Teacher may enter or modify SBA and examination marks."
+            )
+
         if action == "update_weights":
             try:
-                assessment.classwork_percentage = Decimal(
-                    request.POST.get("classwork_percentage", "30.00")
+                cw_pct = Decimal(request.POST.get("classwork_percentage", "30.00"))
+                ex_pct = Decimal(request.POST.get("exam_percentage", "70.00"))
+                update_assessment_weights(
+                    assessment,
+                    classwork_percentage=cw_pct,
+                    exam_percentage=ex_pct,
                 )
-                assessment.exam_percentage = Decimal(
-                    request.POST.get("exam_percentage", "70.00")
+                messages.success(
+                    request,
+                    "Assessment weight configuration updated and totals recalculated.",
                 )
-                assessment.save()
-                recalculate_total_assessments(assessment)
-                messages.success(request, "Assessment weight configuration updated and totals recalculated.")
             except (InvalidOperation, ValidationError) as err:
                 messages.error(request, f"Could not update assessment weights: {err}")
             return _redirect_with_year(
@@ -1625,14 +1816,15 @@ def subject_assessment_view(request, class_pk, subject_pk):
                     if date_raw
                     else timezone.localdate()
                 )
-                ClassWork.objects.create(
-                    assessment=assessment,
+                cw = create_classwork_exercise(
+                    assessment,
                     title=title,
                     max_score=max_score,
                     date_conducted=conducted,
                 )
-                recalculate_total_assessments(assessment)
-                messages.success(request, f"Added SBA exercise '{title}' (/{max_score}).")
+                messages.success(
+                    request, f"Added SBA exercise '{cw.title}' (/{cw.max_score})."
+                )
             except (InvalidOperation, ValueError, ValidationError) as err:
                 messages.error(request, f"Could not create classwork exercise: {err}")
             return _redirect_with_year(
@@ -1643,27 +1835,166 @@ def subject_assessment_view(request, class_pk, subject_pk):
                 subject_pk=subject.pk,
             )
 
+        elif action == "edit_classwork":
+            cw_uid = _uuid_or_none(request.POST.get("classwork_id"))
+            cw_obj = (
+                ClassWork.objects.filter(pk=cw_uid, assessment=assessment).first()
+                if cw_uid
+                else None
+            )
+            if not cw_obj:
+                messages.error(request, "ClassWork exercise not found.")
+            else:
+                try:
+                    title = (request.POST.get("title") or cw_obj.title).strip()
+                    max_score = Decimal(
+                        request.POST.get("max_score", str(cw_obj.max_score))
+                    )
+                    date_raw = (request.POST.get("date_conducted") or "").strip()
+                    conducted = (
+                        datetime.strptime(date_raw, "%Y-%m-%d").date()
+                        if date_raw
+                        else cw_obj.date_conducted
+                    )
+                    updated_cw = update_classwork_exercise(
+                        cw_obj,
+                        title=title,
+                        max_score=max_score,
+                        date_conducted=conducted,
+                    )
+                    messages.success(
+                        request,
+                        f"Updated SBA exercise '{updated_cw.title}' (/{updated_cw.max_score}).",
+                    )
+                except (InvalidOperation, ValueError, ValidationError) as err:
+                    messages.error(
+                        request, f"Could not update classwork exercise: {err}"
+                    )
+            return _redirect_with_year(
+                request,
+                "core:subject_assessment",
+                selected_year,
+                class_pk=class_group.pk,
+                subject_pk=subject.pk,
+            )
+
+        elif action == "delete_classwork":
+            cw_uid = _uuid_or_none(request.POST.get("classwork_id"))
+            cw_obj = (
+                ClassWork.objects.filter(pk=cw_uid, assessment=assessment).first()
+                if cw_uid
+                else None
+            )
+            if not cw_obj:
+                messages.error(request, "ClassWork exercise not found.")
+            else:
+                try:
+                    cw_title = cw_obj.title
+                    delete_classwork_exercise(cw_obj)
+                    messages.success(
+                        request, f"Deleted SBA exercise '{cw_title}' and recalculated totals."
+                    )
+                except ValidationError as err:
+                    messages.error(
+                        request, f"Could not delete classwork exercise: {err}"
+                    )
+            return _redirect_with_year(
+                request,
+                "core:subject_assessment",
+                selected_year,
+                class_pk=class_group.pk,
+                subject_pk=subject.pk,
+            )
+
+        elif action == "update_examination":
+            try:
+                exam_title = (
+                    request.POST.get("title") or examination.title
+                ).strip()
+                exam_max = Decimal(
+                    request.POST.get("max_score", str(examination.max_score))
+                )
+                date_raw = (request.POST.get("date_conducted") or "").strip()
+                conducted = (
+                    datetime.strptime(date_raw, "%Y-%m-%d").date()
+                    if date_raw
+                    else examination.date_conducted
+                )
+                updated_exam = update_examination_config(
+                    examination,
+                    title=exam_title,
+                    max_score=exam_max,
+                    date_conducted=conducted,
+                )
+                messages.success(
+                    request,
+                    f"Updated examination '{updated_exam.title}' (/{updated_exam.max_score}).",
+                )
+            except (InvalidOperation, ValueError, ValidationError) as err:
+                messages.error(request, f"Could not update examination: {err}")
+            return _redirect_with_year(
+                request,
+                "core:subject_assessment",
+                selected_year,
+                class_pk=class_group.pk,
+                subject_pk=subject.pk,
+            )
+
         elif action == "save_marks":
             try:
-                for cw in classworks:
-                    cw_scores = {}
+                if assessment.is_locked:
+                    raise ValidationError(
+                        "This assessment is locked and cannot be modified."
+                    )
+                existing_cw_pairs = set(
+                    ClassWorkMark.objects.filter(classwork__in=classworks).values_list(
+                        "classwork_id", "student_id"
+                    )
+                )
+                existing_exam_student_ids = set(
+                    ExamMark.objects.filter(examination=examination).values_list(
+                        "student_id", flat=True
+                    )
+                )
+                with transaction.atomic():
+                    for cw in classworks:
+                        cw_scores = {}
+                        for st in students:
+                            field_key = f"cw_{cw.pk}_{st.pk}"
+                            raw_val = (request.POST.get(field_key) or "").strip()
+                            if raw_val != "":
+                                cw_scores[st.pk] = Decimal(raw_val)
+                            elif (
+                                field_key in request.POST
+                                and (cw.pk, st.pk) in existing_cw_pairs
+                            ):
+                                cw_scores[st.pk] = None
+                        if cw_scores:
+                            record_classwork_marks(
+                                cw, cw_scores, recalculate=False
+                            )
+
+                    exam_scores = {}
                     for st in students:
-                        raw_val = (request.POST.get(f"cw_{cw.pk}_{st.pk}") or "").strip()
-                        if raw_val != "":
-                            cw_scores[st.pk] = Decimal(raw_val)
-                    if cw_scores:
-                        record_classwork_marks(cw, cw_scores, recalculate=False)
+                        exam_key = f"exam_{st.pk}"
+                        raw_exam = (request.POST.get(exam_key) or "").strip()
+                        if raw_exam != "":
+                            exam_scores[st.pk] = Decimal(raw_exam)
+                        elif (
+                            exam_key in request.POST
+                            and st.pk in existing_exam_student_ids
+                        ):
+                            exam_scores[st.pk] = None
+                    if exam_scores:
+                        record_exam_marks(
+                            examination, exam_scores, recalculate=False
+                        )
 
-                exam_scores = {}
-                for st in students:
-                    raw_exam = (request.POST.get(f"exam_{st.pk}") or "").strip()
-                    if raw_exam != "":
-                        exam_scores[st.pk] = Decimal(raw_exam)
-                if exam_scores:
-                    record_exam_marks(examination, exam_scores, recalculate=False)
-
-                recalculate_total_assessments(assessment)
-                messages.success(request, "Saved marks and recalculated WASSCE grades and class positions.")
+                    recalculate_total_assessments(assessment)
+                messages.success(
+                    request,
+                    "Saved marks and recalculated WASSCE grades and class positions.",
+                )
             except (InvalidOperation, ValidationError) as err:
                 messages.error(request, f"Error saving marks: {err}")
             return _redirect_with_year(
@@ -1705,6 +2036,10 @@ def subject_assessment_view(request, class_pk, subject_pk):
             }
         )
 
+    can_edit_gradebook = bool(is_assigned_teacher and not assessment.is_locked)
+    back_url = reverse("core:teaching_hub")
+    back_label = "Teaching Hub"
+
     return render(
         request,
         "core/teachers/subject_assessment.html",
@@ -1718,5 +2053,10 @@ def subject_assessment_view(request, class_pk, subject_pk):
             "classworks": classworks,
             "student_rows": student_rows,
             "today_iso": timezone.localdate().isoformat(),
+            "can_edit_gradebook": can_edit_gradebook,
+            "is_assigned_teacher": is_assigned_teacher,
+            "can_lock_assessment": can_lock,
+            "back_url": back_url,
+            "back_label": back_label,
         },
     )

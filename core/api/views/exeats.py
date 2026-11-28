@@ -42,6 +42,7 @@ from core.models import (
     get_user_profile,
 )
 from core.permissions import (
+    DOMESTIC_LEADERSHIP_ROLES,
     EXEAT_APPROVAL_ROLES,
     EXEAT_CREATE_ROLES,
     EXEAT_ROLES,
@@ -188,13 +189,13 @@ def _apply_filters(request, queryset):
         )
     elif bucket == "pending_confirmations":
         profile = get_user_profile(request.api_user)
-        if profile is None or profile.role != StaffRole.TEACHER:
+        if profile is None or not profile.is_teaching_staff:
             raise APIError(
                 "invalid_filter",
                 "pending_confirmations is available to Teachers only.",
             )
         queryset = queryset.filter(
-            confirmations__confirmation_type=profile.role.lower(),
+            confirmations__confirmation_type="teacher",
             confirmations__status=ExeatConfirmation.Status.PENDING,
         )
     elif bucket == "active":
@@ -391,7 +392,7 @@ def bulk_approve_exeats(request):
 
 @api_endpoint(
     ["GET"],
-    roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    roles=DOMESTIC_LEADERSHIP_ROLES,
     features=("exeat_gate",),
 )
 def exeat_review_queue(request):
@@ -428,7 +429,7 @@ def exeat_review_queue(request):
 
 @api_endpoint(
     ["POST"],
-    roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    roles=DOMESTIC_LEADERSHIP_ROLES,
     features=("exeat_gate",),
 )
 @idempotent
@@ -648,7 +649,12 @@ def approve_exeat(request, exeat_id):
 
 @api_endpoint(
     ["POST"],
-    roles=(StaffRole.TEACHER, StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    roles=(
+        StaffRole.TEACHER,
+        StaffRole.ADMIN,
+        StaffRole.DOMESTIC_HEAD,
+        StaffRole.SENIOR_HOUSEMASTER,
+    ),
     features=("exeat_gate",),
 )
 @idempotent
@@ -884,7 +890,7 @@ def reconcile_exeat(request, exeat_id):
 
 @api_endpoint(
     ["POST"],
-    roles=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+    roles=DOMESTIC_LEADERSHIP_ROLES,
     features=("exeat_gate",),
 )
 @idempotent

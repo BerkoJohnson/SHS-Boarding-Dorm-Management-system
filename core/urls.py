@@ -8,6 +8,7 @@ urlpatterns = [
     path("login/", views.StaffLoginView.as_view(), name="login"),
     path("webhooks/whatsapp/", views.whatsapp_webhook_view, name="whatsapp_webhook"),
     path("", views.dashboard_view, name="dashboard"),
+    path("domestic/", views.domestic_head_dashboard_view, name="domestic_head_dashboard"),
     path("workspace/switch/", teacher_views.switch_workspace_view, name="switch_workspace"),
     path("teacher/students/", teacher_views.student_lookup, name="teacher_student_lookup"),
     path("teacher/incidents/", teacher_views.incident_list, name="teacher_incident_list"),

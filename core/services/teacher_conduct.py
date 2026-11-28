@@ -38,6 +38,7 @@ def _role(actor):
 def _review_queryset(queryset, actor):
     if actor.is_superuser or _role(actor) in (
         StaffRole.ADMIN,
+        StaffRole.DOMESTIC_HEAD,
         StaffRole.SENIOR_HOUSEMASTER,
         StaffRole.ACADEMIC_HEAD,
     ):
@@ -56,6 +57,7 @@ def teacher_incidents_for_user(user):
         return queryset.none()
     if actor.is_superuser or _role(actor) in (
         StaffRole.ADMIN,
+        StaffRole.DOMESTIC_HEAD,
         StaffRole.SENIOR_HOUSEMASTER,
         StaffRole.ACADEMIC_HEAD,
     ):
@@ -72,7 +74,7 @@ def teacher_incidents_for_user(user):
 
 def _notify_pending(report):
     recipients = get_user_model().objects.filter(is_active=True).filter(
-        Q(profile__role=StaffRole.SENIOR_HOUSEMASTER)
+        Q(profile__role__in=(StaffRole.SENIOR_HOUSEMASTER, StaffRole.DOMESTIC_HEAD))
         | Q(
             profile__role=StaffRole.HOUSEMASTER,
             housemaster__house_id=report.student.house_id,

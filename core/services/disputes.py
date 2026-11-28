@@ -16,7 +16,7 @@ from core.models import (
 
 def _notify_decision_makers(dispute):
     users = UserProfile.objects.filter(
-        role__in=(StaffRole.ADMIN, StaffRole.SENIOR_HOUSEMASTER),
+        role__in=(StaffRole.ADMIN, StaffRole.DOMESTIC_HEAD, StaffRole.SENIOR_HOUSEMASTER),
         user__is_active=True,
     ).select_related("user")
     StaffNotification.objects.bulk_create(
@@ -98,11 +98,16 @@ def decide_dispute(
     if locked.status in (DisputeCase.Status.RESOLVED, DisputeCase.Status.CLOSED):
         raise ValueError("This dispute has already been closed.")
     profile = get_user_profile(actor)
-    if profile is None or not (
-        profile.is_admin or profile.is_senior_housemaster or actor.is_superuser
+    if not getattr(actor, "is_superuser", False) and (
+        profile is None
+        or not (
+            profile.is_admin
+            or profile.is_domestic_head
+            or profile.is_senior_housemaster
+        )
     ):
         raise ValueError(
-            "Only the Headmaster/ADMIN or a Senior Housemaster can decide a dispute."
+            "Only the Headmaster/ADMIN, Assistant Headmaster (Domestic), or a Senior Housemaster can decide a dispute."
         )
     if locked.raised_by_id == actor.pk:
         # Staff may log a dispute, but cannot also be the sole decision maker.

@@ -437,6 +437,8 @@ _STAFF_ACCOUNT_FIELDS = frozenset(
         "phone_number",
         "whatsapp_opt_in",
         "role",
+        "is_teacher",
+        "house_id",
         "roll_call_dormitory_ids",
         "password",
         "is_active",
@@ -458,6 +460,7 @@ def _staff_account_payload(user):
         "email": user.email,
         "phone_number": profile.phone_number if profile else "",
         "whatsapp_opt_in": profile.whatsapp_opt_in if profile else False,
+        "is_teacher": bool(profile and profile.is_teacher),
         "roll_call_dormitory_ids": (
             [
                 str(dormitory_id)
@@ -478,7 +481,7 @@ def _staff_account_payload(user):
     }
 
 
-def _staff_account_form(payload):
+def _staff_account_form(payload, *, is_edit=False, editing_user=None):
     unknown = set(payload) - _STAFF_ACCOUNT_FIELDS
     if unknown:
         raise APIError(
@@ -499,7 +502,11 @@ def _staff_account_form(payload):
     form_data["roll_call_dormitories"] = form_data.pop(
         "roll_call_dormitory_ids", []
     )
-    form = StaffAccountForm(form_data)
+    if "house_id" in form_data:
+        form_data["house"] = form_data.pop("house_id") or ""
+    form = StaffAccountForm(
+        form_data, is_edit=is_edit, editing_user=editing_user
+    )
     form.fields["roll_call_dormitories"].queryset = Dormitory.objects.all()
     if not form.is_valid():
         raise APIError(
@@ -569,6 +576,8 @@ def staff_accounts(request):
 
     try:
         with transaction.atomic():
+            from core.services.staff_account import sync_staff_account_lifecycle
+
             user = User(
                 username=data["username"],
                 first_name=data["first_name"],
@@ -584,19 +593,31 @@ def staff_accounts(request):
             if profile.whatsapp_opt_in:
                 profile.whatsapp_consent_updated_at = timezone.now()
                 profile.whatsapp_consent_updated_by = request.api_user
-            profile.role = data["role"]
-            profile.phone_number = data["phone_number"]
             profile.save(
                 update_fields=[
-                    "role",
-                    "phone_number",
                     "whatsapp_opt_in",
                     "whatsapp_consent_updated_at",
                     "whatsapp_consent_updated_by",
                     "updated_at",
                 ]
             )
-            profile.roll_call_dormitories.set(data["roll_call_dormitories"])
+            sync_staff_account_lifecycle(
+                user,
+                profile,
+                role=data["role"],
+                is_teacher=bool(data.get("is_teacher", False)),
+                phone_number=data["phone_number"],
+                house=data.get("house"),
+                house_provided=True,
+                dormitories=data["roll_call_dormitories"],
+                dormitories_provided=True,
+                duties_submitted=True,
+                actor=request.api_user,
+            )
+            user = (
+                User.objects.select_related("profile", "housemaster__house")
+                .get(pk=user.pk)
+            )
             _write_staff_account_audit(request.api_user, user, action="created")
     except IntegrityError as error:
         if User.objects.filter(username=data["username"]).exists():
@@ -661,6 +682,8 @@ def staff_account_detail(request, staff_id):
             fields={"non_field_errors": ["The request body cannot be empty."]},
         )
     profile = getattr(user, "profile", None)
+    existing_hm = getattr(user, "housemaster", None)
+    raw_password = str(payload.get("password") or "")
     form_payload = {
         "username": user.get_username(),
         "first_name": user.first_name,
@@ -668,6 +691,12 @@ def staff_account_detail(request, staff_id):
         "email": user.email,
         "phone_number": profile.phone_number if profile else "",
         "whatsapp_opt_in": profile.whatsapp_opt_in if profile else False,
+        "is_teacher": bool(profile and profile.is_teacher),
+        "house_id": (
+            str(existing_hm.house_id)
+            if existing_hm and existing_hm.house_id
+            else ""
+        ),
         "roll_call_dormitory_ids": (
             [
                 str(dormitory_id)
@@ -683,18 +712,22 @@ def staff_account_detail(request, staff_id):
         "is_active": user.is_active,
         **payload,
     }
-    form = _staff_account_form(form_payload)
+    form = _staff_account_form(
+        form_payload, is_edit=True, editing_user=user
+    )
     data = form.cleaned_data
     try:
         with transaction.atomic():
+            from core.services.staff_account import sync_staff_account_lifecycle
+
             user.username = data["username"]
             user.first_name = data["first_name"]
             user.last_name = data["last_name"]
             user.email = data["email"]
             user.is_staff = True
             user.is_active = data["is_active"]
-            if data["password"]:
-                user.set_password(data["password"])
+            if raw_password:
+                user.set_password(raw_password)
             user.save()
             profile, profile_created = UserProfile.objects.get_or_create(user=user)
             phone_changed = not profile_created and (
@@ -708,19 +741,33 @@ def staff_account_detail(request, staff_id):
             if phone_changed or profile.whatsapp_opt_in != previous_whatsapp_opt_in:
                 profile.whatsapp_consent_updated_at = timezone.now()
                 profile.whatsapp_consent_updated_by = request.api_user
-            profile.role = data["role"]
-            profile.phone_number = data["phone_number"]
             profile.save(
                 update_fields=[
-                    "role",
-                    "phone_number",
                     "whatsapp_opt_in",
                     "whatsapp_consent_updated_at",
                     "whatsapp_consent_updated_by",
                     "updated_at",
                 ]
             )
-            profile.roll_call_dormitories.set(data["roll_call_dormitories"])
+            sync_staff_account_lifecycle(
+                user,
+                profile,
+                role=data["role"],
+                is_teacher=bool(data.get("is_teacher", False)),
+                phone_number=data["phone_number"],
+                house=data.get("house"),
+                house_provided=("house_id" in payload),
+                dormitories=data["roll_call_dormitories"],
+                dormitories_provided=True,
+                duties_submitted=(
+                    profile_created or data["role"] != profile.role
+                ),
+                actor=request.api_user,
+            )
+            user = (
+                User.objects.select_related("profile", "housemaster__house")
+                .get(pk=user.pk)
+            )
             _write_staff_account_audit(request.api_user, user, action="updated")
     except IntegrityError as error:
         if User.objects.filter(username=data["username"]).exclude(pk=staff_id).exists():
