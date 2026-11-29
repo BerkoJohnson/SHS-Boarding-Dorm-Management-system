@@ -1374,6 +1374,45 @@ class ConductViewTests(TestCase):
         )
         self.assertEqual(response.status_code, 404)
 
+    def test_conduct_list_uses_centered_incident_detail_modal(self):
+        """Conduct Register renders #conduct-detail-dialog as a bounded centered modal."""
+        response = self.client.get(reverse('core:conduct_list'))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, '<dialog id="conduct-detail-dialog"')
+        self.assertContains(response, 'data-modal-open-on-swap="#incident-detail-panel"')
+        self.assertContains(response, 'max-w-lg max-h-[90vh]')
+        self.assertNotContains(response, 'fixed inset-y-0 right-0 m-0 flex h-screen')
+
+    def test_incident_detail_view_direct_navigation_redirects_to_conduct_modal(self):
+        """Non-HTMX GET /conduct/<pk>/detail/ redirects to /conduct/?incident=<pk> inside base layout."""
+        record = DisciplinaryRecord.objects.create(
+            student=self.student,
+            offense='Unauthorized Exit',
+            description='Left compound without an approved exeat.',
+            severity=DisciplinaryRecord.Severity.MAJOR,
+            action_taken='Two weeks internal suspension',
+            logged_by=self.housemaster,
+        )
+        detail_url = reverse('core:incident_detail', args=[record.pk])
+        expected_redirect = f"{reverse('core:conduct_list')}?incident={record.pk}"
+
+        redirect_response = self.client.get(detail_url)
+        self.assertRedirects(
+            redirect_response,
+            expected_redirect,
+            fetch_redirect_response=False,
+        )
+
+        followed_response = self.client.get(detail_url, follow=True)
+        self.assertEqual(followed_response.status_code, 200)
+        self.assertTemplateUsed(followed_response, 'base.html')
+        self.assertTemplateUsed(followed_response, 'core/conduct/list.html')
+        self.assertTemplateUsed(
+            followed_response, 'core/conduct/partials/incident_detail_drawer.html'
+        )
+        self.assertContains(followed_response, 'data-modal-auto-open="true"')
+        self.assertContains(followed_response, 'Unauthorized Exit')
+
     def test_incident_create_view_get(self):
         """GET /conduct/new/ renders the incident recording form."""
         response = self.client.get(f'/conduct/new/?student_id={self.student.id}')
