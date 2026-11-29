@@ -31,6 +31,7 @@
     </div>
   </header>
 
+  {% if matrix and matrix.timeslots %}
   <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
     <table class="w-full min-w-[920px] border-collapse text-center text-xs">
       <thead>
@@ -74,6 +75,11 @@
       </tbody>
     </table>
   </div>
+  {% else %}
+  <div class="rounded-xl border border-dashed border-slate-300 bg-white p-8 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-[#131b2e] dark:text-slate-400">
+    No timetable has been generated for {{ selected_year.name|default:"this academic year" }} yet.
+  </div>
+  {% endif %}
 </div>
 {% endblock %}
 

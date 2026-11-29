@@ -6338,6 +6338,28 @@ class FormMasterAssignment(BaseModel):
         class_group = self.class_group if should_clear else None
         result = super().delete(*args, **kwargs)
         if class_group is not None:
+            fallback = (
+                FormMasterAssignment.objects.filter(
+                    class_group=class_group,
+                    is_active=True,
+                )
+                .exclude(academic_year__is_current=False)
+                .select_related("teacher")
+                .first()
+            )
+            class_group.form_master = fallback.teacher if fallback else None
+            class_group.save(update_fields=["form_master", "updated_at"])
+        return result
+
+    def delete(self, *args, **kwargs):
+        should_clear = (
+            self._should_sync_live_class_group()
+            and self.class_group_id
+            and self.class_group.form_master_id == self.teacher_id
+        )
+        class_group = self.class_group if should_clear else None
+        result = super().delete(*args, **kwargs)
+        if class_group is not None:
             class_group.form_master = None
             class_group.save(update_fields=["form_master", "updated_at"])
         return result
@@ -6901,9 +6923,22 @@ class ReservedPeriod(BaseModel):
             return True
         return class_group.level_choice == self.applies_to_level
 
+    def clean(self):
+        super().clean()
+        if self.timetable_id and self.timeslot_id:
+            if self.timeslot.timetable_id != self.timetable_id:
+                raise ValidationError(
+                    {"timeslot": "Reserved period time slot must belong to the same timetable."}
+                )
+            if self.timeslot.type != TimeSlot.SlotType.LESSON:
+                raise ValidationError(
+                    {"timeslot": "Reserved events can only be placed on Lesson time slots."}
+                )
+
     def save(self, *args, **kwargs):
         if not self.short_code:
             self.short_code = self.name[:20]
+        self.full_clean()
         super().save(*args, **kwargs)
 
     def __str__(self):
@@ -7090,6 +7125,18 @@ class LessonAttendance(BaseModel):
 
     class Meta:
         ordering = ["-date", "-created_at"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["academic_year", "class_group", "subject", "teacher", "date", "period"],
+                condition=models.Q(period__isnull=False),
+                name="unique_lesson_attendance_with_period",
+            ),
+            models.UniqueConstraint(
+                fields=["academic_year", "class_group", "subject", "teacher", "date"],
+                condition=models.Q(period__isnull=True),
+                name="unique_lesson_attendance_without_period",
+            ),
+        ]
         verbose_name = "Lesson Attendance"
         verbose_name_plural = "Lesson Attendances"
 

@@ -3,25 +3,17 @@
 {% block title %}SMS Opt-Out Register - {{ school_configuration.name }}{% endblock %}
 
 {% block content %}
-<div class="space-y-6">
-  <header>
-    <h1 class="text-2xl font-bold text-slate-900">SMS Opt-Out Register</h1>
-    <p class="mt-1 text-sm text-slate-600">
+<div class="mx-auto max-w-6xl space-y-6">
+  <header class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 dark:border-slate-700/80 dark:bg-[#131b2e]">
+    <h1 class="text-base font-bold text-slate-900 dark:text-white sm:text-lg">SMS Opt-Out Register</h1>
+    <p class="mt-1 text-xs text-slate-600 dark:text-slate-300">
       A guardian who asks the school to stop texting is recorded here. No message
       is queued to a number on this register, including pass updates.
     </p>
   </header>
 
-  {% if messages %}
-    <ul class="space-y-2" role="status">
-      {% for message in messages %}
-        <li class="rounded-md border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800">{{ message }}</li>
-      {% endfor %}
-    </ul>
-  {% endif %}
-
-  <section class="border-b border-slate-200 pb-6">
-    <h2 class="text-base font-bold text-slate-900">Record a request</h2>
+  <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 dark:border-slate-700/80 dark:bg-[#131b2e]">
+    <h2 class="text-sm font-bold text-slate-900 dark:text-white">Record a request</h2>
     <form method="post" class="mt-4 max-w-2xl space-y-4" data-dirty-form>
       {% csrf_token %}
       {% if form.non_field_errors %}
@@ -69,42 +61,42 @@
     </form>
   </section>
 
-  <section>
-    <h2 class="text-base font-bold text-slate-900">Register</h2>
+  <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5 dark:border-slate-700/80 dark:bg-[#131b2e]">
+    <h2 class="text-sm font-bold text-slate-900 dark:text-white">Register</h2>
     <div x-data="tablePagination({{ entries|length }})" class="mt-3">
       <div class="overflow-x-auto">
-      <table class="min-w-full text-left text-sm">
-        <thead class="border-b border-slate-300 text-xs uppercase text-slate-500">
+      <table class="min-w-full text-left text-xs">
+        <thead class="border-b border-slate-200 bg-slate-50 text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:border-slate-800 dark:bg-[#0f172a]/60 dark:text-slate-400">
           <tr>
-            <th class="py-2 pr-4">Number</th>
-            <th class="py-2 pr-4">Why</th>
-            <th class="py-2 pr-4">Recorded by</th>
-            <th class="py-2 pr-4">Recorded</th>
-            <th class="py-2">Status</th>
+            <th class="px-3 py-2.5">Number</th>
+            <th class="px-3 py-2.5">Why</th>
+            <th class="px-3 py-2.5">Recorded by</th>
+            <th class="px-3 py-2.5">Recorded</th>
+            <th class="px-3 py-2.5">Status</th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-slate-200">
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
           {% for entry in entries %}
-            <tr data-table-pagination-index="{{ forloop.counter0 }}" x-show="rowIsVisible({{ forloop.counter0 }})" class="align-top">
-              <td class="py-3 pr-4 font-mono">{{ entry.phone_number }}</td>
-              <td class="max-w-md py-3 pr-4 whitespace-pre-wrap">{{ entry.reason }}</td>
-              <td class="py-3 pr-4">{{ entry.recorded_by.get_full_name|default:entry.recorded_by.username|default:"-" }}</td>
-              <td class="py-3 pr-4 whitespace-nowrap">{{ entry.created_at|date:"Y-m-d H:i" }}</td>
-              <td class="py-3">
+            <tr data-table-pagination-index="{{ forloop.counter0 }}" x-show="rowIsVisible({{ forloop.counter0 }})" class="align-top hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
+              <td class="px-3 py-2.5 font-mono text-slate-900 dark:text-white">{{ entry.phone_number }}</td>
+              <td class="max-w-md px-3 py-2.5 whitespace-pre-wrap text-slate-700 dark:text-slate-300">{{ entry.reason }}</td>
+              <td class="px-3 py-2.5 text-slate-700 dark:text-slate-300">{{ entry.recorded_by.get_full_name|default:entry.recorded_by.username|default:"-" }}</td>
+              <td class="px-3 py-2.5 whitespace-nowrap text-slate-600 dark:text-slate-400">{{ entry.created_at|date:"Y-m-d H:i" }}</td>
+              <td class="px-3 py-2.5">
                 {% if entry.active %}
-                  <form method="post" onsubmit="return confirm('Restore SMS consent for this phone number?');">
+                  <form method="post" data-confirm-message="Restore SMS consent for {{ entry.phone_number }}?" data-confirm-title="Restore SMS Consent">
                     {% csrf_token %}
                     <input type="hidden" name="opt_out_id" value="{{ entry.pk }}">
-                    <button type="submit" name="action" value="revoke" class="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50">Restore consent</button>
+                    <button type="submit" name="action" value="revoke" class="rounded-md border border-emerald-300 px-3 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 dark:border-emerald-700 dark:text-emerald-300">Restore consent</button>
                   </form>
                 {% else %}
-                  <span class="text-emerald-700">Consent restored</span>
-                  <span class="block text-xs text-slate-500">{{ entry.revoked_by.get_full_name|default:entry.revoked_by.username|default:"" }} {{ entry.revoked_at|date:"Y-m-d H:i" }}</span>
+                  <span class="text-emerald-700 dark:text-emerald-400">Consent restored</span>
+                  <span class="block text-xs text-slate-500 dark:text-slate-400">{{ entry.revoked_by.get_full_name|default:entry.revoked_by.username|default:"" }} {{ entry.revoked_at|date:"Y-m-d H:i" }}</span>
                 {% endif %}
               </td>
             </tr>
           {% empty %}
-            <tr><td colspan="5" class="py-6 text-center text-slate-500">Nobody has opted out of SMS yet.</td></tr>
+            <tr><td colspan="5" class="px-3 py-6 text-center text-slate-500 dark:text-slate-400">Nobody has opted out of SMS yet.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -113,10 +105,12 @@
     </div>
   </section>
 
-  <a href="{% url 'core:sms_usage' %}" class="text-sm font-semibold text-brand-700 hover:text-brand-900">Back to SMS delivery report</a>
+  <a href="{% url 'core:sms_usage' %}" class="inline-flex text-xs font-semibold text-brand-700 hover:text-brand-900 dark:text-sky-400">&larr; Back to SMS delivery report</a>
 </div>
+{% endblock %}
+
 {% block extra_scripts %}
-<script>
+<script nonce="{{ request.csp_nonce }}">
   document.addEventListener('DOMContentLoaded', function () {
     const guardianSelect = document.getElementById('id_guardian');
     const guardianSelectWrapper = document.getElementById('guardian-select-wrapper');
@@ -184,5 +178,4 @@
     updateSelectedState();
   });
 </script>
-{% endblock %}
 {% endblock %}

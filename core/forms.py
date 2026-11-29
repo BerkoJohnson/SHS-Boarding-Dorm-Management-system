@@ -3241,6 +3241,16 @@ class DepartmentForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.fields["head"].queryset = get_hod_eligible_profiles_queryset()
 
+    def clean_code(self):
+        code = (self.cleaned_data.get("code") or "").strip().upper()
+        if code:
+            qs = Department.objects.filter(code__iexact=code)
+            if self.instance and self.instance.pk:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise ValidationError("A department with this code already exists.")
+        return code
+
 
 def _resolve_form_max_weekly_slots(
     *,
@@ -3292,6 +3302,16 @@ class SubjectForm(forms.ModelForm):
                 f"Default weekly periods cannot exceed the configured maximum of {self.max_weekly_slots} per week."
             )
         return val
+
+    def clean_code(self):
+        code = (self.cleaned_data.get("code") or "").strip().upper()
+        if code:
+            qs = Subject.objects.filter(code__iexact=code)
+            if self.instance and self.instance.pk:
+                qs = qs.exclude(pk=self.instance.pk)
+            if qs.exists():
+                raise ValidationError("A subject with this code already exists.")
+        return code
 
     class Meta:
         model = Subject
@@ -3354,6 +3374,18 @@ class BulkClassGroupGeneratorForm(forms.Form):
         widget=forms.TextInput(attrs={"class": _INPUT_CLASS}),
         help_text="Optional short code override if different from Programme.code.",
     )
+
+    def clean(self):
+        cleaned = super().clean()
+        programme = cleaned.get("programme")
+        override = (cleaned.get("short_code_override") or "").strip()
+        effective_code = override or (getattr(programme, "code", "") or "").strip()
+        if programme and not effective_code:
+            self.add_error(
+                "short_code_override",
+                "Enter a Short Code Override because this programme does not have a short code yet.",
+            )
+        return cleaned
 
 
 class FormMasterAssignmentForm(forms.ModelForm):

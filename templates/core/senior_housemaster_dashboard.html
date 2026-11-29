@@ -99,10 +99,12 @@
                 <p class="text-lg font-bold text-slate-900 dark:text-white">{{ open_dispute_count }}</p>
                 <a href="{% url 'core:dispute_cases' %}" class="text-xs text-slate-600 hover:underline dark:text-slate-300">Disputes</a>
             </div>
+            {% if academic_features_enabled %}
             <div>
                 <p class="text-lg font-bold text-amber-600 dark:text-amber-300">{{ pending_teacher_reports_count }}</p>
                 <a href="{% url 'core:teacher_incident_list' %}" class="text-xs text-slate-600 hover:underline dark:text-slate-300">Reports</a>
             </div>
+            {% endif %}
         </div>
         <div class="mt-3 border-t border-slate-100 pt-2 text-xs text-slate-600 dark:border-slate-700 dark:text-slate-300">
             {{ active_disciplinary_count }} active conduct records

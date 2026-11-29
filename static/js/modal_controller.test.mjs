@@ -316,4 +316,39 @@ describe("shared modal controller", () => {
     assert.equal(bigDialog.showModalCalls, 1);
     assert.equal(bigDialog.showCalls, 0);
   });
+
+  it("opens shared confirmation dialog for [data-confirm-message] forms and executes submit only on accept", () => {
+    const confirmDialog = createDialog("shared-confirm-dialog");
+    const acceptButton = {
+      id: "shared-confirm-accept",
+      closest(selector) {
+        return selector === "#shared-confirm-accept" ? this : null;
+      },
+    };
+    const { dispatch } = loadController([confirmDialog], false);
+    let submitted = 0;
+    let prevented = false;
+    const form = {
+      nodeName: "FORM",
+      dataset: { confirmMessage: "Delete this allocation?" },
+      requestSubmit() {
+        submitted += 1;
+      },
+    };
+
+    dispatch("submit", {
+      target: form,
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+    assert.equal(confirmDialog.open, true);
+    assert.equal(submitted, 0);
+
+    dispatch("click", { target: acceptButton });
+    assert.equal(confirmDialog.open, false);
+    assert.equal(submitted, 1);
+    assert.equal(form.dataset.confirmBypass, "1");
+  });
 });

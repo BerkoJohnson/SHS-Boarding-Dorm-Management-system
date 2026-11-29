@@ -68,7 +68,23 @@ def teacher_incidents_for_user(user):
             return queryset.filter(Q(student__house_id__in=houses) | Q(reported_by=actor))
         return queryset.filter(student__house_id__in=houses)
     if can_submit_classroom_conduct(actor):
-        return queryset.filter(reported_by=actor)
+        from core.models import ClassGroup, FormMasterAssignment
+
+        profile = getattr(actor, "profile", None)
+        own_or_form = Q(reported_by=actor)
+        if profile is not None:
+            fm_class_ids = set(
+                ClassGroup.objects.filter(form_master=profile).values_list("id", flat=True)
+            )
+            fm_class_ids.update(
+                FormMasterAssignment.objects.filter(
+                    teacher=profile,
+                    is_active=True,
+                ).values_list("class_group_id", flat=True)
+            )
+            if fm_class_ids:
+                own_or_form = own_or_form | Q(student__class_group_id__in=fm_class_ids)
+        return queryset.filter(own_or_form)
     return queryset.none()
 
 

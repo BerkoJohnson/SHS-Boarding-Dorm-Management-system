@@ -27,6 +27,20 @@
       <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Monitor teacher attendance, student class &amp; lesson attendance, SBA gradebook completion, classroom conduct, and yearly Form Master assignments.</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
+      {% if selected_year %}
+      <form method="get" class="flex items-center gap-1.5">
+        <input type="hidden" name="tab" :value="activeTab">
+        <label for="ah-year-select" class="sr-only">Academic Year</label>
+        <select id="ah-year-select" name="year" @change="$el.form.submit()" class="rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200">
+          <option value="{{ selected_year.pk }}" selected>{{ selected_year.name }}</option>
+          {% for yr in other_years %}<option value="{{ yr.pk }}">{{ yr.name }}</option>{% endfor %}
+        </select>
+      </form>
+      {% endif %}
+      <button type="button" data-modal-open="ah-send-reminder-dialog" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-slate-900 text-white hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">
+        <svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        Dispatch Reminder
+      </button>
       <a href="{% url 'core:timetable_dashboard' %}{% if selected_year %}?year={{ selected_year.pk }}{% endif %}" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60 transition">
         <svg class="h-4 w-4 text-slate-500 dark:text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
         Timetable Studio
@@ -223,14 +237,24 @@
                 <td class="px-3 py-2.5 font-semibold">{% if tr.lesson_attendance_rate is not None %}{{ tr.lesson_attendance_rate }}%{% else %}—{% endif %}</td>
                 <td class="px-3 py-2.5">{{ tr.sba_count }}</td>
                 <td class="px-3 py-2.5 text-right">
-                  <form method="post" class="inline">
-                    {% csrf_token %}
-                    <input type="hidden" name="action" value="toggle_assessment_lock">
-                    {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
-                    <input type="hidden" name="class_group_id" value="{{ tr.class_group.pk }}">
-                    <input type="hidden" name="subject_id" value="{{ tr.subject.pk }}">
-                    <button type="submit" class="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-amber-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-amber-300 dark:hover:bg-slate-700 transition">Lock / Unlock</button>
-                  </form>
+                  <div class="inline-flex items-center justify-end gap-2">
+                    {% if tr.assessment_is_locked %}
+                    <span class="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-950/50 dark:text-amber-300">Locked</span>
+                    {% else %}
+                    <span class="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">Open</span>
+                    {% endif %}
+                    <form method="post" class="inline">
+                      {% csrf_token %}
+                      <input type="hidden" name="action" value="toggle_assessment_lock">
+                      {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
+                      <input type="hidden" name="class_group_id" value="{{ tr.class_group.pk }}">
+                      <input type="hidden" name="subject_id" value="{{ tr.subject.pk }}">
+                      <input type="hidden" name="locked" value="{% if tr.assessment_is_locked %}0{% else %}1{% endif %}">
+                      <button type="submit" class="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold {% if tr.assessment_is_locked %}text-emerald-700 dark:text-emerald-300{% else %}text-amber-700 dark:text-amber-300{% endif %} hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 transition">
+                        {% if tr.assessment_is_locked %}Unlock Marks{% else %}Lock Marks{% endif %}
+                      </button>
+                    </form>
+                  </div>
                 </td>
               </tr>
               {% empty %}
@@ -418,7 +442,7 @@
   </section>
 
   <!-- Modal: Assign / Re-Assign Form Master -->
-  <dialog id="ah-assign-fm-dialog" class="w-full max-w-md rounded-2xl border border-slate-700/80 bg-[#131b2e] p-6 text-slate-100 shadow-2xl backdrop:bg-slate-950/70 backdrop:backdrop-blur-xs">
+  <dialog id="ah-assign-fm-dialog" data-modal-light-dismiss class="w-[calc(100%-2rem)] max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-6 text-slate-100 shadow-2xl backdrop:bg-slate-950/70 backdrop:backdrop-blur-xs">
     <div class="flex items-start justify-between border-b border-slate-800 pb-3">
       <div>
         <h3 class="text-base font-bold tracking-tight text-white">Assign / Re-Assign Form Master</h3>
@@ -431,22 +455,23 @@
     <form method="post" class="mt-4 space-y-3 text-xs">
       {% csrf_token %}
       <input type="hidden" name="action" value="assign_form_master">
+      <input type="hidden" name="tab" value="form_masters">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
       <div>
-        <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Class Group</label>
-        <select name="class_group" required class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
+        <label for="ah-assign-fm-class" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Class Group</label>
+        <select id="ah-assign-fm-class" name="class_group" required class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
           {% for row in class_rows %}<option value="{{ row.class_group.pk }}">{{ row.class_group.name }}{% if row.class_group.programme %} ({{ row.class_group.programme.code }}){% endif %}</option>{% endfor %}
         </select>
       </div>
       <div>
-        <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Form Master (Form Master / Teaching Staff)</label>
-        <select name="teacher" required class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
+        <label for="ah-assign-fm-teacher" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Form Master (Form Master / Teaching Staff)</label>
+        <select id="ah-assign-fm-teacher" name="teacher" required class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
           {% for tr in form_master_candidates %}<option value="{{ tr.pk }}">{{ tr.user.get_full_name|default:tr.user.username }} ({{ tr.get_role_display }})</option>{% endfor %}
         </select>
       </div>
       <div>
-        <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Assignment Note (Optional)</label>
-        <input type="text" name="notes" placeholder="e.g., Form 2 oversight duties" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
+        <label for="ah-assign-fm-notes" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Assignment Note (Optional)</label>
+        <input id="ah-assign-fm-notes" type="text" name="notes" placeholder="e.g., Form 2 oversight duties" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
       </div>
       <div class="flex items-center justify-end gap-2 border-t border-slate-800 pt-4 mt-2">
         <button type="button" data-modal-close class="rounded-xl border border-slate-700/80 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white transition">Cancel</button>
@@ -455,9 +480,65 @@
     </form>
   </dialog>
 
+  <!-- Modal: Dispatch Assessment Reminder -->
+  <dialog id="ah-send-reminder-dialog" data-modal-light-dismiss class="w-[calc(100%-2rem)] max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-6 text-slate-100 shadow-2xl backdrop:bg-slate-950/70 backdrop:backdrop-blur-xs">
+    <div class="flex items-start justify-between border-b border-slate-800 pb-3">
+      <div>
+        <h3 class="text-base font-bold tracking-tight text-white">Dispatch Assessment Reminder</h3>
+        <p class="mt-0.5 text-xs text-slate-400">Notify a teacher about an upcoming SBA or exam deadline.</p>
+      </div>
+      <button type="button" data-modal-close aria-label="Close dialog" class="rounded-lg p-1 text-slate-400 hover:text-white transition">
+        <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+      </button>
+    </div>
+    <form method="post" class="mt-4 space-y-3 text-xs">
+      {% csrf_token %}
+      <input type="hidden" name="action" value="create_assessment_reminder">
+      {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
+      <div>
+        <label for="ah-rem-teacher" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Teacher</label>
+        <select id="ah-rem-teacher" name="teacher" required class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
+          {% for tr in teachers %}<option value="{{ tr.pk }}">{{ tr.user.get_full_name|default:tr.user.username }} ({{ tr.get_role_display }})</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="ah-rem-title" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Reminder Title</label>
+        <input id="ah-rem-title" type="text" name="title" required maxlength="140" placeholder="e.g., Submit Form 3 SBA Scores" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div>
+          <label for="ah-rem-due" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Due Date</label>
+          <input id="ah-rem-due" type="date" name="due_date" required value="{{ attendance_date_iso }}" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
+        </div>
+        <div>
+          <label for="ah-rem-class" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Class (Optional)</label>
+          <select id="ah-rem-class" name="class_group" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
+            <option value="">All</option>
+            {% for cg in class_groups %}<option value="{{ cg.pk }}">{{ cg.name }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div>
+        <label for="ah-rem-subject" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Subject (Optional)</label>
+        <select id="ah-rem-subject" name="subject" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
+          <option value="">All Subjects</option>
+          {% for sub in subjects %}<option value="{{ sub.pk }}">{{ sub.display_label }} — {{ sub.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="ah-rem-notes" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Notes (Optional)</label>
+        <input id="ah-rem-notes" type="text" name="notes" maxlength="255" placeholder="Optional instructions" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
+      </div>
+      <div class="flex items-center justify-end gap-2 border-t border-slate-800 pt-4 mt-2">
+        <button type="button" data-modal-close class="rounded-xl border border-slate-700/80 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white transition">Cancel</button>
+        <button type="submit" class="inline-flex items-center gap-1.5 rounded-xl border border-slate-700/80 bg-[#0f172a] px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-slate-800 transition">Send Reminder</button>
+      </div>
+    </form>
+  </dialog>
+
   {% if other_years %}
   <!-- Modal: Yearly Form Master Carry-Over -->
-  <dialog id="ah-rollover-fm-dialog" class="w-full max-w-md rounded-2xl border border-slate-700/80 bg-[#131b2e] p-6 text-slate-100 shadow-2xl backdrop:bg-slate-950/70 backdrop:backdrop-blur-xs">
+  <dialog id="ah-rollover-fm-dialog" data-modal-light-dismiss class="w-[calc(100%-2rem)] max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-6 text-slate-100 shadow-2xl backdrop:bg-slate-950/70 backdrop:backdrop-blur-xs">
     <div class="flex items-start justify-between border-b border-slate-800 pb-3">
       <div>
         <h3 class="text-base font-bold tracking-tight text-white">Yearly Form Master Carry-Over</h3>
@@ -470,10 +551,11 @@
     <form method="post" class="mt-4 space-y-3 text-xs">
       {% csrf_token %}
       <input type="hidden" name="action" value="rollover_form_masters">
+      <input type="hidden" name="tab" value="form_masters">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
       <div>
-        <label class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Copy Assignments From Year</label>
-        <select name="source_year" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
+        <label for="ah-rollover-year" class="block text-[10px] font-semibold uppercase tracking-wider text-slate-400 mb-1">Copy Assignments From Year</label>
+        <select id="ah-rollover-year" name="source_year" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:ring-1 focus:ring-sky-500">
           {% for yr in other_years %}<option value="{{ yr.pk }}">{{ yr.name }}</option>{% endfor %}
         </select>
       </div>

@@ -137,7 +137,7 @@
                   <form method="post" action="{% url 'core:gate_terminal_action' row.exeat_id 'return' %}" class="inline-block m-0">
                     {% csrf_token %}
                     <button type="submit"
-                            class="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded text-[10px] font-semibold dark:bg-[#0f172a] dark:border dark:border-slate-700/80 shadow-xs transition cursor-pointer">
+                            class="inline-flex min-h-11 items-center justify-center px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold dark:bg-[#0f172a] dark:border dark:border-slate-700/80 shadow-xs transition cursor-pointer">
                       Log Return
                     </button>
                   </form>
@@ -216,15 +216,15 @@
                   <form method="post" action="{% url 'core:gate_terminal_action' exeat.pk 'departure' %}" class="inline-block m-0">
                     {% csrf_token %}
                     <button type="submit"
-                            class="px-2.5 py-1 bg-slate-900 hover:bg-slate-800 text-white rounded text-[10px] font-semibold dark:bg-[#0f172a] dark:border dark:border-slate-700/80 shadow-xs transition cursor-pointer">
+                            class="inline-flex min-h-11 items-center justify-center px-3 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold dark:bg-[#0f172a] dark:border dark:border-slate-700/80 shadow-xs transition cursor-pointer">
                       Log Exit
                     </button>
                   </form>
-                  {% elif not gate_departure_window_open and exeat.is_emergency_override %}
+                  {% elif can_log_gate and not gate_departure_window_open and exeat.is_emergency_override %}
                   <form method="post" action="{% url 'core:gate_terminal_action' exeat.pk 'departure' %}" class="inline-block m-0">
                     {% csrf_token %}
                     <button type="submit"
-                            class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[10px] font-semibold shadow-xs transition cursor-pointer">
+                            class="inline-flex min-h-11 items-center justify-center px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-semibold shadow-xs transition cursor-pointer">
                       Emergency Exit
                     </button>
                   </form>
@@ -249,19 +249,7 @@
         </table>
       </div>
 
-      {% if awaiting_departures.has_other_pages %}
-      <div class="px-3 py-2 border-t border-slate-100 dark:border-slate-700/60 flex items-center justify-between text-2xs text-slate-500 dark:text-slate-400">
-        <span>Page {{ awaiting_departures.number }} of {{ awaiting_departures.paginator.num_pages }}</span>
-        <div class="flex gap-1">
-          {% if awaiting_departures.has_previous %}
-            <a href="?awaiting_page={{ awaiting_departures.previous_page_number }}{% if awaiting_departures_query %}&{{ awaiting_departures_query }}{% endif %}" class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200">Prev</a>
-          {% endif %}
-          {% if awaiting_departures.has_next %}
-            <a href="?awaiting_page={{ awaiting_departures.next_page_number }}{% if awaiting_departures_query %}&{{ awaiting_departures_query }}{% endif %}" class="px-2 py-1 rounded bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-200">Next</a>
-          {% endif %}
-        </div>
-      </div>
-      {% endif %}
+      {% include "core/partials/pagination_controls.html" with pagination_page=awaiting_departures pagination_query=awaiting_departures_query pagination_parameter="awaiting_page" %}
     </div>
 
   </div>

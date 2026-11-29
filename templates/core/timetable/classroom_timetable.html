@@ -35,21 +35,21 @@
       {% csrf_token %}
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
       <div>
-        <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Period</label>
-        <select name="period_id" class="w-full px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white">
+        <label for="slot-period-id" class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Period</label>
+        <select id="slot-period-id" name="period_id" class="w-full px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white">
           {% for p in lesson_periods %}<option value="{{ p.pk }}">{{ p.get_day_display }} — {{ p.timeslot.label }} ({{ p.timeslot.start|time:"H:i" }})</option>{% empty %}<option value="">No lesson periods configured</option>{% endfor %}
         </select>
       </div>
       <div>
-        <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Subject</label>
-        <select name="subject_id" class="w-full px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white">
+        <label for="slot-subject-id" class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Subject</label>
+        <select id="slot-subject-id" name="subject_id" class="w-full px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white">
           <option value="">-- Choose Subject --</option>
           {% for s in subjects %}<option value="{{ s.pk }}">{{ s.display_label }} — {{ s.name }}</option>{% endfor %}
         </select>
       </div>
       <div>
-        <label class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Teacher</label>
-        <select name="teacher_id" class="w-full px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white">
+        <label for="slot-teacher-id" class="block font-semibold text-slate-700 dark:text-slate-300 mb-1">Teacher</label>
+        <select id="slot-teacher-id" name="teacher_id" class="w-full px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white">
           <option value="">-- Optional Teacher --</option>
           {% for tr in teachers %}<option value="{{ tr.pk }}">{{ tr.user.get_full_name|default:tr.user.username }}</option>{% endfor %}
         </select>

@@ -143,37 +143,126 @@
     if (!container || !event.detail?.message) return;
 
     const level = event.detail.level || "success";
-    const toast = document.createElement("div");
-    const colors = {
-            error: "border-rose-200 text-rose-700",
-            warning: "border-amber-200 text-amber-700",
-            info: "border-sky-200 text-sky-700",
-            success: "border-emerald-200 text-emerald-700",
+    const metaByLevel = {
+      error: {
+        border: "border-rose-200/90 shadow-rose-500/5",
+        badge: "bg-rose-100 text-rose-600 border-rose-200",
+        labelClass: "text-rose-600",
+        bar: "bg-rose-500",
+        label: "Attention",
+        iconPath: "M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z",
+      },
+      warning: {
+        border: "border-amber-200/90 shadow-amber-500/5",
+        badge: "bg-amber-100 text-amber-600 border-amber-200",
+        labelClass: "text-amber-600",
+        bar: "bg-amber-500",
+        label: "Notice",
+        iconPath: "M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
+      },
+      info: {
+        border: "border-sky-200/90 shadow-sky-500/5",
+        badge: "bg-sky-100 text-sky-600 border-sky-200",
+        labelClass: "text-sky-600",
+        bar: "bg-sky-500",
+        label: "Update",
+        iconPath: "M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z",
+      },
+      success: {
+        border: "border-emerald-200/90 shadow-emerald-500/5",
+        badge: "bg-emerald-100 text-emerald-600 border-emerald-200",
+        labelClass: "text-emerald-700",
+        bar: "bg-emerald-500",
+        label: "Success",
+        iconPath: "M5 13l4 4L19 7",
+      },
     };
-        toast.className = `pointer-events-auto flex items-start justify-between gap-3 rounded-xl border bg-white/95 px-4 py-3 text-xs font-medium shadow-xl ${colors[level] || colors.success}`;
+    const cfg = metaByLevel[level] || metaByLevel.success;
+    const ns = "http://www.w3.org/2000/svg";
+
+    const toast = document.createElement("div");
+    toast.className = `pointer-events-auto relative overflow-hidden w-full bg-white/95 backdrop-blur-md rounded-xl shadow-xl border ${cfg.border} p-3.5 transition-all`;
     toast.setAttribute("role", level === "error" ? "alert" : "status");
-        const message = document.createElement("span");
-        message.className = "min-w-0 break-words";
-        message.textContent = event.detail.message;
-        const dismiss = document.createElement("button");
-        dismiss.type = "button";
-        dismiss.className = "shrink-0 font-semibold text-slate-500 hover:text-slate-800";
-        dismiss.setAttribute("aria-label", "Dismiss notification");
-        dismiss.textContent = "Dismiss";
-        toast.append(message, dismiss);
+
+    const row = document.createElement("div");
+    row.className = "flex items-start gap-3";
+
+    const badgeWrap = document.createElement("div");
+    badgeWrap.className = "shrink-0 mt-0.5";
+    const badge = document.createElement("div");
+    badge.className = `w-7 h-7 rounded-lg ${cfg.badge} flex items-center justify-center border shadow-2xs`;
+    const iconSvg = document.createElementNS(ns, "svg");
+    iconSvg.setAttribute("class", "w-4 h-4");
+    iconSvg.setAttribute("fill", "none");
+    iconSvg.setAttribute("stroke", "currentColor");
+    iconSvg.setAttribute("viewBox", "0 0 24 24");
+    const iconPath = document.createElementNS(ns, "path");
+    iconPath.setAttribute("stroke-linecap", "round");
+    iconPath.setAttribute("stroke-linejoin", "round");
+    iconPath.setAttribute("stroke-width", level === "success" ? "2.5" : "2");
+    iconPath.setAttribute("d", cfg.iconPath);
+    iconSvg.appendChild(iconPath);
+    badge.appendChild(iconSvg);
+    badgeWrap.appendChild(badge);
+
+    const body = document.createElement("div");
+    body.className = "flex-1 min-w-0 pr-1";
+    const titleSpan = document.createElement("span");
+    titleSpan.className = `block text-[10px] font-bold uppercase tracking-wider ${cfg.labelClass}`;
+    titleSpan.textContent = cfg.label;
+    const messageEl = document.createElement("div");
+    messageEl.className = "text-xs font-medium text-slate-800 mt-0.5 leading-snug break-words";
+    messageEl.textContent = event.detail.message;
+    body.append(titleSpan, messageEl);
+
+    const dismiss = document.createElement("button");
+    dismiss.type = "button";
+    dismiss.className = "shrink-0 p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer";
+    dismiss.setAttribute("aria-label", "Dismiss");
+    dismiss.setAttribute("title", "Dismiss notification");
+    const closeSvg = document.createElementNS(ns, "svg");
+    closeSvg.setAttribute("class", "w-3.5 h-3.5");
+    closeSvg.setAttribute("fill", "none");
+    closeSvg.setAttribute("stroke", "currentColor");
+    closeSvg.setAttribute("viewBox", "0 0 24 24");
+    const closePath = document.createElementNS(ns, "path");
+    closePath.setAttribute("stroke-linecap", "round");
+    closePath.setAttribute("stroke-linejoin", "round");
+    closePath.setAttribute("stroke-width", "2.5");
+    closePath.setAttribute("d", "M6 18L18 6M6 6l12 12");
+    closeSvg.appendChild(closePath);
+    dismiss.appendChild(closeSvg);
+
+    row.append(badgeWrap, body, dismiss);
+
+    const progressTrack = document.createElement("div");
+    progressTrack.className = "absolute bottom-0 left-0 right-0 h-0.5 bg-slate-100";
+    const progressBar = document.createElement("div");
+    progressBar.className = `h-full transition-all duration-75 ${cfg.bar}`;
+    progressBar.style.width = "100%";
+    progressTrack.appendChild(progressBar);
+
+    toast.append(row, progressTrack);
     container.appendChild(toast);
-        let timer;
-        const removeToast = () => {
-            window.clearTimeout(timer);
-            toast.remove();
-        };
-        const startTimer = () => {
-            timer = window.setTimeout(removeToast, 4500);
-        };
-        dismiss.addEventListener("click", removeToast);
-        toast.addEventListener("mouseenter", () => window.clearTimeout(timer));
-        toast.addEventListener("mouseleave", startTimer);
-        startTimer();
+
+    let progress = 100;
+    let paused = false;
+    const duration = 4500;
+    const step = 50;
+    const removeToast = () => {
+      window.clearInterval(interval);
+      toast.remove();
+    };
+    const interval = window.setInterval(() => {
+      if (!paused) {
+        progress -= (step / duration) * 100;
+        progressBar.style.width = `${Math.max(0, progress)}%`;
+        if (progress <= 0) removeToast();
+      }
+    }, step);
+    dismiss.addEventListener("click", removeToast);
+    toast.addEventListener("mouseenter", () => { paused = true; });
+    toast.addEventListener("mouseleave", () => { paused = false; });
   });
 
   document.body.addEventListener("htmx:response:error", (event) => {

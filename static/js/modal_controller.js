@@ -239,9 +239,82 @@
     );
   }
 
+  let pendingConfirmAction = null;
+
+  function openConfirmDialog(source, message, onConfirm) {
+    const dialog = document.getElementById("shared-confirm-dialog");
+    if (!dialog) {
+      if (window.confirm(message)) onConfirm();
+      return;
+    }
+    const titleEl = document.getElementById("shared-confirm-title");
+    const msgEl = document.getElementById("shared-confirm-message");
+    const acceptEl = document.getElementById("shared-confirm-accept");
+    if (titleEl) {
+      titleEl.textContent = (source && source.dataset && source.dataset.confirmTitle) || "Confirm Action";
+    }
+    if (msgEl) {
+      msgEl.textContent = message;
+    }
+    if (acceptEl) {
+      acceptEl.textContent = (source && source.dataset && source.dataset.confirmButton) || "Confirm";
+    }
+    pendingConfirmAction = onConfirm;
+    open(dialog, { anchor: source });
+  }
+
+  function handleConfirmSubmit(event) {
+    const form = event.target;
+    if (!form || !form.dataset || !form.dataset.confirmMessage) return;
+    if (form.dataset.confirmBypass === "1") {
+      delete form.dataset.confirmBypass;
+      return;
+    }
+    event.preventDefault();
+    openConfirmDialog(form, form.dataset.confirmMessage, () => {
+      form.dataset.confirmBypass = "1";
+      if (typeof form.requestSubmit === "function") {
+        form.requestSubmit();
+      } else {
+        form.submit();
+      }
+    });
+  }
+
   function handleClick(event) {
     const target = event.target;
     if (!target) return;
+
+    const acceptButton = typeof target.closest === "function"
+      ? target.closest("#shared-confirm-accept")
+      : null;
+    if (acceptButton) {
+      const action = pendingConfirmAction;
+      pendingConfirmAction = null;
+      const confirmDialog = document.getElementById("shared-confirm-dialog");
+      if (confirmDialog) close(confirmDialog, { force: true });
+      if (typeof action === "function") action();
+      if (currentClickEvent === event) currentClickEvent = null;
+      return;
+    }
+
+    const confirmTrigger = typeof target.closest === "function"
+      ? target.closest("[data-confirm-message]")
+      : null;
+    if (confirmTrigger && confirmTrigger.nodeName !== "FORM") {
+      if (confirmTrigger.dataset.confirmBypass === "1") {
+        delete confirmTrigger.dataset.confirmBypass;
+      } else {
+        event.preventDefault();
+        event.stopPropagation();
+        openConfirmDialog(confirmTrigger, confirmTrigger.dataset.confirmMessage, () => {
+          confirmTrigger.dataset.confirmBypass = "1";
+          confirmTrigger.click();
+        });
+        if (currentClickEvent === event) currentClickEvent = null;
+        return;
+      }
+    }
 
     const openButton = typeof target.closest === "function"
       ? target.closest("[data-modal-open]")
@@ -296,6 +369,9 @@
 
   function handleDialogClose(event) {
     if (event.target && event.target.nodeName === "DIALOG") {
+      if (event.target.id === "shared-confirm-dialog") {
+        pendingConfirmAction = null;
+      }
       clearAnchoredState(event.target);
     }
   }
@@ -349,6 +425,7 @@
 
   document.addEventListener("click", captureTrigger, true);
   document.addEventListener("click", handleClick);
+  document.addEventListener("submit", handleConfirmSubmit, true);
   document.addEventListener("keydown", handleKeydown);
   document.addEventListener("close", handleDialogClose, true);
   document.addEventListener("cancel", handleCancel, true);

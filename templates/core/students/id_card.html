@@ -345,13 +345,13 @@
         </select>
       </label>
       <button class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50" type="submit">Preview</button>
-      <button class="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800" type="button" onclick="window.print()">Print ID</button>
+      <button id="id-card-print-btn" class="rounded-lg bg-slate-900 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800" type="button">Print ID</button>
     </form>
   </header>
-  <form method="post" action="{% url 'core:student_rotate_public_token' student.pk %}" class="page-controls flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
+  <form method="post" action="{% url 'core:student_rotate_public_token' student.pk %}" data-confirm-message="Replace the QR link? Previously printed cards will stop working." class="page-controls flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2">
     {% csrf_token %}
     <p class="text-xs text-amber-900">Replacing this QR invalidates every previously printed card for this student.</p>
-    <button class="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100" type="submit" onclick="return confirm('Replace the QR link? Previously printed cards will stop working.')">Replace QR link</button>
+    <button class="rounded-md border border-amber-300 bg-white px-3 py-1.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100" type="submit">Replace QR link</button>
   </form>
 
   <main class="card-print-area id-card-preview layout-{{ selected_layout }}">
@@ -466,4 +466,10 @@
     </div>
   </main>
 </div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script nonce="{{ request.csp_nonce }}">
+  document.getElementById('id-card-print-btn')?.addEventListener('click', () => window.print());
+</script>
 {% endblock %}

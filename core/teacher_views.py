@@ -382,7 +382,7 @@ def _redirect_with_year(request, route_name, selected_year, extra_params=None, *
     return redirect(url)
 
 
-def _resolve_active_year_and_term(request):
+def _resolve_active_year_and_term(request, class_group=None):
     year_uid = _uuid_or_none(request.GET.get("year") or request.POST.get("year"))
     if year_uid:
         selected_year = AcademicYear.objects.filter(pk=year_uid).first()
@@ -395,14 +395,25 @@ def _resolve_active_year_and_term(request):
         )
     active_term = None
     if selected_year:
-        active_term = (
-            AcademicTerm.objects.filter(
-                academic_year=selected_year, is_current=True
-            ).first()
-            or AcademicTerm.objects.filter(academic_year=selected_year)
-            .order_by("start_date")
-            .first()
-        )
+        term_qs = AcademicTerm.objects.filter(academic_year=selected_year)
+        if class_group is not None and getattr(class_group, "level_choice", None):
+            active_term = (
+                term_qs.filter(
+                    is_current=True, level=class_group.level_choice
+                )
+                .order_by("start_date")
+                .first()
+                or term_qs.filter(
+                    is_current=True, level=AcademicTerm.LevelChoice.ALL
+                )
+                .order_by("start_date")
+                .first()
+            )
+        if active_term is None:
+            active_term = (
+                term_qs.filter(is_current=True).order_by("start_date").first()
+                or term_qs.order_by("start_date").first()
+            )
     return selected_year, active_term
 
 
@@ -519,7 +530,12 @@ def teaching_hub_view(request):
                     request,
                     err.message if hasattr(err, "message") else str(err),
                 )
-            return _redirect_with_year(request, "core:teaching_hub", selected_year)
+            return _redirect_with_year(
+                request,
+                "core:teaching_hub",
+                selected_year,
+                extra_params={"tab": (request.POST.get("tab") or "reminders").strip()},
+            )
 
         elif action == "toggle_reminder":
             rem_uid = _uuid_or_none(request.POST.get("reminder_id"))
@@ -535,7 +551,12 @@ def teaching_hub_view(request):
                     f"Marked reminder '{reminder.title}' as "
                     + ("completed." if reminder.is_completed else "active."),
                 )
-            return _redirect_with_year(request, "core:teaching_hub", selected_year)
+            return _redirect_with_year(
+                request,
+                "core:teaching_hub",
+                selected_year,
+                extra_params={"tab": (request.POST.get("tab") or "reminders").strip()},
+            )
 
     timetable = (
         TimeTable.objects.filter(academic_year=selected_year).first()
@@ -592,6 +613,14 @@ def teaching_hub_view(request):
         else 0
     )
 
+    assigned_class_groups = list(
+        {tc.class_group_id: tc.class_group for tc in my_assignments}.values()
+    )
+    assigned_subjects = sorted(
+        {tc.subject_id: tc.subject for tc in my_assignments}.values(),
+        key=lambda s: s.name,
+    )
+
     return render(
         request,
         "core/teachers/teaching_hub.html",
@@ -601,6 +630,8 @@ def teaching_hub_view(request):
             "timetable": timetable,
             "profile": profile,
             "my_assignments": my_assignments,
+            "assigned_class_groups": assigned_class_groups,
+            "assigned_subjects": assigned_subjects,
             "my_form_classes": my_form_classes,
             "my_preference": my_preference,
             "teacher_matrix": teacher_matrix,
@@ -735,10 +766,15 @@ def hod_dashboard_view(request):
 
     dept_id = (request.GET.get("department") or request.POST.get("department") or "").strip()
     dept_uid = _uuid_or_none(dept_id)
-    active_department = (
-        next((d for d in scoped_departments if dept_uid and d.pk == dept_uid), None)
-        or (scoped_departments[0] if scoped_departments else None)
-    )
+    if is_admin:
+        active_department = (
+            next((d for d in scoped_departments if dept_uid and d.pk == dept_uid), None)
+        )
+    else:
+        active_department = (
+            next((d for d in scoped_departments if dept_uid and d.pk == dept_uid), None)
+            or (scoped_departments[0] if scoped_departments else None)
+        )
     if not is_admin and dept_uid and (not active_department or active_department.pk != dept_uid):
         raise PermissionDenied("As HOD, you may only access departments you head.")
     target_date = _parse_iso_date(
@@ -749,6 +785,9 @@ def hod_dashboard_view(request):
         redirect_params["department"] = str(dept_uid)
     if request.GET.get("attendance_date") or request.POST.get("attendance_date"):
         redirect_params["attendance_date"] = target_date.isoformat()
+    requested_tab = (request.GET.get("tab") or request.POST.get("tab") or "").strip()
+    if requested_tab in ("allocations", "attendance", "reminders"):
+        redirect_params["tab"] = requested_tab
     redirect_params = redirect_params or None
 
     timetable = (
@@ -1136,6 +1175,9 @@ def academic_head_dashboard_view(request):
         redirect_params["department"] = str(selected_department.pk)
     if request.GET.get("attendance_date") or request.POST.get("attendance_date"):
         redirect_params["attendance_date"] = target_date.isoformat()
+    requested_tab = (request.GET.get("tab") or request.POST.get("tab") or "").strip()
+    if requested_tab in ("overview", "attendance", "form_masters"):
+        redirect_params["tab"] = requested_tab
     redirect_params = redirect_params or None
 
     teacher_attendance = get_department_teacher_attendance_summary(
@@ -1465,6 +1507,9 @@ def _handle_form_master_workspace(
     redirect_extra = {"attendance_date": target_date.isoformat()}
     if route_name == "core:form_master_dashboard":
         redirect_extra["class_group"] = str(class_group.pk)
+    period_param = (request.GET.get("period") or request.POST.get("period") or "").strip()
+    if period_param:
+        redirect_extra["period"] = period_param
 
     if request.method == "POST":
         action = (request.POST.get("action") or "").strip()
@@ -1663,9 +1708,11 @@ def lesson_attendance_view(request, class_pk, subject_pk):
         return redirect("core:dashboard")
 
     profile = get_user_profile(request.user)
-    selected_year, active_term = _resolve_active_year_and_term(request)
     class_group = get_object_or_404(ClassGroup, pk=class_pk)
     subject = get_object_or_404(Subject.objects.select_related("department"), pk=subject_pk)
+    selected_year, active_term = _resolve_active_year_and_term(
+        request, class_group=class_group
+    )
 
     if not _can_teach_or_oversee(
         request.user, profile, class_group, subject, academic_year=selected_year
@@ -1754,6 +1801,8 @@ def lesson_attendance_view(request, class_pk, subject_pk):
         target_date=target_date,
         period=selected_period,
     )
+    if selected_period is None and lesson_sheet.get("session") and lesson_sheet["session"].period_id:
+        selected_period = lesson_sheet["session"].period
 
     recent_sessions = (
         list(
@@ -1818,10 +1867,12 @@ def subject_assessment_view(request, class_pk, subject_pk):
         return redirect("core:dashboard")
 
     profile = get_user_profile(request.user)
-    selected_year, active_term = _resolve_active_year_and_term(request)
     class_group = get_object_or_404(ClassGroup, pk=class_pk)
     subject = get_object_or_404(
         Subject.objects.select_related("department"), pk=subject_pk
+    )
+    selected_year, active_term = _resolve_active_year_and_term(
+        request, class_group=class_group
     )
 
     is_assigned_teacher = bool(

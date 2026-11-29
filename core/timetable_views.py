@@ -408,17 +408,20 @@ def curriculum_setup_view(request):
             if bulk_class_form.is_valid():
                 cleaned = bulk_class_form.cleaned_data
                 levels = [int(lvl) for lvl in cleaned["form_levels"]]
-                generated = generate_programme_class_groups(
-                    programme=cleaned["programme"],
-                    form_levels=levels,
-                    divisions_count=cleaned["divisions_count"],
-                    short_code_override=cleaned.get("short_code_override", ""),
-                )
-                names_preview = ", ".join(cg.name for cg in generated)
-                messages.success(
-                    request,
-                    f"Ensured {len(generated)} class group(s): {names_preview}.",
-                )
+                try:
+                    generated = generate_programme_class_groups(
+                        programme=cleaned["programme"],
+                        form_levels=levels,
+                        divisions_count=cleaned["divisions_count"],
+                        short_code_override=cleaned.get("short_code_override", ""),
+                    )
+                    names_preview = ", ".join(cg.name for cg in generated)
+                    messages.success(
+                        request,
+                        f"Ensured {len(generated)} class group(s): {names_preview}.",
+                    )
+                except (ValueError, ValidationError) as err:
+                    messages.error(request, str(err))
             else:
                 _flash_form_errors(request, bulk_class_form)
             return _redirect_with_year(request, "core:timetable_curriculum", selected_year)
@@ -943,6 +946,7 @@ def timetable_settings_view(request):
         "core/timetable/settings.html",
         {
             "selected_year": selected_year,
+            "academic_years": list(AcademicYear.objects.order_by("-start_date")),
             "timetable": timetable,
             "timeslots": timeslots,
             "reserved_periods": reserved_periods,

@@ -982,20 +982,29 @@ def assign_teacher_to_subject_class(
                     f"As HOD, you can only assign subjects within your department ({subject.department.name})."
                 )
 
+    existing_tc = TeacherClassification.objects.filter(
+        academic_year=academic_year,
+        subject=subject,
+        class_group=class_group,
+    ).first()
+    defaults: Dict[str, Any] = {
+        "timetable": timetable,
+        "teacher": teacher,
+        "joint_group": (joint_group or "").strip(),
+        "assigned_by": (
+            assigned_by
+            if assigned_by and getattr(assigned_by, "is_authenticated", False)
+            else None
+        ),
+    }
+    if existing_tc and existing_tc.teacher_id != teacher.pk and not notify:
+        defaults["notified_at"] = None
+
     classification, _ = TeacherClassification.objects.update_or_create(
         academic_year=academic_year,
         subject=subject,
         class_group=class_group,
-        defaults={
-            "timetable": timetable,
-            "teacher": teacher,
-            "joint_group": (joint_group or "").strip(),
-            "assigned_by": (
-                assigned_by
-                if assigned_by and getattr(assigned_by, "is_authenticated", False)
-                else None
-            ),
-        },
+        defaults=defaults,
     )
 
     if notify:
@@ -1895,6 +1904,9 @@ class GeneticTimetableGeneratorV2:
                     if day in class_subject_days[c_pk][sub.pk]:
                         return False
 
+        if block.get("is_parallel") and len({t.pk for t in teachers}) != len(teachers):
+            return False
+
         for pid in period_ids:
             for c_pk in class_pks:
                 if pid in self.reserved_by_class.get(c_pk, {}):
@@ -2513,7 +2525,9 @@ class GeneticTimetableGeneratorV2:
             if len(usages) <= 1:
                 continue
             distinct_blocks = {
-                u[1].get("block_id") if u[1].get("joint_group") else f"{u[0]}:{u[1].get('block_id')}"
+                u[1].get("block_id")
+                if u[1].get("joint_group")
+                else f"{u[0]}:{u[1].get('block_id')}:{getattr(u[1].get('subject'), 'pk', '')}"
                 for u in usages
             }
             if len(distinct_blocks) > 1:

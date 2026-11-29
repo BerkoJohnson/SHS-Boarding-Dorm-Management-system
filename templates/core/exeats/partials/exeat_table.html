@@ -343,7 +343,7 @@
                             {% if exeat.user_can_approve_exeat and exeat.status == 'Pending' or exeat.user_can_approve_exeat and exeat.status == 'Approved' %}
                                 {% if not exeat.movement.actual_departure and not exeat.movement.actual_return and not exeat.reconciliation %}
                                 <form method="post" action="{% url 'core:exeat_action' exeat.pk 'cancel' %}" 
-                                      onsubmit="return confirm('Are you sure you want to cancel this exeat pass?');">
+                                      data-confirm-message="Are you sure you want to cancel this exeat pass?">
                                     {% csrf_token %}
                                     <button type="submit" class="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition text-left">
                                         <svg class="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">

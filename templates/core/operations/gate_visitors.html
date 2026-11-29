@@ -94,7 +94,7 @@
       </a>
 
       {% if on_campus_count > 0 %}
-      <form method="post" action="{% url 'core:gate_visitor_bulk_checkout' %}" onsubmit="return confirm('Check out all {{ on_campus_count }} visitor(s) currently marked on campus?');">
+      <form method="post" action="{% url 'core:gate_visitor_bulk_checkout' %}" data-confirm-message="Check out all {{ on_campus_count }} visitor(s) currently marked on campus?">
         {% csrf_token %}
         <input type="hidden" name="next" value="{{ request.get_full_path }}">
         <button type="submit" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs rounded-lg shadow-xs transition">
@@ -127,7 +127,8 @@
     <form method="get" class="flex items-center gap-2 max-w-md w-full">
       <input type="hidden" name="tab" value="{{ current_tab }}">
       <div class="relative flex-1">
-        <input type="text" name="q" value="{{ search_query }}" placeholder="Search by name, phone, Ghana Card, student, badge..." class="w-full px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 placeholder-slate-400 focus:border-brand-500 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white dark:placeholder-slate-500">
+        <label for="visitor-search-input" class="sr-only">Search visitor register</label>
+        <input id="visitor-search-input" type="text" name="q" value="{{ search_query }}" placeholder="Search by name, phone, Ghana Card, student, badge..." class="w-full px-3 py-2 text-xs bg-white border rounded-lg border-slate-300 text-slate-800 placeholder-slate-400 focus:border-brand-500 dark:bg-[#0f172a]/60 dark:border-slate-700/80 dark:text-white dark:placeholder-slate-500">
       </div>
       <button type="submit" class="px-3 py-2 text-xs font-semibold text-white rounded-lg bg-slate-900 hover:bg-slate-800 dark:bg-[#0f172a] dark:border dark:border-slate-700/80 shadow-xs transition">
         Filter
@@ -278,10 +279,10 @@
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
           <div class="sm:col-span-2">
-            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Student Being Visited (Optional Lookup)</label>
+            <label for="visitor-student-search" class="block text-xs font-semibold text-slate-300 mb-1.5">Student Being Visited (Optional Lookup)</label>
             <input type="hidden" name="student_id" :value="selectedStudentId">
             <div x-show="!selectedStudentId" class="relative">
-              <input type="text"
+              <input id="visitor-student-search" type="text"
                      name="q"
                      autocomplete="off"
                      placeholder="Search student name or admission # to link &amp; auto-fill guardian..."
@@ -298,23 +299,23 @@
           </div>
 
           <div class="sm:col-span-2">
-            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Visitor Full Name <span class="text-rose-400">*</span></label>
-            <input type="text" name="visitor_name" x-model="visitorName" required placeholder="e.g. Kwame Mensah" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
+            <label for="visitor-full-name" class="block text-xs font-semibold text-slate-300 mb-1.5">Visitor Full Name <span class="text-rose-400">*</span></label>
+            <input id="visitor-full-name" type="text" name="visitor_name" x-model="visitorName" required placeholder="e.g. Kwame Mensah" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Phone Number <span class="text-rose-400">*</span></label>
-            <input type="tel" name="visitor_phone" x-model="visitorPhone" required placeholder="e.g. 0244123456" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
+            <label for="visitor-phone" class="block text-xs font-semibold text-slate-300 mb-1.5">Phone Number <span class="text-rose-400">*</span></label>
+            <input id="visitor-phone" type="tel" name="visitor_phone" x-model="visitorPhone" required placeholder="e.g. 0244123456" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Ghana Card / ID #</label>
-            <input type="text" name="visitor_id_number" placeholder="GHA-123456789-0" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
+            <label for="visitor-id-number" class="block text-xs font-semibold text-slate-300 mb-1.5">Ghana Card / ID #</label>
+            <input id="visitor-id-number" type="text" name="visitor_id_number" placeholder="GHA-123456789-0" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Relationship</label>
-            <select name="relationship" x-model="relationship" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
+            <label for="visitor-relationship" class="block text-xs font-semibold text-slate-300 mb-1.5">Relationship</label>
+            <select id="visitor-relationship" name="relationship" x-model="relationship" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
               {% for val, label in relationships %}
               <option value="{{ val }}" {% if val == 'Parent/Guardian' %}selected{% endif %} class="bg-slate-900 text-white">{{ label }}</option>
               {% endfor %}
@@ -322,28 +323,28 @@
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Visitor Badge / Tag #</label>
-            <input type="text" name="badge_number" placeholder="e.g. TAG-08" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
+            <label for="visitor-badge-number" class="block text-xs font-semibold text-slate-300 mb-1.5">Visitor Badge / Tag #</label>
+            <input id="visitor-badge-number" type="text" name="badge_number" placeholder="e.g. TAG-08" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div class="sm:col-span-2">
-            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Purpose of Visit <span class="text-rose-400">*</span></label>
-            <input type="text" name="purpose" required placeholder="e.g. Visiting Day / Provision drop-off / Meeting Housemaster" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
+            <label for="visitor-purpose" class="block text-xs font-semibold text-slate-300 mb-1.5">Purpose of Visit <span class="text-rose-400">*</span></label>
+            <input id="visitor-purpose" type="text" name="purpose" required placeholder="e.g. Visiting Day / Provision drop-off / Meeting Housemaster" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Host Staff / Department</label>
-            <input type="text" name="host_name" placeholder="e.g. Senior Housemaster / Bursar" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
+            <label for="visitor-host-name" class="block text-xs font-semibold text-slate-300 mb-1.5">Host Staff / Department</label>
+            <input id="visitor-host-name" type="text" name="host_name" placeholder="e.g. Senior Housemaster / Bursar" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div>
-            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Gate Station</label>
-            <input type="text" name="gate_station" value="Main Gate" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
+            <label for="visitor-gate-station" class="block text-xs font-semibold text-slate-300 mb-1.5">Gate Station</label>
+            <input id="visitor-gate-station" type="text" name="gate_station" value="Main Gate" class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition">
           </div>
 
           <div class="sm:col-span-2">
-            <label class="block text-xs font-semibold text-slate-300 mb-1.5">Notes / Additional Details</label>
-            <textarea name="notes" rows="2" placeholder="Vehicle reg #, item description, remarks..." class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition"></textarea>
+            <label for="visitor-notes" class="block text-xs font-semibold text-slate-300 mb-1.5">Notes / Additional Details</label>
+            <textarea id="visitor-notes" name="notes" rows="2" placeholder="Vehicle reg #, item description, remarks..." class="w-full text-xs px-3.5 py-2.5 bg-[#0f172a]/60 border border-slate-700/80 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-sky-500 focus:border-sky-500 transition"></textarea>
           </div>
         </div>
 
@@ -357,6 +358,7 @@
             </svg>
             <span>Confirm Check-In</span>
           </button>
+        </div>
       </form>
     </div>
   </dialog>

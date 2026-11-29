@@ -58,7 +58,7 @@
       </div>
       {% endif %}
 
-      <form id="student-roster-form" method="post" enctype="multipart/form-data" class="space-y-4" data-dirty-form data-can-configure="{% if request.user.is_superuser %}true{% else %}false{% endif %}">
+      <form id="student-roster-form" method="post" enctype="multipart/form-data" class="space-y-4" data-dirty-form data-can-configure="{% if can_view_config %}true{% else %}false{% endif %}">
         {% csrf_token %}
 
         <div class="rounded-lg border border-sky-200 bg-sky-50/70 p-3 text-xs text-sky-900 flex items-start gap-2.5">
@@ -66,7 +66,7 @@
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
           </svg>
           <div>
-            <p class="font-bold text-sky-950">CSSPS Placement File Support</p>
+            <p class="font-bold text-sky-900">CSSPS Placement File Support</p>
             <p class="text-[11px] text-sky-800 mt-0.5">
               Directly upload Ministry/CSSPS Senior High School placement lists. Columns such as <code>BECE Index No</code>, <code>Candidate Name</code>, <code>Boarding Status</code> (Boarder/Day), and <code>Sex</code> (M/F) are automatically mapped.
             </p>
@@ -160,9 +160,9 @@
           {% for error in errors %}<li>{{ error }}</li>{% endfor %}
         </ul>
         {% if omitted_error_count %}<p class="mt-2 border-t border-rose-100 pt-2">{{ omitted_error_count }} additional issue(s) omitted from this display.</p>{% endif %}
-        {% if request.user.is_superuser %}
+        {% if can_view_config %}
         <p class="mt-3 border-t border-rose-100 pt-2">If the report names new or missing reference data, configure it first and then review the roster again:
-          <a class="font-semibold underline" href="{% url 'core:configuration' %}#school-structure">programmes, classes, houses and dormitories</a>.
+          <a class="font-semibold underline" href="{% url 'core:configuration' %}?configuration_tab=structure">programmes, classes, houses and dormitories</a>.
           For boarding students, verify the house, compatible dormitory, and available capacity.
         </p>
         {% endif %}
@@ -322,7 +322,7 @@
           const links = document.createElement("p");
           links.className = "mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs";
           for (const [label, href] of [
-            ["configuration", "{% url 'core:configuration' %}#school-structure"]
+            ["configuration", "{% url 'core:configuration' %}?configuration_tab=structure"]
           ]) {
             const link = document.createElement("a");
             link.href = href;

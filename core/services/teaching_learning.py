@@ -448,9 +448,14 @@ def get_academic_head_overview(
         else 100.0
     )
 
-    conduct_qs = TeacherIncidentReport.objects.select_related(
-        "student", "student__class_group", "reported_by"
-    ).order_by("-created_at")
+    year_conduct_filter = Q(academic_term__academic_year=academic_year) | Q(
+        academic_term__isnull=True
+    )
+    conduct_qs = (
+        TeacherIncidentReport.objects.filter(year_conduct_filter)
+        .select_related("student", "student__class_group", "reported_by")
+        .order_by("-created_at")
+    )
 
     # Read-only Teacher Subject-Classgroup summary (single aggregated pass)
     today_date = target_date or timezone.localdate()
@@ -494,9 +499,9 @@ def get_academic_head_overview(
     }
     conduct_by_class = {
         row["student__class_group_id"]: row["cnt"]
-        for row in TeacherIncidentReport.objects.values("student__class_group_id").annotate(
-            cnt=Count("id")
-        )
+        for row in TeacherIncidentReport.objects.filter(year_conduct_filter)
+        .values("student__class_group_id")
+        .annotate(cnt=Count("id"))
     }
     for crow in class_health_rows:
         cg_id = crow["class_group"].pk
@@ -552,6 +557,12 @@ def get_academic_head_overview(
         .values("class_group_id", "subject_id")
         .annotate(cnt=Count("id"))
     }
+    locked_by_pair = {
+        (row["class_group_id"], row["subject_id"]): bool(row["locked_cnt"])
+        for row in Assessment.objects.filter(academic_year=academic_year)
+        .values("class_group_id", "subject_id")
+        .annotate(locked_cnt=Count("id", filter=Q(is_locked=True)))
+    }
     teacher_classgroup_rows: List[Dict[str, Any]] = []
     for tc in tc_list:
         triple = (tc.teacher_id, tc.class_group_id, tc.subject_id)
@@ -570,6 +581,9 @@ def get_academic_head_overview(
                     round((l_att / l_tot) * 100.0, 1) if l_tot > 0 else None
                 ),
                 "sba_count": sba_by_pair.get((tc.class_group_id, tc.subject_id), 0),
+                "assessment_is_locked": locked_by_pair.get(
+                    (tc.class_group_id, tc.subject_id), False
+                ),
             }
         )
 
@@ -743,13 +757,20 @@ def get_form_master_class_overview(
         academic_year=academic_year,
         class_group=class_group,
     ).select_related("marked_by__user")
+    year_conduct_filter = Q(academic_term__academic_year=academic_year) | Q(
+        academic_term__isnull=True
+    )
     class_conduct_reports = list(
-        TeacherIncidentReport.objects.filter(student__class_group=class_group)
+        TeacherIncidentReport.objects.filter(
+            year_conduct_filter, student__class_group=class_group
+        )
         .select_related("student", "reported_by", "reviewed_by")
         .order_by("-created_at")[:10]
     )
     class_disciplinary_records = list(
-        DisciplinaryRecord.objects.filter(student__class_group=class_group)
+        DisciplinaryRecord.objects.filter(
+            year_conduct_filter, student__class_group=class_group
+        )
         .select_related("student")
         .order_by("-created_at")[:10]
     )
@@ -1257,6 +1278,11 @@ def recalculate_total_assessments(
         if tot.position != current_rank:
             tot.position = current_rank
             tot.save(update_fields=["position", "updated_at"])
+
+    if upserted:
+        TotalAssessment.objects.filter(assessment=assessment).exclude(
+            student_id__in=[s.pk for s in students]
+        ).update(position=None)
 
     return upserted
 

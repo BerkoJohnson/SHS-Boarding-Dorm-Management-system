@@ -183,7 +183,7 @@
           </tbody>
         </table>
       </div>
-      {% include "core/partials/client_table_pagination.html" %}
+      {% include "core/partials/client_table_pagination.html" with dark_surface=True %}
       {% else %}
         <p class="text-xs text-slate-400">No boarders are currently assigned to {{ room.name }}.</p>
       {% endif %}

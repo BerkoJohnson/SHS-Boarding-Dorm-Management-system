@@ -233,7 +233,7 @@
                 <a href="{% url 'core:exeat_reschedule' exeat.pk %}" class="px-3 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 rounded-lg text-xs font-semibold border border-sky-200">
                     Reschedule
                 </a>
-                <form method="post" action="{% url 'core:exeat_action' exeat.pk 'cancel' %}" onsubmit="return confirm('Cancel this approved pass? The student will not be allowed to depart on it.');">
+                <form method="post" action="{% url 'core:exeat_action' exeat.pk 'cancel' %}" data-confirm-message="Cancel this approved pass? The student will not be allowed to depart on it.">
                     {% csrf_token %}
                     <button type="submit" class="px-3 py-1.5 border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 dark:border-rose-700/60 dark:bg-rose-950/50 dark:hover:bg-rose-900/60 dark:text-rose-200 rounded-lg text-xs font-semibold transition">
                         Cancel Pass

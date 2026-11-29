@@ -100,6 +100,7 @@
         </div>
         {% endif %}
 
+        {% if active_workspace == 'admin' or active_workspace == 'domestic_head' or active_workspace == 'boarding' or active_workspace == 'medical' %}
         <!-- Section: Campus Management -->
         <div class="py-1">
             <div class="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
@@ -107,6 +108,7 @@
             </div>
 
             <!-- Houses & Dormitories -->
+            {% if active_workspace == 'admin' or active_workspace == 'domestic_head' or active_workspace == 'boarding' %}
             {% if can_view_house_overview %}
             <a href="{% url 'core:house_list' %}" 
                @click="userMenuOpen = false"
@@ -126,10 +128,11 @@
                 <span>{{ user_assigned_house.name }} Roster</span>
             </a>
             {% endif %}
+            {% endif %}
 
             <!-- Pending Exeat Approvals -->
             {% if can_approve_exeat or user.is_superuser %}
-            <a href="{% url 'core:exeat_list' %}?status=Pending" 
+            <a href="{% url 'core:exeat_list' %}?status=approvals" 
                @click="userMenuOpen = false"
                class="flex items-center justify-between px-3 py-2 text-xs text-slate-700 hover:bg-slate-50 hover:text-slate-900 transition">
                 <div class="flex items-center gap-2.5">
@@ -147,6 +150,7 @@
             {% endif %}
 
             <!-- Conduct & Discipline -->
+            {% if active_workspace == 'admin' or active_workspace == 'domestic_head' or active_workspace == 'boarding' %}
             {% if can_view_conduct or user.is_superuser %}
             <a href="{% url 'core:conduct_list' %}" 
                @click="userMenuOpen = false"
@@ -157,7 +161,9 @@
                 <span>Conduct &amp; Logs</span>
             </a>
             {% endif %}
+            {% endif %}
         </div>
+        {% endif %}
 
         {% if request.user.is_superuser %}
         <!-- Section: System Administration -->

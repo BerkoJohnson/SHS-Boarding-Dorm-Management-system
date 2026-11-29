@@ -203,7 +203,7 @@
         </div>
 
         <!-- Footer -->
-        {% if user_profile.role != 'GATE_OFFICER' %}
+        {% if user_profile.role != 'GATE_OFFICER' and active_workspace == 'admin' or user_profile.role != 'GATE_OFFICER' and active_workspace == 'domestic_head' or user_profile.role != 'GATE_OFFICER' and active_workspace == 'boarding' or user_profile.role != 'GATE_OFFICER' and active_workspace == 'medical' %}
         <div class="p-2.5 bg-slate-50/90 border-t border-slate-200/80 flex items-center justify-between text-2xs">
             {% if can_access_gate or can_approve_exeat %}
             <a href="{% url 'core:exeat_list' %}" 
@@ -216,7 +216,7 @@
             </a>
             {% endif %}
 
-            {% if can_view_conduct or user.is_superuser %}
+            {% if active_workspace != 'medical' and can_view_conduct or active_workspace != 'medical' and user.is_superuser %}
             <a href="{% url 'core:conduct_list' %}" 
                @click="notifOpen = false"
                class="text-slate-600 hover:text-slate-900 font-medium flex items-center gap-1 transition">

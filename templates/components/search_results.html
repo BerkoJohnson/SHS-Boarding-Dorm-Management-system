@@ -181,7 +181,7 @@
         {% for student in students %}
         <div class="flex flex-col gap-2 rounded-xl px-3 py-2.5 transition hover:bg-slate-50 sm:flex-row sm:items-center sm:justify-between sm:gap-3 group">
           <div class="flex items-center gap-2.5 min-w-0 flex-1">
-            {% if is_admin_search and student.photo %}
+            {% if student.photo and is_admin_search or student.photo and user_profile.role == 'GATE_OFFICER' %}
             <img src="{% url 'core:student_photo' student.pk %}?size=thumb" 
                  alt="{{ student.full_name }}" 
                  loading="lazy"
@@ -309,7 +309,7 @@
       </div>
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-1 mt-1">
         {% for house in houses %}
-        <a href="{% url 'core:house_list' %}" 
+        <a href="{% url 'core:house_roster' house.pk %}" 
            class="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 transition group">
           <div class="flex items-center gap-2 truncate">
             <span class="w-6 h-6 rounded bg-purple-50 text-purple-700 flex items-center justify-center font-bold text-xs shrink-0">H</span>
@@ -321,7 +321,7 @@
         </a>
         {% endfor %}
         {% for dorm in dormitories %}
-        <a href="{% url 'core:house_list' %}" 
+        <a href="{% url 'core:house_roster' dorm.house.pk %}" 
            class="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 transition group">
           <div class="flex items-center gap-2 truncate">
             <span class="w-6 h-6 rounded bg-indigo-50 text-indigo-700 flex items-center justify-center font-bold text-xs shrink-0">D</span>

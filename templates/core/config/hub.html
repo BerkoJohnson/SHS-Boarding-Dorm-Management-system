@@ -220,7 +220,7 @@
                 <p class="px-5 py-6 text-center text-sm text-slate-500">No dormitories found{% if selected_dormitory_house %} for this house{% endif %}.</p>
               {% endfor %}
             </div>
-            {% include "core/partials/pagination_controls.html" with pagination_page=dormitories pagination_parameter="dormitories_page" only %}
+            {% include "core/partials/pagination_controls.html" with pagination_page=dormitories pagination_parameter="dormitories_page" pagination_query=dormitories_pagination_query|default:"" only %}
           </div>
           <div id="structure-panel-rooms" role="tabpanel" hidden class="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
             <div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4">
@@ -304,7 +304,7 @@
                 <p class="px-5 py-6 text-center text-sm text-slate-500">No rooms found{% if selected_room_house or selected_room_dormitory %} for this selection{% endif %}.</p>
               {% endfor %}
             </div>
-            {% include "core/partials/pagination_controls.html" with pagination_page=rooms pagination_parameter="rooms_page" only %}
+            {% include "core/partials/pagination_controls.html" with pagination_page=rooms pagination_parameter="rooms_page" pagination_query=rooms_pagination_query|default:"" only %}
           </div>
           <div id="structure-panel-programmes" role="tabpanel" hidden class="hidden overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm"><div class="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-5 py-4"><div><h2 class="text-sm font-bold text-slate-800">Programmes</h2><p class="text-xs text-slate-500">Academic programmes</p></div><button type="button" data-open-config-modal="programme" aria-label="Add programme" title="Add programme" class="inline-flex w-9 h-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-5 h-5"><path d="M12 5v14M5 12h14"/></svg></button></div><div class="divide-y divide-slate-100">{% for item in programmes %}<div class="flex items-center justify-between gap-3 px-5 py-3 text-sm"><span class="font-semibold">{{ item.name }}</span><div class="flex shrink-0 items-center gap-2"><span class="text-xs text-slate-500">{{ item.code|default:"No code" }}</span><button type="button" data-edit-config-modal="programme" data-id="{{ item.pk }}" data-name="{{ item.name }}" data-code="{{ item.code|default:'' }}" aria-label="Edit {{ item.name }}" title="Edit" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50 hover:text-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button type="button" data-delete-config-modal="programme" data-id="{{ item.pk }}" data-name="{{ item.name }}" aria-label="Remove {{ item.name }}" title="Remove" class="inline-flex w-9 h-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="w-4 h-4"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5M14 11v5"/></svg></button></div></div>{% empty %}<p class="px-5 py-4 text-center text-sm text-slate-500">No programmes yet.</p>{% endfor %}</div>{% include "core/partials/pagination_controls.html" with pagination_page=programmes pagination_parameter="programmes_page" only %}</div>
           {% include "core/config/partials/classgroups_panel.html" with classgroups_hidden=True %}
@@ -343,7 +343,7 @@
                 <span class="rounded-full bg-sky-50 px-2 py-0.5 text-xs text-sky-700">
                   {% if staff.profile.is_admin or staff.profile.is_domestic_head or staff.profile.is_senior_housemaster %}All dormitories{% else %}{% for dormitory in staff.profile.roll_call_dormitories.all %}{% if not forloop.first %}, {% endif %}{{ dormitory.name }}{% empty %}No dormitory assigned{% endfor %}{% endif %}
                 </span>
-                <form method="post" action="{% url 'core:send_staff_password_reset' staff.pk %}" class="inline-block" onsubmit="return confirm('Send a secure password reset email to {{ staff.email|default:staff.username }}?');">
+                <form method="post" action="{% url 'core:send_staff_password_reset' staff.pk %}" class="inline-block" data-confirm-message="Send a secure password reset email to {{ staff.email|default:staff.username }}?" data-confirm-title="Send Password Reset" data-confirm-button="Send Email">
                   {% csrf_token %}
                   <button type="submit"
                           aria-label="Send password reset email to {{ staff.get_full_name|default:staff.username }}"
@@ -453,7 +453,7 @@
                 Messages are paused. Turning them on allows new messages to be sent.
               {% endif %}
             </p>
-            <form method="post" action="{% url 'core:set_sms_enabled' %}" onsubmit="return confirm(this.elements.enabled.value === 'true' ? 'Enable outbound SMS for this school?' : 'Disable outbound SMS for this school?');">
+            <form method="post" action="{% url 'core:set_sms_enabled' %}" data-confirm-message="{% if sms_enabled %}Disable outbound SMS for this school?{% else %}Enable outbound SMS for this school?{% endif %}" data-confirm-title="Outbound SMS Setting">
               {% csrf_token %}
               {% if sms_enabled %}
                 <input type="hidden" name="enabled" value="false">
@@ -496,7 +496,7 @@
             </div>
           {% endif %}
           <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <form method="post" action="{% url 'core:set_whatsapp_enabled' %}" onsubmit="return confirm(this.elements.enabled.value === 'true' ? 'Enable WhatsApp notifications for this school?' : 'Disable WhatsApp notifications for this school?');">
+            <form method="post" action="{% url 'core:set_whatsapp_enabled' %}" data-confirm-message="{% if whatsapp_enabled %}Disable WhatsApp notifications for this school?{% else %}Enable WhatsApp notifications for this school?{% endif %}" data-confirm-title="WhatsApp Notifications">
               {% csrf_token %}
               {% if whatsapp_enabled %}
                 <input type="hidden" name="enabled" value="false">
@@ -532,26 +532,29 @@
           </div>
           <button type="button" data-open-config-modal="whatsapp_help_topic" aria-label="Add WhatsApp help question" title="Add WhatsApp help question" class="inline-flex h-9 w-9 items-center justify-center rounded-lg bg-emerald-600 text-white hover:bg-emerald-700"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg></button>
         </div>
-        <div class="divide-y divide-slate-100">
-          {% for topic in whatsapp_help_topics %}
-            <div class="flex items-center justify-between gap-3 px-5 py-3">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2">
-                  <p class="truncate text-sm font-semibold text-slate-800">{{ topic.title }}</p>
-                  <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">#{{ topic.display_order }}</span>
-                  {% if not topic.is_active %}<span class="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">Hidden</span>{% endif %}
-                  {% if topic.requires_verified_guardian %}<span class="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">Verified Parents</span>{% endif %}
+        <div x-data="tablePagination({{ whatsapp_help_topics|length }})">
+          <div class="divide-y divide-slate-100">
+            {% for topic in whatsapp_help_topics %}
+              <div data-table-pagination-index="{{ forloop.counter0 }}" x-show="rowIsVisible({{ forloop.counter0 }})" class="flex items-center justify-between gap-3 px-5 py-3">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <p class="truncate text-sm font-semibold text-slate-800">{{ topic.title }}</p>
+                    <span class="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">#{{ topic.display_order }}</span>
+                    {% if not topic.is_active %}<span class="rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-semibold text-slate-600">Hidden</span>{% endif %}
+                    {% if topic.requires_verified_guardian %}<span class="rounded bg-sky-100 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700">Verified Parents</span>{% endif %}
+                  </div>
+                  <p class="mt-0.5 truncate text-xs text-slate-500">{{ topic.short_description|default:topic.answer_text|truncatechars:100 }}</p>
                 </div>
-                <p class="mt-0.5 truncate text-xs text-slate-500">{{ topic.short_description|default:topic.answer_text|truncatechars:100 }}</p>
+                <div class="flex shrink-0 gap-1">
+                  <button type="button" data-edit-config-modal="whatsapp_help_topic" data-id="{{ topic.pk }}" data-title="{{ topic.title }}" data-short_description="{{ topic.short_description }}" data-answer_text="{{ topic.answer_text }}" data-display_order="{{ topic.display_order }}" data-requires_verified_guardian="{{ topic.requires_verified_guardian|yesno:'true,false' }}" data-is_active="{{ topic.is_active|yesno:'true,false' }}" aria-label="Edit {{ topic.title }}" title="Edit" class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+                  <button type="button" data-delete-config-modal="whatsapp_help_topic" data-id="{{ topic.pk }}" data-name="{{ topic.title }}" aria-label="Remove {{ topic.title }}" title="Remove" class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg></button>
+                </div>
               </div>
-              <div class="flex shrink-0 gap-1">
-                <button type="button" data-edit-config-modal="whatsapp_help_topic" data-id="{{ topic.pk }}" data-title="{{ topic.title }}" data-short_description="{{ topic.short_description }}" data-answer_text="{{ topic.answer_text }}" data-display_order="{{ topic.display_order }}" data-requires_verified_guardian="{{ topic.requires_verified_guardian|yesno:'true,false' }}" data-is_active="{{ topic.is_active|yesno:'true,false' }}" aria-label="Edit {{ topic.title }}" title="Edit" class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-emerald-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
-                <button type="button" data-delete-config-modal="whatsapp_help_topic" data-id="{{ topic.pk }}" data-name="{{ topic.title }}" aria-label="Remove {{ topic.title }}" title="Remove" class="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50"><svg width="20" height="20" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v5M14 11v5"/></svg></button>
-              </div>
-            </div>
-          {% empty %}
-            <p class="px-5 py-6 text-center text-sm text-slate-500">No pre-defined WhatsApp help questions added yet.</p>
-          {% endfor %}
+            {% empty %}
+              <p class="px-5 py-6 text-center text-sm text-slate-500">No pre-defined WhatsApp help questions added yet.</p>
+            {% endfor %}
+          </div>
+          {% include "core/partials/client_table_pagination.html" %}
         </div>
       </div>
       {% endif %}
@@ -587,7 +590,7 @@
         </div>
       </button>
 
-      {% if can_view_config and request.user.is_staff %}
+      {% if can_view_config %}
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
             <h2 class="text-sm font-bold text-slate-800">School Identity</h2>
@@ -675,7 +678,7 @@
           </div>
         {% endif %}
 
-        {% if can_view_config and request.user.is_staff %}
+        {% if can_view_config %}
           <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="border-b border-slate-100 bg-slate-50 px-5 py-4">
               <h2 class="text-sm font-bold text-slate-800">Configuration Tools</h2>
@@ -700,21 +703,24 @@
           <h2 class="text-sm font-bold text-slate-800">Recent Configuration Changes</h2>
           <p class="mt-0.5 text-xs text-slate-500">The latest changes to school identity, staff roles, active terms, and SMS settings.</p>
         </div>
-        <div class="divide-y divide-slate-100">
-          {% for audit_event in configuration_audit %}
-            <div class="flex flex-col gap-1 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <div>
-                <p class="text-sm font-semibold text-slate-800">{{ audit_event.description }}</p>
-                <p class="text-xs text-slate-500">
-                  {{ audit_event.actor.get_full_name|default:audit_event.actor.username|default:"Former user" }}
-                  · {{ audit_event.get_event_display }}
-                </p>
+        <div x-data="tablePagination({{ configuration_audit|length }})">
+          <div class="divide-y divide-slate-100">
+            {% for audit_event in configuration_audit %}
+              <div data-table-pagination-index="{{ forloop.counter0 }}" x-show="rowIsVisible({{ forloop.counter0 }})" class="flex flex-col gap-1 px-5 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p class="text-sm font-semibold text-slate-800">{{ audit_event.description }}</p>
+                  <p class="text-xs text-slate-500">
+                    {{ audit_event.actor.get_full_name|default:audit_event.actor.username|default:"Former user" }}
+                    · {{ audit_event.get_event_display }}
+                  </p>
+                </div>
+                <time class="text-xs text-slate-500" datetime="{{ audit_event.created_at|date:'c' }}">{{ audit_event.created_at|date:"M d, Y H:i" }}</time>
               </div>
-              <time class="text-xs text-slate-500" datetime="{{ audit_event.created_at|date:'c' }}">{{ audit_event.created_at|date:"M d, Y H:i" }}</time>
-            </div>
-          {% empty %}
-            <p class="px-5 py-4 text-sm text-slate-500">No configuration changes have been recorded yet.</p>
-          {% endfor %}
+            {% empty %}
+              <p class="px-5 py-4 text-sm text-slate-500">No configuration changes have been recorded yet.</p>
+            {% endfor %}
+          </div>
+          {% include "core/partials/client_table_pagination.html" %}
         </div>
       </div>
     </section>
@@ -728,7 +734,7 @@
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_year_form.as_p }}</div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save year</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save year</span></button></div>
     </form>
   </dialog>
   <dialog id="config-modal-period" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
@@ -738,7 +744,7 @@
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_period_form.as_p }}</div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save period</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save period</span></button></div>
     </form>
   </dialog>
   <dialog id="config-modal-house" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
@@ -748,7 +754,7 @@
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_house_form.as_p }}</div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save house</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save house</span></button></div>
     </form>
   </dialog>
   <dialog id="config-modal-dormitory" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
@@ -758,7 +764,7 @@
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_dormitory_form.as_p }}</div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save dormitory</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save dormitory</span></button></div>
     </form>
   </dialog>
   <dialog id="config-modal-room" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
@@ -768,7 +774,7 @@
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_room_form.as_p }}</div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save room</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save room</span></button></div>
     </form>
   </dialog>
   <dialog id="config-modal-programme" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
@@ -778,7 +784,7 @@
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_programme_form.as_p }}</div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save programme</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save programme</span></button></div>
     </form>
   </dialog>
   <dialog id="config-modal-classgroup" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
@@ -797,7 +803,7 @@
           <span id="config-classgroup-preview" class="font-mono text-sm font-bold text-sky-400">—</span>
         </div>
       </div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save class group</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save class group</span></button></div>
     </form>
   </dialog>
   {{ houses_with_dormitories|json_script:"houses-dormitories-data" }}
@@ -931,7 +937,7 @@
             <label for="staff-field-house" class="block text-xs font-semibold text-slate-300 mb-1.5">Assigned House <span class="text-rose-400">*</span></label>
             <select name="house" id="staff-field-house" class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
               <option value="">Choose an assigned house...</option>
-              {% for h in houses %}
+              {% for h in all_houses %}
                 <option value="{{ h.pk }}" class="bg-slate-900 text-white">{{ h.name }}</option>
               {% endfor %}
             </select>
@@ -971,8 +977,11 @@
       <!-- Footer -->
       <div class="flex items-center justify-between border-t border-slate-800 px-6 py-4">
         <div>
-          <button type="button"
+          <button type="submit"
+                  form="staff-modal-reset-form"
                   id="staff-modal-send-reset-btn"
+                  data-confirm-title="Send Password Reset"
+                  data-confirm-button="Send Email"
                   class="hidden px-3.5 py-2 border border-amber-600/70 bg-amber-950/50 hover:bg-amber-900/60 text-amber-300 rounded-xl text-xs font-medium transition inline-flex items-center gap-1.5">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
             <span>Send Password Reset Email</span>
@@ -988,6 +997,7 @@
       </div>
     </form>
   </dialog>
+  <form id="staff-modal-reset-form" method="post" action="" class="hidden">{% csrf_token %}</form>
   <dialog id="config-modal-disciplinary_code" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" action="{% url 'core:configuration_entity_create' 'disciplinary_code' %}" class="space-y-0">
       {% csrf_token %}
@@ -996,7 +1006,7 @@
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_disciplinary_code_form.as_p }}</div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save code</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save code</span></button></div>
     </form>
   </dialog>
   {% if whatsapp_available %}
@@ -1011,7 +1021,7 @@
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_whatsapp_help_topic_form.as_p }}</div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save question</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save question</span></button></div>
     </form>
   </dialog>
   {% endif %}
@@ -1028,7 +1038,7 @@
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_operational_form.as_p }}</div>
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4">
         <button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button>
-        <button type="submit" class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save timings</span></button>
+        <button type="submit" class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save timings</span></button>
       </div>
     </form>
   </dialog>
@@ -1046,12 +1056,12 @@
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_capacity_exception_form.as_p }}</div>
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4">
         <button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button>
-        <button type="submit" class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save extra places</span></button>
+        <button type="submit" class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save extra places</span></button>
       </div>
     </form>
   </dialog>
   <dialog id="config-school-identity-modal" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
-    <form method="post" action="{% url 'core:school_identity_settings' %}" enctype="multipart/form-data" class="space-y-0" onsubmit="return confirm('Save these school-wide identity and contact changes?');">
+    <form method="post" action="{% url 'core:school_identity_settings' %}" enctype="multipart/form-data" class="space-y-0" data-confirm-message="Save these school-wide identity and contact changes?" data-confirm-title="Save School Identity">
       {% csrf_token %}
       <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div>
@@ -1063,7 +1073,7 @@
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_school_identity_form.as_p }}</div>
       <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4">
         <button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button>
-        <button type="submit" class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save identity</span></button>
+        <button type="submit" class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save identity</span></button>
       </div>
     </form>
   </dialog>
@@ -1074,7 +1084,7 @@
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_exeat_category_form.as_p }}</div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save category</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save category</span></button></div>
     </form>
   </dialog>
   <dialog id="config-modal-gate_assignment" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
@@ -1084,7 +1094,7 @@
         <button type="button" data-close-config-modal class="p-1 text-slate-400 hover:text-white rounded-lg transition" title="Close"><svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs text-slate-300 [&_label]:block [&_label]:text-xs [&_label]:font-semibold [&_label]:text-slate-300 [&_label]:mb-1.5 [&_input]:w-full [&_input]:rounded-xl [&_input]:border-slate-700/80 [&_input]:bg-[#0f172a]/60 [&_input]:px-3.5 [&_input]:py-2.5 [&_input]:text-xs [&_input]:text-white [&_input]:placeholder-slate-500 [&_input]:focus:border-sky-500 [&_input]:focus:outline-none [&_input]:focus:ring-1 [&_input]:focus:ring-sky-500 [&_input]:transition [&_input[type=checkbox]]:w-auto [&_input[type=checkbox]]:rounded [&_input[type=checkbox]]:border-slate-700 [&_input[type=checkbox]]:bg-slate-800 [&_input[type=checkbox]]:text-sky-500 [&_select]:w-full [&_select]:rounded-xl [&_select]:border-slate-700/80 [&_select]:bg-[#0f172a]/60 [&_select]:px-3.5 [&_select]:py-2.5 [&_select]:text-xs [&_select]:text-white [&_select]:focus:border-sky-500 [&_select]:focus:outline-none [&_select_option]:bg-slate-900 [&_select_option]:text-white [&_textarea]:w-full [&_textarea]:rounded-xl [&_textarea]:border-slate-700/80 [&_textarea]:bg-[#0f172a]/60 [&_textarea]:px-3.5 [&_textarea]:py-2.5 [&_textarea]:text-xs [&_textarea]:text-white [&_textarea]:placeholder-slate-500 [&_textarea]:focus:border-sky-500 [&_textarea]:focus:outline-none [&_p]:mb-3 [&_span.helptext]:text-[11px] [&_span.helptext]:text-slate-400">{{ config_gate_assignment_form.as_p }}</div>
-      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-[#0f172a] hover:bg-slate-800 text-white rounded-xl text-xs font-semibold border border-slate-700/80 inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save assignment</span></button></div>
+      <div class="flex justify-end items-center gap-2.5 border-t border-slate-800 px-6 py-4"><button type="button" data-close-config-modal class="px-4 py-2 border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-xs font-medium transition">Cancel</button><button class="px-4 py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition"><svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg><span>Save assignment</span></button></div>
     </form>
   </dialog>
   <dialog id="config-delete-modal" data-modal-compact class="w-[calc(100%-2rem)] max-w-md rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
@@ -1138,7 +1148,7 @@
       staffModal ? staffModal.querySelectorAll("input[name='form_master_classes']") : []
     );
 
-    const NON_TEACHING_ROLES = new Set(["UNASSIGNED", "ADMIN", "GATE_OFFICER", "MEDICAL", "COUNSELLOR"]);
+    const NON_TEACHING_ROLES = new Set(["UNASSIGNED", "ADMIN", "DOMESTIC_HEAD", "GATE_OFFICER", "MEDICAL", "COUNSELLOR"]);
     const BOARDING_HOUSE_ROLES = new Set(["SENIOR_HOUSEMASTER", "HOUSEMASTER", "HOUSE_TUTOR"]);
 
     function toggleBlockVisible(el, visible, flexClass = false) {
@@ -1175,11 +1185,19 @@
         const isChecked = selectedDormIds.has(String(d.id));
         const item = document.createElement("label");
         item.className = "flex items-center gap-2 p-2 rounded-lg bg-[#0f172a]/80 border border-slate-700/60 hover:border-slate-500 cursor-pointer text-xs transition";
-        item.innerHTML = `
-          <input type="checkbox" name="roll_call_dormitories" value="${d.id}" ${isChecked ? 'checked' : ''} class="h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500 focus:ring-sky-500">
-          <span class="text-white font-medium flex-1 truncate">${d.name}</span>
-          <span class="text-[9px] text-slate-400 bg-slate-800/80 px-1.5 py-0.5 rounded border border-slate-700/40">${d.gender || 'Any'}</span>
-        `;
+        const checkbox = document.createElement("input");
+        checkbox.type = "checkbox";
+        checkbox.name = "roll_call_dormitories";
+        checkbox.value = String(d.id);
+        checkbox.checked = isChecked;
+        checkbox.className = "h-3.5 w-3.5 rounded border-slate-700 bg-slate-800 text-sky-500 focus:ring-sky-500";
+        const nameSpan = document.createElement("span");
+        nameSpan.className = "text-white font-medium flex-1 truncate";
+        nameSpan.textContent = d.name || "";
+        const genderSpan = document.createElement("span");
+        genderSpan.className = "text-[9px] text-slate-400 bg-slate-800/80 px-1.5 py-0.5 rounded border border-slate-700/40";
+        genderSpan.textContent = d.gender || "Any";
+        item.append(checkbox, nameSpan, genderSpan);
         dormList.appendChild(item);
       });
     }
@@ -1265,12 +1283,19 @@
       });
     }
 
-    document.querySelectorAll("[data-open-config-modal]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const modal = document.getElementById(`config-modal-${button.dataset.openConfigModal}`);
+    function rebaselineDialogForm(form) {
+      if (form && typeof form._resetDirtyBaseline === "function") {
+        form._resetDirtyBaseline();
+      }
+    }
+
+    document.addEventListener("click", (event) => {
+      const openBtn = event.target.closest("[data-open-config-modal]");
+      if (openBtn) {
+        const modal = document.getElementById(`config-modal-${openBtn.dataset.openConfigModal}`);
         const form = modal?.querySelector("form");
         if (!modal || !form) return;
-        const entity = button.dataset.openConfigModal;
+        const entity = openBtn.dataset.openConfigModal;
         form.reset();
         form.action = `/configuration/save/${entity}/`;
         const heading = modal.querySelector("h2");
@@ -1289,7 +1314,10 @@
             passwordInput.required = true;
             passwordInput.value = "";
           }
-          if (sendResetBtn) sendResetBtn.classList.add("hidden");
+          if (sendResetBtn) {
+            sendResetBtn.classList.add("hidden");
+            sendResetBtn.disabled = true;
+          }
           const titleEl = document.getElementById("staff-modal-title");
           if (titleEl) titleEl.textContent = "Add staff member";
           if (roleSelect) roleSelect.value = "TEACHER";
@@ -1309,37 +1337,19 @@
           updateConfigClassGroupPreview();
         }
 
-        window.ModalController.open(modal, { anchor: button });
-      });
-    });
-    const configClassModal = document.getElementById("config-modal-classgroup");
-    const configClassPreview = document.getElementById("config-classgroup-preview");
-    function updateConfigClassGroupPreview() {
-      if (!configClassModal || !configClassPreview) return;
-      const classForm = configClassModal.querySelector("form");
-      if (!classForm) return;
-      const formLevel = (classForm.elements.namedItem("form_level")?.value || "").trim();
-      const progSelect = classForm.elements.namedItem("programme");
-      const optText = progSelect && progSelect.selectedOptions && progSelect.selectedOptions[0]
-        ? progSelect.selectedOptions[0].textContent
-        : "";
-      const codeMatch = optText.match(/\(([^)]+)\)\s*$/);
-      const progCode = codeMatch && codeMatch[1] !== "No code set" ? codeMatch[1].trim() : "";
-      const division = (classForm.elements.namedItem("division")?.value || "").trim();
-      configClassPreview.textContent = formLevel && progCode ? `${formLevel}${progCode}${division}` : "—";
-    }
-    if (configClassModal) {
-      configClassModal.addEventListener("input", updateConfigClassGroupPreview);
-      configClassModal.addEventListener("change", updateConfigClassGroupPreview);
-    }
-    document.querySelectorAll("[data-edit-config-modal]").forEach((button) => {
-      button.addEventListener("click", () => {
-        const entity = button.dataset.editConfigModal;
+        rebaselineDialogForm(form);
+        window.ModalController.open(modal, { anchor: openBtn });
+        return;
+      }
+
+      const editBtn = event.target.closest("[data-edit-config-modal]");
+      if (editBtn) {
+        const entity = editBtn.dataset.editConfigModal;
         const modal = document.getElementById(`config-modal-${entity}`);
         const form = modal?.querySelector("form");
         if (!modal || !form) return;
 
-        form.action = `/configuration/save/${entity}/${button.dataset.id}/`;
+        form.action = `/configuration/save/${entity}/${editBtn.dataset.id}/`;
         const heading = modal.querySelector("h2");
         const names = {
           year: "school year", term: "term or semester", period: "school calendar period",
@@ -1350,7 +1360,7 @@
         };
         if (heading) heading.textContent = `Edit ${names[entity] || entity.replaceAll("_", " ")}`;
 
-        for (const [key, value] of Object.entries(button.dataset)) {
+        for (const [key, value] of Object.entries(editBtn.dataset)) {
           if (key === "editConfigModal" || key === "id") continue;
           const field = form.elements.namedItem(key);
           if (!field) continue;
@@ -1374,56 +1384,72 @@
             passwordInput.required = false;
             passwordInput.value = "";
           }
+          const resetForm = document.getElementById("staff-modal-reset-form");
           if (sendResetBtn) {
-            sendResetBtn.classList.remove("hidden");
-            const staffId = button.dataset.id;
-            const staffEmail = button.dataset.email || button.dataset.username;
-            sendResetBtn.onclick = () => {
-              if (confirm(`Send a secure password reset email to ${staffEmail}?`)) {
-                const tempForm = document.createElement("form");
-                tempForm.method = "POST";
-                tempForm.action = `/configuration/staff/${staffId}/send-password-reset/`;
-                const csrfInput = document.createElement("input");
-                csrfInput.type = "hidden";
-                csrfInput.name = "csrfmiddlewaretoken";
-                csrfInput.value = form.querySelector('[name=csrfmiddlewaretoken]')?.value || "";
-                tempForm.appendChild(csrfInput);
-                document.body.appendChild(tempForm);
-                tempForm.submit();
-              }
-            };
+            const staffEmail = (editBtn.dataset.email || "").trim();
+            if (staffEmail && resetForm) {
+              resetForm.action = `/configuration/staff/${editBtn.dataset.id}/send-password-reset/`;
+              sendResetBtn.dataset.confirmMessage = `Send a secure password reset email to ${staffEmail}?`;
+              sendResetBtn.disabled = false;
+              sendResetBtn.classList.remove("hidden");
+            } else {
+              sendResetBtn.disabled = true;
+              sendResetBtn.classList.add("hidden");
+            }
           }
           const titleEl = document.getElementById("staff-modal-title");
-          if (titleEl) titleEl.textContent = `Edit staff member: ${button.dataset.first_name || ''} ${button.dataset.last_name || ''}`.trim();
+          if (titleEl) titleEl.textContent = `Edit staff member: ${editBtn.dataset.first_name || ''} ${editBtn.dataset.last_name || ''}`.trim();
           if (isTeacherCheckbox) {
-            isTeacherCheckbox.checked = (button.dataset.is_teacher === "true" || button.dataset.role === "TEACHER");
+            isTeacherCheckbox.checked = (editBtn.dataset.is_teacher === "true" || editBtn.dataset.role === "TEACHER");
           }
-          const selectedHeadedDepts = new Set((button.dataset.headed_departments || "").split(",").filter(Boolean));
+          const selectedHeadedDepts = new Set((editBtn.dataset.headed_departments || "").split(",").filter(Boolean));
           headedDeptCheckboxes.forEach((cb) => {
             cb.checked = selectedHeadedDepts.has(String(cb.value));
           });
-          const selectedFormClasses = new Set((button.dataset.form_master_classes || "").split(",").filter(Boolean));
+          const selectedFormClasses = new Set((editBtn.dataset.form_master_classes || "").split(",").filter(Boolean));
           formMasterCheckboxes.forEach((cb) => {
             cb.checked = selectedFormClasses.has(String(cb.value));
           });
-          if (houseSelect) houseSelect.value = button.dataset.house || "";
-          const selectedDorms = new Set((button.dataset.roll_call_dormitories || "").split(",").filter(Boolean));
+          if (houseSelect) houseSelect.value = editBtn.dataset.house || "";
+          const selectedDorms = new Set((editBtn.dataset.roll_call_dormitories || "").split(",").filter(Boolean));
           updateStaffRoleAndHouseUI(selectedDorms);
         }
 
-        window.ModalController.open(modal, { anchor: button });
-      });
-    });
-    document.querySelectorAll("[data-delete-config-modal]").forEach((button) => {
-      button.addEventListener("click", () => {
+        rebaselineDialogForm(form);
+        window.ModalController.open(modal, { anchor: editBtn });
+        return;
+      }
+
+      const deleteBtn = event.target.closest("[data-delete-config-modal]");
+      if (deleteBtn) {
         const modal = document.getElementById("config-delete-modal");
         const form = modal?.querySelector("form");
         if (!modal || !form) return;
-        form.action = `/configuration/delete/${button.dataset.deleteConfigModal}/${button.dataset.id}/`;
-        document.getElementById("config-delete-name").textContent = button.dataset.name || "this record";
-        window.ModalController.open(modal, { anchor: button });
-      });
+        form.action = `/configuration/delete/${deleteBtn.dataset.deleteConfigModal}/${deleteBtn.dataset.id}/`;
+        document.getElementById("config-delete-name").textContent = deleteBtn.dataset.name || "this record";
+        window.ModalController.open(modal, { anchor: deleteBtn });
+      }
     });
+    const configClassModal = document.getElementById("config-modal-classgroup");
+    const configClassPreview = document.getElementById("config-classgroup-preview");
+    function updateConfigClassGroupPreview() {
+      if (!configClassModal || !configClassPreview) return;
+      const classForm = configClassModal.querySelector("form");
+      if (!classForm) return;
+      const formLevel = (classForm.elements.namedItem("form_level")?.value || "").trim();
+      const progSelect = classForm.elements.namedItem("programme");
+      const optText = progSelect && progSelect.selectedOptions && progSelect.selectedOptions[0]
+        ? progSelect.selectedOptions[0].textContent
+        : "";
+      const codeMatch = optText.match(/\(([^)]+)\)\s*$/);
+      const progCode = codeMatch && codeMatch[1] !== "No code set" ? codeMatch[1].trim() : "";
+      const division = (classForm.elements.namedItem("division")?.value || "").trim();
+      configClassPreview.textContent = formLevel && progCode ? `${formLevel}${progCode}${division}` : "—";
+    }
+    if (configClassModal) {
+      configClassModal.addEventListener("input", updateConfigClassGroupPreview);
+      configClassModal.addEventListener("change", updateConfigClassGroupPreview);
+    }
     const structureTabs = Array.from(document.querySelectorAll("[data-structure-tab]"));
     const activateStructureTab = (tab, moveFocus = false) => {
       structureTabs.forEach((candidate) => {
@@ -1520,11 +1546,16 @@
           .map(([name, value]) => [name, String(value)]);
         return JSON.stringify(values.sort(([a], [b]) => a.localeCompare(b)));
       };
-      const initialState = getSerializedState();
+      let initialState = getSerializedState();
 
       const updateDirtyState = () => {
         const isDirty = getSerializedState() !== initialState;
         form.dataset.dirty = String(isDirty);
+      };
+
+      form._resetDirtyBaseline = () => {
+        initialState = getSerializedState();
+        form.dataset.dirty = "false";
       };
 
       form.querySelectorAll("input, select, textarea").forEach((field) => {
@@ -1587,6 +1618,25 @@
     }
 
     const query = new URLSearchParams(window.location.search);
+    const requestedTab = (query.get("configuration_tab") || "").trim();
+    const tabParamMap = [
+      ["staff_page", "configuration-panel-people"],
+      ["gate_assignments_page", "configuration-panel-people"],
+      ["disciplinary_codes_page", "configuration-panel-settings"],
+      ["audit_page", "configuration-panel-advanced"],
+    ];
+    const selectedTabPanel = requestedTab
+      ? `configuration-panel-${requestedTab}`
+      : (tabParamMap.find(([parameter]) => query.has(parameter)) || [])[1];
+    if (selectedTabPanel) {
+      const targetTab = tabs.find(
+        (tab) => tab.getAttribute("aria-controls") === selectedTabPanel
+      );
+      if (targetTab) {
+        activateTab(targetTab);
+      }
+    }
+
     const structurePaginationTabs = [
       ["houses_page", "structure-panel-houses"],
       ["dormitories_page", "structure-panel-dormitories"],

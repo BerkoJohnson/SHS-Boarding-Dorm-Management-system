@@ -514,7 +514,7 @@ def dashboard_view(request):
         if effective_ws == "medical":
             return redirect("core:sick_bay_visits")
 
-    if profile and profile.role == StaffRole.DOMESTIC_HEAD and not request.user.is_superuser and effective_ws != "teaching":
+    if profile and profile.role == StaffRole.DOMESTIC_HEAD and not request.user.is_superuser and effective_ws not in ("teaching", "boarding"):
         return redirect("core:domestic_head_dashboard")
     if profile and profile.role == StaffRole.GATE_OFFICER:
         return redirect("core:gate_dashboard")
@@ -525,7 +525,7 @@ def dashboard_view(request):
         and profile
         and profile.role == StaffRole.ACADEMIC_HEAD
         and not request.user.is_superuser
-        and effective_ws != "teaching"
+        and effective_ws not in ("teaching", "boarding")
     ):
         return redirect("core:academic_head_dashboard")
     if (
@@ -533,7 +533,7 @@ def dashboard_view(request):
         and profile
         and profile.role == StaffRole.HOD
         and not request.user.is_superuser
-        and effective_ws != "teaching"
+        and effective_ws not in ("teaching", "boarding")
     ):
         return redirect("core:hod_dashboard")
     if (
@@ -541,7 +541,7 @@ def dashboard_view(request):
         and profile
         and profile.role == StaffRole.FORM_MASTER
         and not request.user.is_superuser
-        and effective_ws != "teaching"
+        and effective_ws not in ("teaching", "boarding")
     ):
         return redirect("core:form_master_dashboard")
     if (
@@ -4491,6 +4491,26 @@ def conduct_list_view(request):
             "severity", "name"
         )
 
+    selected_incident_record = None
+    selected_incident_prior_records = ()
+    if not request.htmx:
+        incident_param = (request.GET.get("incident") or "").strip()
+        if incident_param:
+            try:
+                incident_uuid = uuid.UUID(incident_param)
+            except (ValueError, TypeError):
+                incident_uuid = None
+            if incident_uuid is not None:
+                selected_incident_record = (
+                    _get_scoped_incident_detail_queryset(request)
+                    .filter(pk=incident_uuid)
+                    .first()
+                )
+                if selected_incident_record is not None:
+                    selected_incident_prior_records = _get_incident_prior_records(
+                        selected_incident_record
+                    )
+
     context = {
         "records": records_page,
         "records_page": records_page,
@@ -4521,6 +4541,8 @@ def conduct_list_view(request):
         "open_late_return_count": open_late_return_count,
         "open_dispute_count": open_dispute_count,
         "disciplinary_codes": disciplinary_codes,
+        "selected_incident_record": selected_incident_record,
+        "selected_incident_prior_records": selected_incident_prior_records,
     }
 
     if request.htmx:
@@ -4713,39 +4735,32 @@ def incident_create_view(request):
     return render(request, "core/conduct/create.html", context)
 
 
-@login_required
-@role_required(*CONDUCT_MANAGEMENT_ROLES)
-def incident_detail_view(request, pk):
-    """
-    HTMX drawer endpoint returning the full detail of a single disciplinary
-    record (description, sanction, source roll call and correction audit).
-    Also includes student's prior disciplinary history within term.
-    """
-    record = get_object_or_404(
-        filter_queryset_by_house(
-            request.user,
-            DisciplinaryRecord.objects.select_related(
-                "student",
-                "student__house",
-                "student__dormitory",
-                "student__class_group",
-                "academic_term",
-                "logged_by",
-                "corrected_by",
-                "roll_call_entry",
-                "roll_call_entry__session",
-                "roll_call_follow_up",
-                "teacher_incident_report",
-                "teacher_incident_report__reported_by",
-            ),
-            "student__house_id",
-            school_wide_roles=_academic_head_scope_roles(request),
+def _get_scoped_incident_detail_queryset(request):
+    """Return the house-scoped disciplinary record queryset for modal detail display."""
+    return filter_queryset_by_house(
+        request.user,
+        DisciplinaryRecord.objects.select_related(
+            "student",
+            "student__house",
+            "student__dormitory",
+            "student__class_group",
+            "academic_term",
+            "logged_by",
+            "corrected_by",
+            "roll_call_entry",
+            "roll_call_entry__session",
+            "roll_call_follow_up",
+            "teacher_incident_report",
+            "teacher_incident_report__reported_by",
         ),
-        pk=pk,
+        "student__house_id",
+        school_wide_roles=_academic_head_scope_roles(request),
     )
 
-    # Fetch prior incidents for this student (excluding current record)
-    prior_records = (
+
+def _get_incident_prior_records(record):
+    """Return up to five recent prior disciplinary records for the same student."""
+    return (
         DisciplinaryRecord.objects.filter(
             student=record.student,
         )
@@ -4753,6 +4768,21 @@ def incident_detail_view(request, pk):
         .select_related("academic_term")
         .order_by("-created_at")[:5]
     )
+
+
+@login_required
+@role_required(*CONDUCT_MANAGEMENT_ROLES)
+def incident_detail_view(request, pk):
+    """
+    Return the full detail modal partial for HTMX requests, or redirect direct
+    non-HTMX navigation back to the Conduct Register with the modal pre-opened.
+    """
+    record = get_object_or_404(_get_scoped_incident_detail_queryset(request), pk=pk)
+
+    if not request.htmx:
+        return redirect(f"{reverse('core:conduct_list')}?incident={record.pk}")
+
+    prior_records = _get_incident_prior_records(record)
 
     return render(
         request,
@@ -8891,7 +8921,7 @@ def configuration_hub_view(request):
     if dormitory_house_filter:
         dormitories_qs = dormitories_qs.filter(house_id=dormitory_house_filter)
 
-    dormitories, _ = paginate_queryset(
+    dormitories, dormitories_query = paginate_queryset(
         dormitories_qs,
         request,
         page_parameter="dormitories_page",
@@ -8908,7 +8938,7 @@ def configuration_hub_view(request):
     if room_dormitory_filter:
         rooms_qs = rooms_qs.filter(dormitory_id=room_dormitory_filter)
 
-    rooms, _ = paginate_queryset(
+    rooms, rooms_query = paginate_queryset(
         rooms_qs,
         request,
         page_parameter="rooms_page",
@@ -8980,7 +9010,9 @@ def configuration_hub_view(request):
         "programmes": programmes,
         "houses": houses,
         "dormitories": dormitories,
+        "dormitories_pagination_query": dormitories_query,
         "rooms": rooms,
+        "rooms_pagination_query": rooms_query,
         "classgroups": classgroups,
         "classgroups_query": classgroups_query,
         "staff_accounts": staff_accounts,

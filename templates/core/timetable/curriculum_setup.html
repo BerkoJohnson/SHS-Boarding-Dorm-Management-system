@@ -293,294 +293,294 @@
   <!-- ====================================================================== -->
 
   <!-- Modal 1: Bulk Generate Class Divisions -->
-  <dialog id="modal-bulk-classes" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md dark:border-slate-700/80 dark:bg-[#131b2e] dark:text-white">
+  <dialog id="modal-bulk-classes" data-modal-compact data-modal-light-dismiss class="w-[calc(100%-2rem)] max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" class="space-y-0">
       {% csrf_token %}
       <input type="hidden" name="action" value="bulk_generate_classes">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
-      <div class="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div>
-          <h2 class="text-base font-bold tracking-tight">Generate Class Divisions</h2>
-          <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">Set Divisions = 1 for single streams (2AS, 3B) or &gt; 1 for multiple (2A1..2A10).</p>
+          <h2 class="text-base font-bold tracking-tight text-white">Generate Class Divisions</h2>
+          <p class="mt-0.5 text-xs text-slate-400">Set Divisions = 1 for single streams (2AS, 3B) or &gt; 1 for multiple (2A1..2A10).</p>
         </div>
-        <button type="button" data-close-config-modal aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+        <button type="button" data-modal-close aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs">
         <div>
-          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Programme</label>
+          <label for="{{ bulk_class_form.programme.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Programme</label>
           {{ bulk_class_form.programme }}
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Divisions Count</label>
+            <label for="{{ bulk_class_form.divisions_count.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Divisions Count</label>
             {{ bulk_class_form.divisions_count }}
           </div>
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Code Override (optional)</label>
+            <label for="{{ bulk_class_form.short_code_override.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Code Override (optional)</label>
             {{ bulk_class_form.short_code_override }}
           </div>
         </div>
         <div>
-          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Form Levels</label>
-          <div class="flex flex-wrap gap-4 text-slate-700 dark:text-slate-300">{{ bulk_class_form.form_levels }}</div>
+          <span class="mb-1 block font-semibold text-slate-300">Form Levels</span>
+          <div class="flex flex-wrap gap-4 text-slate-300">{{ bulk_class_form.form_levels }}</div>
         </div>
       </div>
-      <div class="flex items-center justify-end gap-2.5 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
-        <button type="button" data-close-config-modal class="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 transition">Cancel</button>
-        <button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">Generate Class Groups</button>
+      <div class="flex items-center justify-end gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-modal-close class="rounded-xl border border-slate-700/80 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white transition">Cancel</button>
+        <button type="submit" class="rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-500 transition">Generate Class Groups</button>
       </div>
     </form>
   </dialog>
 
   <!-- Modal 2: Add / Edit Single Class Group -->
-  <dialog id="modal-classgroup" data-modal-compact class="w-[calc(100%-2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md dark:border-slate-700/80 dark:bg-[#131b2e] dark:text-white">
+  <dialog id="modal-classgroup" data-modal-compact data-modal-light-dismiss class="w-[calc(100%-2rem)] max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" class="space-y-0">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_class_group">
       <input type="hidden" name="record_id" value="">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
-      <div class="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div>
-          <h2 id="modal-classgroup-title" class="text-base font-bold tracking-tight">Add Class Group</h2>
-          <p class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">Name follows {form}{programme_code}{division} (e.g., 1A3 or 2AS).</p>
+          <h2 id="modal-classgroup-title" class="text-base font-bold tracking-tight text-white">Add Class Group</h2>
+          <p class="mt-0.5 text-[11px] text-slate-400">Name follows {form}{programme_code}{division} (e.g., 1A3 or 2AS).</p>
         </div>
-        <button type="button" data-close-config-modal aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+        <button type="button" data-modal-close aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs">
         <div>
-          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Programme</label>
+          <label for="{{ class_group_form.programme.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Programme</label>
           {{ class_group_form.programme }}
         </div>
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Form</label>
+            <label for="{{ class_group_form.form_level.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Form</label>
             {{ class_group_form.form_level }}
           </div>
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Division</label>
+            <label for="{{ class_group_form.division.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Division</label>
             {{ class_group_form.division }}
           </div>
         </div>
-        <p class="text-[11px] text-slate-500 dark:text-slate-400">Enter 1–30 for numbered divisions (e.g., 1A3), or leave Division blank for a single-stream class (e.g., 2AS).</p>
-        <div class="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-700/80 dark:bg-[#0f172a]/70">
-          <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400">Generated Class Name</span>
-          <span id="modal-classgroup-preview" class="font-mono text-sm font-bold text-brand-700 dark:text-sky-400">—</span>
+        <p class="text-[11px] text-slate-400">Enter 1–30 for numbered divisions (e.g., 1A3), or leave Division blank for a single-stream class (e.g., 2AS).</p>
+        <div class="flex items-center justify-between rounded-xl border border-slate-700/80 bg-[#0f172a]/70 px-3.5 py-2.5">
+          <span class="text-[11px] font-semibold text-slate-400">Generated Class Name</span>
+          <span id="modal-classgroup-preview" class="font-mono text-sm font-bold text-sky-400">—</span>
         </div>
       </div>
-      <div class="flex items-center justify-end gap-2.5 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
-        <button type="button" data-close-config-modal class="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 transition">Cancel</button>
-        <button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">Save Class Group</button>
+      <div class="flex items-center justify-end gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-modal-close class="rounded-xl border border-slate-700/80 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white transition">Cancel</button>
+        <button type="submit" class="rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-500 transition">Save Class Group</button>
       </div>
     </form>
   </dialog>
 
   <!-- Modal 3: Add / Edit Department & HOD -->
-  <dialog id="modal-department" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md dark:border-slate-700/80 dark:bg-[#131b2e] dark:text-white">
+  <dialog id="modal-department" data-modal-light-dismiss class="w-[calc(100%-2rem)] max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" class="space-y-0">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_department">
       <input type="hidden" name="record_id" value="">
       <input type="hidden" name="programmes_submitted" value="1">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
-      <div class="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-        <h2 id="modal-department-title" class="text-base font-bold tracking-tight">Add Academic Department</h2>
-        <button type="button" data-close-config-modal aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <h2 id="modal-department-title" class="text-base font-bold tracking-tight text-white">Add Academic Department</h2>
+        <button type="button" data-modal-close aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs">
         <div class="grid grid-cols-2 gap-3">
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Department Name</label>
+            <label for="{{ dept_form.name.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Department Name</label>
             {{ dept_form.name }}
           </div>
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Code</label>
+            <label for="{{ dept_form.code.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Code</label>
             {{ dept_form.code }}
           </div>
         </div>
         <div>
-          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Head of Department (HOD)</label>
+          <label for="{{ dept_form.head.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Head of Department (HOD)</label>
           {{ dept_form.head }}
         </div>
         <div>
-          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Programmes Served (Optional)</label>
+          <label for="{{ dept_form.programmes.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Programmes Served (Optional)</label>
           {{ dept_form.programmes }}
         </div>
         <div>
-          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Description (Optional)</label>
+          <label for="{{ dept_form.description.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Description (Optional)</label>
           {{ dept_form.description }}
         </div>
       </div>
-      <div class="flex items-center justify-end gap-2.5 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
-        <button type="button" data-close-config-modal class="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 transition">Cancel</button>
-        <button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">Save Department</button>
+      <div class="flex items-center justify-end gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-modal-close class="rounded-xl border border-slate-700/80 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white transition">Cancel</button>
+        <button type="submit" class="rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-500 transition">Save Department</button>
       </div>
     </form>
   </dialog>
 
   <!-- Modal 4: Add / Edit Curriculum Subject -->
-  <dialog id="modal-subject" class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md dark:border-slate-700/80 dark:bg-[#131b2e] dark:text-white">
+  <dialog id="modal-subject" data-modal-light-dismiss class="w-[calc(100%-2rem)] max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" class="space-y-0">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_subject">
       <input type="hidden" name="record_id" value="">
       <input type="hidden" name="programmes_submitted" value="1">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
-      <div class="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-        <h2 id="modal-subject-title" class="text-base font-bold tracking-tight">Add Curriculum Subject</h2>
-        <button type="button" data-close-config-modal aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <h2 id="modal-subject-title" class="text-base font-bold tracking-tight text-white">Add Curriculum Subject</h2>
+        <button type="button" data-modal-close aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs">
         <div class="grid grid-cols-3 gap-2">
           <div class="col-span-2">
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Subject Name</label>
+            <label for="{{ subject_form.name.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Subject Name</label>
             {{ subject_form.name }}
           </div>
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Short Label</label>
+            <label for="{{ subject_form.short_name.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Short Label</label>
             {{ subject_form.short_name }}
           </div>
         </div>
         <div class="grid grid-cols-3 gap-2">
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Code</label>
+            <label for="{{ subject_form.code.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Code</label>
             {{ subject_form.code }}
           </div>
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Category</label>
+            <label for="{{ subject_form.category.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Category</label>
             {{ subject_form.category }}
           </div>
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Weekly Slots</label>
+            <label for="{{ subject_form.default_weekly_slots.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Weekly Slots</label>
             {{ subject_form.default_weekly_slots }}
           </div>
         </div>
         <div class="grid grid-cols-2 gap-2">
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Department</label>
+            <label for="{{ subject_form.department.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Department</label>
             {{ subject_form.department }}
           </div>
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Block Split Rule</label>
+            <label for="{{ subject_form.split_strategy.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Block Split Rule</label>
             {{ subject_form.split_strategy }}
           </div>
         </div>
         <div>
-          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Offered in Programmes (Optional — leave empty for all programmes)</label>
+          <label for="{{ subject_form.programmes.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Offered in Programmes (Optional — leave empty for all programmes)</label>
           {{ subject_form.programmes }}
         </div>
         <div>
-          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Alternative Group Tag (Optional)</label>
+          <label for="{{ subject_form.alternative_group.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Alternative Group Tag (Optional)</label>
           {{ subject_form.alternative_group }}
         </div>
-        <div class="flex flex-wrap gap-5 pt-1 text-slate-700 dark:text-slate-300">
-          <label class="flex items-center gap-2 font-semibold cursor-pointer">
+        <div class="flex flex-wrap gap-5 pt-1 text-slate-300">
+          <label for="{{ subject_form.is_double_period_preferred.id_for_label }}" class="flex items-center gap-2 font-semibold cursor-pointer">
             {{ subject_form.is_double_period_preferred }}
             <span>Prefer double periods (2P)</span>
           </label>
-          <label class="flex items-center gap-2 font-semibold cursor-pointer">
+          <label for="{{ subject_form.is_examinable.id_for_label }}" class="flex items-center gap-2 font-semibold cursor-pointer">
             {{ subject_form.is_examinable }}
             <span>Examinable (SBA &amp; Terminal Exams)</span>
           </label>
         </div>
       </div>
-      <div class="flex items-center justify-end gap-2.5 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
-        <button type="button" data-close-config-modal class="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 transition">Cancel</button>
-        <button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">Save Subject</button>
+      <div class="flex items-center justify-end gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-modal-close class="rounded-xl border border-slate-700/80 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white transition">Cancel</button>
+        <button type="submit" class="rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-500 transition">Save Subject</button>
       </div>
     </form>
   </dialog>
 
   <!-- Modal 5: Add / Edit Form-Level Weekly Credit Hours -->
-  <dialog id="modal-allocation" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md dark:border-slate-700/80 dark:bg-[#131b2e] dark:text-white">
+  <dialog id="modal-allocation" data-modal-compact data-modal-light-dismiss class="w-[calc(100%-2rem)] max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" class="space-y-0">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_allocation">
       <input type="hidden" name="record_id" value="">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}"><input type="hidden" name="academic_year" value="{{ selected_year.pk }}">{% endif %}
-      <div class="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-        <h2 id="modal-allocation-title" class="text-base font-bold tracking-tight">Add Form Weekly Credit Hours</h2>
-        <button type="button" data-close-config-modal aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <h2 id="modal-allocation-title" class="text-base font-bold tracking-tight text-white">Add Form Weekly Credit Hours</h2>
+        <button type="button" data-modal-close aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs">
         <div class="grid grid-cols-3 gap-2">
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Subject</label>
+            <label for="{{ allocation_form.subject.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Subject</label>
             {{ allocation_form.subject }}
           </div>
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Form</label>
+            <label for="{{ allocation_form.form.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Form</label>
             {{ allocation_form.form }}
           </div>
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Required Slots</label>
+            <label for="{{ allocation_form.required_slots.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Required Slots</label>
             {{ allocation_form.required_slots }}
           </div>
         </div>
         <div>
-          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Split Override (Optional)</label>
+          <label for="{{ allocation_form.split_strategy_override.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Split Override (Optional)</label>
           {{ allocation_form.split_strategy_override }}
         </div>
       </div>
-      <div class="flex items-center justify-end gap-2.5 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
-        <button type="button" data-close-config-modal class="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 transition">Cancel</button>
-        <button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">Save Allocation</button>
+      <div class="flex items-center justify-end gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-modal-close class="rounded-xl border border-slate-700/80 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white transition">Cancel</button>
+        <button type="submit" class="rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-500 transition">Save Allocation</button>
       </div>
     </form>
   </dialog>
 
   <!-- Modal 6: Add / Edit Parallel Elective Group -->
-  <dialog id="modal-parallel-group" data-modal-compact class="w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md dark:border-slate-700/80 dark:bg-[#131b2e] dark:text-white">
+  <dialog id="modal-parallel-group" data-modal-compact data-modal-light-dismiss class="w-[calc(100%-2rem)] max-w-lg max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" class="space-y-0">
       {% csrf_token %}
       <input type="hidden" name="action" value="save_parallel_group">
       <input type="hidden" name="record_id" value="">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}"><input type="hidden" name="academic_year" value="{{ selected_year.pk }}">{% endif %}
-      <div class="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
-        <h2 id="modal-parallel-title" class="text-base font-bold tracking-tight">Add Parallel Elective Group</h2>
-        <button type="button" data-close-config-modal aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
+        <h2 id="modal-parallel-title" class="text-base font-bold tracking-tight text-white">Add Parallel Elective Group</h2>
+        <button type="button" data-modal-close aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
       <div class="space-y-3 px-6 py-4 text-xs">
         <div class="grid grid-cols-2 gap-2">
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Class Group</label>
+            <label for="{{ parallel_form.class_group.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Class Group</label>
             {{ parallel_form.class_group }}
           </div>
           <div>
-            <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Group Name</label>
+            <label for="{{ parallel_form.name.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Group Name</label>
             {{ parallel_form.name }}
           </div>
         </div>
         <div>
-          <label class="mb-1 block font-semibold text-slate-700 dark:text-slate-300">Parallel Subjects</label>
+          <label for="{{ parallel_form.subjects.id_for_label }}" class="mb-1 block font-semibold text-slate-300">Parallel Subjects</label>
           {{ parallel_form.subjects }}
         </div>
       </div>
-      <div class="flex items-center justify-end gap-2.5 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
-        <button type="button" data-close-config-modal class="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 transition">Cancel</button>
-        <button type="submit" class="rounded-xl bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-brand-600 dark:hover:bg-brand-500 transition">Save Parallel Group</button>
+      <div class="flex items-center justify-end gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-modal-close class="rounded-xl border border-slate-700/80 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white transition">Cancel</button>
+        <button type="submit" class="rounded-xl bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-500 transition">Save Parallel Group</button>
       </div>
     </form>
   </dialog>
 
   <!-- Modal 7: Shared Delete Confirmation -->
-  <dialog id="curriculum-delete-modal" data-modal-compact class="w-[calc(100%-2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md dark:border-slate-700/80 dark:bg-[#131b2e] dark:text-white">
+  <dialog id="curriculum-delete-modal" data-modal-compact data-modal-light-dismiss class="w-[calc(100%-2rem)] max-w-md max-h-[90vh] overflow-y-auto rounded-2xl border border-slate-700/80 bg-[#131b2e] p-0 text-white shadow-2xl backdrop:bg-slate-950/85 backdrop:backdrop-blur-md">
     <form method="post" class="space-y-0">
       {% csrf_token %}
       <input type="hidden" name="action" id="curriculum-delete-action" value="">
       <input type="hidden" name="record_id" id="curriculum-delete-id" value="">
       {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year.pk }}">{% endif %}
-      <div class="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+      <div class="flex items-center justify-between border-b border-slate-800 px-6 py-4">
         <div>
-          <h2 class="text-base font-bold tracking-tight">Confirm Delete</h2>
-          <p class="mt-0.5 text-xs text-slate-500 dark:text-slate-400">This action removes the selected record permanently.</p>
+          <h2 class="text-base font-bold tracking-tight text-white">Confirm Delete</h2>
+          <p class="mt-0.5 text-xs text-slate-400">This action removes the selected record permanently.</p>
         </div>
-        <button type="button" data-close-config-modal aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-slate-700 dark:hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+        <button type="button" data-modal-close aria-label="Close" class="rounded-lg p-1 text-slate-400 hover:text-white transition"><svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
       </div>
-      <div class="px-6 py-5 text-xs text-slate-600 dark:text-slate-300">
-        Are you sure you want to delete <strong id="curriculum-delete-label" class="font-bold text-slate-900 dark:text-white"></strong>?
+      <div class="px-6 py-5 text-xs text-slate-300">
+        Are you sure you want to delete <strong id="curriculum-delete-label" class="font-bold text-white"></strong>?
       </div>
-      <div class="flex items-center justify-end gap-2.5 border-t border-slate-200 px-6 py-4 dark:border-slate-800">
-        <button type="button" data-close-config-modal class="rounded-xl border border-slate-300 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700/80 dark:bg-slate-800/60 dark:text-slate-300 dark:hover:bg-slate-800 transition">Cancel</button>
+      <div class="flex items-center justify-end gap-2.5 border-t border-slate-800 px-6 py-4">
+        <button type="button" data-modal-close class="rounded-xl border border-slate-700/80 bg-slate-800/60 px-4 py-2 text-xs font-medium text-slate-300 hover:text-white transition">Cancel</button>
         <button type="submit" class="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition">Delete</button>
       </div>
     </form>

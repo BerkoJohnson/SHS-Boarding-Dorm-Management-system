@@ -29,4 +29,7 @@ active_report – one of "occupancy", "kpi", "demographics", "sms", "config".
       class="inline-flex items-center rounded-lg px-3 py-1.5 text-xs font-semibold transition {% if active_report == 'config' %}bg-slate-900 text-white dark:bg-sky-600{% else %}text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700{% endif %}"
       {% if active_report == 'config' %}aria-current="page" {% endif %}>Config audit</a>
    {% endif %}
+   <a href="{% url 'core:scheduled_report_emails' %}"
+      class="inline-flex items-center rounded-lg px-3 py-1.5 text-xs font-semibold transition {% if active_report == 'scheduled' %}bg-slate-900 text-white dark:bg-sky-600{% else %}text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-700{% endif %}"
+      {% if active_report == 'scheduled' %}aria-current="page" {% endif %}>Scheduled emails</a>
 </nav>

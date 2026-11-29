@@ -20,10 +20,12 @@
         </svg>
         <span>Check In Student</span>
       </button>
+      {% if can_access_roll_call and roll_call_feature_enabled %}
       <a href="{% url 'core:roll_call_sessions' %}"
          class="inline-flex items-center justify-center rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 transition">
         Roll Call
       </a>
+      {% endif %}
     </div>
   </header>
 
@@ -81,14 +83,14 @@
 
         <!-- Student Selection Field -->
         <div>
-          <label class="block text-xs font-semibold text-slate-300 mb-1.5">
+          <label for="sickbay-student-search" class="block text-xs font-semibold text-slate-300 mb-1.5">
             Student <span class="text-rose-400">*</span>
           </label>
 
           <!-- Search Input (Shown when no student selected) -->
           <div x-show="!selectedStudent" class="relative">
             <div class="relative">
-              <input type="text"
+              <input id="sickbay-student-search" type="text"
                      x-model="searchQuery"
                      name="q"
                      autocomplete="off"
@@ -161,7 +163,8 @@
             Cancel
           </button>
           <button type="submit"
-                  class="px-4 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-xl transition shadow-sm border border-sky-500/80 inline-flex items-center gap-1.5">
+                  :disabled="!selectedStudent"
+                  class="px-4 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-xl transition shadow-sm border border-sky-500/80 inline-flex items-center gap-1.5">
             <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>
             </svg>
@@ -172,7 +175,7 @@
     </div>
   </dialog>
 
-  <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+  <section x-data="tablePagination(15)" class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
     <div class="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
       <div>
         <h2 class="text-sm font-bold text-slate-900 dark:text-white">Currently in Sick Bay</h2>
@@ -182,7 +185,7 @@
     </div>
     <div class="divide-y divide-slate-100 dark:divide-slate-800">
       {% for visit in open_visits %}
-        <div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+        <div data-page-item class="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
           <div class="min-w-0">
             <p class="text-xs font-semibold text-slate-900 dark:text-white">{{ visit.student.full_name }}</p>
             <p class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
@@ -201,18 +204,19 @@
         <p class="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">No students are currently checked into the sick bay.</p>
       {% endfor %}
     </div>
+    {% include "core/partials/client_table_pagination.html" %}
   </section>
 
-  <section class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
+  <section x-data="tablePagination(15)" class="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-700/80 dark:bg-[#131b2e]">
     <div class="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
       <h2 class="text-sm font-bold text-slate-900 dark:text-white">Recent Completed Visits</h2>
     </div>
     <div class="divide-y divide-slate-100 dark:divide-slate-800">
       {% for visit in recent_visits %}
-        <div class="px-4 py-3">
+        <div data-page-item class="px-4 py-3">
           <p class="text-xs font-semibold text-slate-900 dark:text-white">{{ visit.student.full_name }}</p>
           <p class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-            {{ visit.student.admission_no }} · {{ visit.checked_in_at|date:"M d, Y H:i" }} to {{ visit.checked_out_at|date:"H:i" }}
+            {{ visit.student.admission_no }} · {{ visit.checked_in_at|date:"M d, Y H:i" }} to {{ visit.checked_out_at|date:"M d, Y H:i" }}
           </p>
           {% if visit.notes %}<p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400">{{ visit.notes }}</p>{% endif %}
         </div>
@@ -220,6 +224,7 @@
         <p class="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">No completed visits yet.</p>
       {% endfor %}
     </div>
+    {% include "core/partials/client_table_pagination.html" %}
   </section>
 </div>
 {% endblock %}
