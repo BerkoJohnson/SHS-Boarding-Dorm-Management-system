@@ -186,7 +186,9 @@ def sync_staff_account_lifecycle(
         Department.objects.filter(head=profile).update(head=None)
 
     # Sync Form Master Assignments & live ClassGroup.form_master
-    from core.services.teaching_learning import assign_or_reassign_form_master
+    from core.services.teaching_learning import (
+        configure_form_master_assignment_for_staff,
+    )
 
     active_year = (
         AcademicYear.objects.filter(is_current=True).first()
@@ -198,13 +200,11 @@ def sync_staff_account_lifecycle(
         selected_cgs = list(form_master_classes or [])
         for cg in selected_cgs:
             if active_year:
-                assign_or_reassign_form_master(
+                configure_form_master_assignment_for_staff(
                     academic_year=active_year,
                     class_group=cg,
                     teacher=profile,
                     actor=actor,
-                    notify=True,
-                    allow_when_disabled=True,
                 )
             elif cg.form_master_id != profile.pk:
                 cg.form_master = profile

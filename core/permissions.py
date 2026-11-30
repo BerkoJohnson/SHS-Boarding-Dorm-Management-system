@@ -178,17 +178,17 @@ def has_entitled_role(user, *allowed_roles) -> bool:
     """
     if not user or not getattr(user, "is_authenticated", False):
         return False
-    if getattr(user, "is_superuser", False):
-        return True
     profile = get_user_profile(user)
-    if not profile:
-        return False
     effective_allowed = (
         tuple(allowed_roles)
         if feature_enabled("academic_features")
         else tuple(r for r in allowed_roles if r not in ACADEMIC_ENTITLEMENT_ROLES)
     )
     if not effective_allowed:
+        return False
+    if getattr(user, "is_superuser", False):
+        return True
+    if not profile:
         return False
     return profile.has_role(*effective_allowed)
 

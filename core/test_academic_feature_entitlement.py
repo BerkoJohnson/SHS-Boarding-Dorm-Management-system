@@ -14,6 +14,7 @@ from core.permissions import (
     can_manage_timetable,
     can_submit_classroom_conduct,
     get_available_workspaces,
+    has_entitled_role,
     is_form_master_user,
     is_hod_user,
     is_subject_teacher_user,
@@ -68,6 +69,15 @@ class AcademicPermissionsAndWorkspacesTests(SimpleTestCase):
 
     def setUp(self):
         self.factory = RequestFactory()
+
+    @patch("core.permissions.feature_enabled", return_value=False)
+    def test_academic_only_role_is_removed_for_superuser_api_checks(self, mock_feature):
+        superuser = MagicMock()
+        superuser.is_authenticated = True
+        superuser.is_superuser = True
+
+        self.assertFalse(has_entitled_role(superuser, StaffRole.ACADEMIC_HEAD))
+        self.assertTrue(has_entitled_role(superuser, StaffRole.ADMIN))
 
     @patch("core.permissions.feature_enabled", return_value=False)
     def test_permissions_return_false_when_feature_disabled(self, mock_feature):

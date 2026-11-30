@@ -148,14 +148,11 @@ def resolve_reporting_period(
 
 def _require_academic_head_or_admin(
     actor: Any,
-    *,
-    allow_when_disabled: bool = False,
 ) -> Optional[UserProfile]:
-    """Authorize academic governance, with a configuration-only entitlement exception."""
-    if not allow_when_disabled:
-        _require_academic_features_enabled()
+    """Authorize academic governance."""
+    _require_academic_features_enabled()
     if actor is None:
-        return None
+        raise PermissionDenied("Authentication is required.")
     if not getattr(actor, "is_authenticated", False):
         raise PermissionDenied("Authentication is required.")
     profile = get_user_profile(actor)
@@ -174,20 +171,14 @@ def assign_or_reassign_form_master(
     actor: Any = None,
     notes: str = "",
     notify: bool = True,
-    *,
-    allow_when_disabled: bool = False,
 ) -> FormMasterAssignment:
     """
     Assign or re-assign a Form Master to oversee a `ClassGroup` for an `AcademicYear`.
 
     Governed by the Academic Head (or System Administrator). Automatically updates
     `ClassGroup.form_master` and sends a `StaffNotification` to the assigned teacher.
-    `allow_when_disabled` is reserved for staff-account lifecycle configuration.
     """
-    _require_academic_head_or_admin(
-        actor,
-        allow_when_disabled=allow_when_disabled,
-    )
+    _require_academic_head_or_admin(actor)
 
     if teacher.role in NON_TEACHING_ROLES or not (
         teacher.role == StaffRole.FORM_MASTER or teacher.is_teaching_staff
@@ -283,6 +274,7 @@ def sync_current_year_form_masters(academic_year: AcademicYear) -> int:
     `FormMasterAssignment` rows for `academic_year` (clearing classes that have
     no active Form Master in `academic_year`).
     """
+    _require_academic_features_enabled()
     if academic_year is None:
         return 0
     active_by_class_id = {
@@ -301,6 +293,38 @@ def sync_current_year_form_masters(academic_year: AcademicYear) -> int:
             cg.save(update_fields=["form_master", "updated_at"])
             updated += 1
     return updated
+
+
+@transaction.atomic
+def configure_form_master_assignment_for_staff(
+    academic_year: AcademicYear,
+    class_group: ClassGroup,
+    teacher: UserProfile,
+    actor: Any,
+) -> FormMasterAssignment:
+    """Configure a Form Master as part of staff-account lifecycle management."""
+    if actor is None or not getattr(actor, "is_authenticated", False):
+        raise PermissionDenied("Authentication is required.")
+    profile = get_user_profile(actor)
+    if not actor.is_superuser and not (
+        profile and profile.has_role(StaffRole.ADMIN)
+    ):
+        raise PermissionDenied(
+            "Only a System Administrator may configure staff-account academic duties."
+        )
+    assignment, _ = FormMasterAssignment.objects.update_or_create(
+        academic_year=academic_year,
+        class_group=class_group,
+        defaults={
+            "teacher": teacher,
+            "assigned_by": actor,
+            "is_active": True,
+            "notified_at": timezone.now(),
+        },
+    )
+    class_group.form_master = teacher
+    class_group.save(update_fields=["form_master", "updated_at"])
+    return assignment
 
 
 def get_academic_head_overview(
@@ -915,6 +939,7 @@ def record_lesson_attendance(
     Any enrolled student in `class_group` not explicitly listed in `status_by_student_id`
     defaults to `Present`.
     """
+    _require_academic_features_enabled()
     att_date = attendance_date or timezone.localdate()
     valid_statuses = {choice[0] for choice in LessonAttendanceRecord.Status.choices}
     status_map = {str(k): v for k, v in (status_by_student_id or {}).items()}
@@ -1117,6 +1142,7 @@ def record_classwork_marks(
     Upsert per-student marks for a `ClassWork` exercise and optionally recalculate
     the parent `Assessment`'s `TotalAssessment` standings.
     """
+    _require_academic_features_enabled()
     if classwork.assessment.is_locked:
         raise ValidationError("This assessment is locked and cannot be modified.")
 
@@ -1164,6 +1190,7 @@ def record_exam_marks(
     Upsert per-student marks for a terminal `Examination` and optionally recalculate
     the parent `Assessment`'s `TotalAssessment` standings.
     """
+    _require_academic_features_enabled()
     if examination.assessment.is_locked:
         raise ValidationError("This assessment is locked and cannot be modified.")
 
@@ -1214,6 +1241,7 @@ def recalculate_total_assessments(
     - Computes `total_score = scaled_classwork_score + scaled_exam_score`, WASSCE
       `grade` (`A1`–`F9`), `remarks`, and tie-aware class `position`.
     """
+    _require_academic_features_enabled()
     students = list(
         Student.objects.filter(
             class_group=assessment.class_group,
@@ -1320,6 +1348,7 @@ def set_assessment_lock_state(
     Strictly restricted to HODs (for subjects in their headed department),
     Assistant Headmasters (Academics), and System Administrators.
     """
+    _require_academic_features_enabled()
     from core.permissions import can_lock_subject_assessment
 
     if not can_lock_subject_assessment(actor, assessment.subject):
@@ -1340,6 +1369,7 @@ def update_assessment_weights(
     exam_percentage: Decimal,
 ) -> Assessment:
     """Update SBA and Exam weights on an unlocked `Assessment` and recalculate totals."""
+    _require_academic_features_enabled()
     locked_assessment = Assessment.objects.select_for_update().get(pk=assessment.pk)
     if locked_assessment.is_locked:
         raise ValidationError("This assessment is locked and cannot be modified.")
@@ -1359,6 +1389,7 @@ def create_classwork_exercise(
     date_conducted: Any,
 ) -> ClassWork:
     """Create a validated `ClassWork` exercise on an unlocked `Assessment`."""
+    _require_academic_features_enabled()
     locked_assessment = Assessment.objects.select_for_update().get(pk=assessment.pk)
     if locked_assessment.is_locked:
         raise ValidationError("This assessment is locked and cannot be modified.")
@@ -1381,6 +1412,7 @@ def update_classwork_exercise(
     date_conducted: Any,
 ) -> ClassWork:
     """Update a `ClassWork` exercise on an unlocked `Assessment`, guarding existing marks."""
+    _require_academic_features_enabled()
     locked_assessment = Assessment.objects.select_for_update().get(
         pk=classwork.assessment_id
     )
@@ -1408,6 +1440,7 @@ def update_classwork_exercise(
 @transaction.atomic
 def delete_classwork_exercise(classwork: ClassWork) -> None:
     """Delete a `ClassWork` exercise from an unlocked `Assessment` and recalculate totals."""
+    _require_academic_features_enabled()
     locked_assessment = Assessment.objects.select_for_update().get(
         pk=classwork.assessment_id
     )
@@ -1426,6 +1459,7 @@ def update_examination_config(
     date_conducted: Any = None,
 ) -> Examination:
     """Update `Examination` metadata/max_score on an unlocked `Assessment`."""
+    _require_academic_features_enabled()
     locked_assessment = Assessment.objects.select_for_update().get(
         pk=examination.assessment_id
     )
@@ -1950,6 +1984,7 @@ def record_daily_class_attendance(
     Create or update a Form Master's daily `ClassAttendance` register and per-student
     `ClassAttendanceRecord` rows for `class_group`.
     """
+    _require_academic_features_enabled()
     actor_profile = (
         get_user_profile(actor)
         if actor is not None and getattr(actor, "is_authenticated", False)

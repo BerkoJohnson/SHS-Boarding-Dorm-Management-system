@@ -152,6 +152,7 @@ def generate_programme_class_groups(
     """
     Create or retrieve ClassGroups for a Programme across one or more form levels.
     """
+    _require_academic_features_enabled()
     if not programme.pk:
         raise ValidationError("Save the programme before generating class groups.")
     if isinstance(form_levels, (str, bytes)):
@@ -262,6 +263,7 @@ def sync_timetable_periods(
     - `s2.order - s1.order == 1` (no intermediate `BreakTime` or `PrepTime` slot), and
     - `s1.end == s2.start`.
     """
+    _require_academic_features_enabled()
     slots = list(TimeSlot.objects.filter(timetable=timetable).order_by("order", "start"))
 
     TimeSlot.objects.filter(timetable=timetable).update(can_be_double_with=None)
@@ -331,6 +333,7 @@ def configure_yearly_bell_schedule(
       -> generates 8 lesson periods/day (`1ST`..`8TH` = 40 periods/week), with
          `CLOSING` bookend automatically shifted to `16:00-17:00`.
     """
+    _require_academic_features_enabled()
     try:
         start_time = _parse_time_value(
             lessons_start_time
@@ -639,6 +642,7 @@ def revalidate_scheduled_double_blocks(timetable: TimeTable) -> int:
       contiguous lesson slots (e.g., split by a shifted break or shortened day).
     - Reverts `PUBLISHED` -> `DRAFT` if any existing scheduled lesson block was invalidated.
     """
+    _require_academic_features_enabled()
     removed_non_lesson, _ = Schedule.objects.filter(timetable=timetable).exclude(
         period__timeslot__type=TimeSlot.SlotType.LESSON
     ).delete()
@@ -702,6 +706,7 @@ def initialize_standard_bell_schedule(
     Convenience wrapper around `configure_yearly_bell_schedule` preserving
     existing callers while supporting custom yearly start/end times.
     """
+    _require_academic_features_enabled()
     return configure_yearly_bell_schedule(
         timetable=timetable,
         lessons_start_time=lessons_start_time,
@@ -1042,6 +1047,7 @@ def notify_assigned_teachers_for_year(
     for the academic year (~2 weeks before timetable generation) so they can submit
     advisory teaching slot preferences.
     """
+    _require_academic_features_enabled()
     qs = TeacherClassification.objects.filter(
         academic_year=academic_year
     ).select_related("teacher__user", "subject", "class_group", "timetable")
@@ -1118,6 +1124,7 @@ def submit_teacher_slot_preferences(
     """
     Record or update a teacher's advisory slot preferences for an AcademicYear.
     """
+    _require_academic_features_enabled()
     has_assignment = TeacherClassification.objects.filter(
         academic_year=academic_year,
         teacher=teacher,
@@ -2967,6 +2974,7 @@ class GeneticTimetableGeneratorV2:
         triggered_by: Any = None,
         progress_callback: Optional[Callable[..., None]] = None,
     ) -> Dict[str, Any]:
+        _require_academic_features_enabled()
         if self._configuration_errors:
             raise ValidationError(self._configuration_errors)
         if self.timetable.status == TimeTable.Status.ARCHIVED:
@@ -3458,6 +3466,7 @@ def update_timetable_slot(
     - Detaches `block_id` on double-period partner cells so clearing/replacing one half never
       leaves an orphaned half-double block.
     """
+    _require_academic_features_enabled()
     if not timetable:
         return {
             "level": "error",

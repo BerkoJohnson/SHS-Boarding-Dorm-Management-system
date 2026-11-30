@@ -387,6 +387,13 @@ class TimetableAndTeachingLearningBackendTests(TestCase):
                     reminder,
                     actor=self.teacher1_user,
                 )
+            with self.assertRaises(PermissionDenied):
+                assign_or_reassign_form_master(
+                    academic_year=self.academic_year,
+                    class_group=class_group,
+                    teacher=self.teacher1_profile,
+                    actor=None,
+                )
 
         self.assertFalse(
             FormMasterAssignment.objects.filter(
