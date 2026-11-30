@@ -1390,7 +1390,7 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
 
 ## Placement Selector & Roll-Call Void Visibility (2026-11-30)
 
-- `HouseBoardingAssignmentForm` normalizes the unbound form's initial room and bed against the currently selected room after HTMX GET refreshes. This prevents a stale model-instance room value from making the browser display the blank room option after changing dormitory or room; regression tests assert the selected option in rendered HTML.
+- The dormitory and room controls in `placement_form_fields.html` use `hx-include="closest form"` so their HTMX GETs cannot include duplicate fields from the roster filters outside the modal. Browser reproduction showed duplicate `room` query values ending in a blank value, which Django then used to render the placeholder. `HouseBoardingAssignmentForm` also normalizes the selected room/bed initial values on HTMX GET; tests assert the selected option in rendered HTML.
 - The roll-call roster shows `Void Roll Call` only to authorized users for `In Progress` sessions that have not expired. Completed, expired, and voided sessions do not expose the button; server-side ownership and role checks remain authoritative.
-- **Verification:** the two placement selector regressions and roll-call action visibility regression passed; `manage.py check` passed; `npm run test:js` passed (50/50).
+- **Verification:** the placement selector regressions and roll-call action visibility regression passed; `manage.py check` passed; `npm run test:js` passed (50/50). Browser check reproduced the duplicate-parameter failure before the scoped-include fix.
 

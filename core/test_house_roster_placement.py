@@ -235,6 +235,7 @@ class HouseRosterAndPlacementWorkflowTests(TestCase):
             modal_res, "core/students/partials/placement_modal.html"
         )
         self.assertContains(modal_res, self.boarder_1.full_name)
+        self.assertContains(modal_res, 'hx-include="closest form"', count=2)
 
         # HTMX POST saves placement and triggers placementSaved + showToast
         post_res = self.client.post(

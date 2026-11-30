@@ -16,7 +16,7 @@
                 hx-get="{% url 'core:house_student_assignment' student.pk %}"
                 hx-target="#placement-form-fields"
                 hx-swap="outerHTML"
-                hx-include="[name='dormitory']"
+                hx-include="closest form"
                 hx-trigger="change"
                 class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
           {% for choice_val, choice_label in field.field.choices %}
@@ -28,7 +28,7 @@
                 hx-get="{% url 'core:house_student_assignment' student.pk %}"
                 hx-target="#placement-form-fields"
                 hx-swap="outerHTML"
-                hx-include="[name='dormitory'], [name='room']"
+                hx-include="closest form"
                 hx-trigger="change"
                 class="w-full rounded-xl border border-slate-700/80 bg-[#0f172a]/60 px-3.5 py-2.5 text-xs text-white focus:border-sky-500 focus:outline-none focus:ring-1 focus:ring-sky-500 transition">
           {% for choice_val, choice_label in field.field.choices %}
