@@ -59,6 +59,7 @@ from core.services.exeat_workflow import (
     decide_exeat_confirmation,
     decide_exeat_review,
     reschedule_exeat,
+    reject_exeat as reject_exeat_service,
 )
 from core.services.guardian_decisions import (
     GUARDIAN_REJECTION_WARNING,
@@ -577,6 +578,8 @@ def _create_exeat(request):
         status=Exeat.Status.PENDING,
         created_by=request.api_user,
     )
+    if category and getattr(category, "code", "").lower() == "medical":
+        exeat.exeat_type = Exeat.ExeatType.MEDICAL
     try:
         exeat.full_clean()
         exeat.save()
@@ -738,11 +741,10 @@ def reject_exeat(request, exeat_id):
             "understand the decision.",
             fields={"approval_remarks": ["This field is required."]},
         )
-    exeat.approval_remarks = remarks
-    exeat.approved_by_user = request.api_user
-    exeat.status = Exeat.Status.REJECTED
-    exeat.save()
-    enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.REJECTED)
+    try:
+        exeat = reject_exeat_service(exeat, actor=request.api_user, remarks=remarks)
+    except ValueError as error:
+        raise Conflict(str(error), code="rejection_conflict") from error
     return success(request, _detail_payload(exeat))
 
 

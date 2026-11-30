@@ -64,7 +64,8 @@
       return false;
     }
 
-    const sig = getSignature(data.message, data.source, data.lineno);
+    const lineno = Number(data.lineno) || 0;
+    const sig = getSignature(data.message, data.source, lineno);
     if (hasReported(sig, storage)) {
       return false;
     }
@@ -73,7 +74,7 @@
     const payload = JSON.stringify({
       message: data.message,
       source: data.source || 'inline/unknown',
-      lineno: data.lineno || 0,
+      lineno,
       colno: data.colno || 0,
       stack: data.stack || 'No stack trace available',
       url: data.url || (typeof location !== 'undefined' ? location.href : 'unknown'),

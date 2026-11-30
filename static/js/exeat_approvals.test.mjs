@@ -73,16 +73,4 @@ describe("exeat bulk approval selection", () => {
     assert.equal(button.disabled, true);
   });
 
-  it("recalculates selection on colon-namespaced htmx:after:settle event", () => {
-    const { button, form, dispatch } = loadScript();
-    const selectedCheckbox = { name: "exeat_ids", checked: true, form };
-    form.elements = [selectedCheckbox];
-    dispatch("change", { target: selectedCheckbox });
-    assert.equal(button.disabled, false);
-
-    form.elements = [{ name: "exeat_ids", checked: false, form }];
-    dispatch("htmx:after:settle");
-
-    assert.equal(button.disabled, true);
-  });
 });

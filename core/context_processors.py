@@ -70,6 +70,18 @@ def invalidate_header_context_cache(user_id=None, schema_name=None, request=None
     if resolved_schema != "public":
         cache.delete("sidebar_houses:public")
 
+    version_key = f"header_alerts_ver:{resolved_schema}"
+    try:
+        cache.incr(version_key)
+    except ValueError:
+        cache.set(version_key, 1, timeout=None)
+    if resolved_schema != "public":
+        public_version_key = "header_alerts_ver:public"
+        try:
+            cache.incr(public_version_key)
+        except ValueError:
+            cache.set(public_version_key, 1, timeout=None)
+
     resolved_user_id = getattr(user_id, "pk", user_id)
     if not resolved_user_id:
         return
@@ -363,7 +375,8 @@ def header_context(request) -> Dict[str, Any]:
                     if house_item.pk == house_scope_id
                 ]
 
-        alerts_cache_key = f"header_alerts:{cache_schema}:{user.pk}"
+        header_version = cache.get(f"header_alerts_ver:{cache_schema}", 0)
+        alerts_cache_key = f"header_alerts:{cache_schema}:{user.pk}:v{header_version}"
         cached_alerts = cache.get(alerts_cache_key)
 
         if cached_alerts is not None:
@@ -744,6 +757,14 @@ def header_context(request) -> Dict[str, Any]:
     )
     can_view_exeats = (
         is_super
+        or (
+            profile
+            and profile.role == StaffRole.FORM_MASTER
+            and (
+                is_active_workspace(request, "form_master")
+                or profile.has_role(StaffRole.FORM_MASTER)
+            )
+        )
         or bool(
             profile
             and profile.has_role(

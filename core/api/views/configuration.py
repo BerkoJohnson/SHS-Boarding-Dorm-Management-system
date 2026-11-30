@@ -442,6 +442,9 @@ _STAFF_ACCOUNT_FIELDS = frozenset(
         "roll_call_dormitory_ids",
         "password",
         "is_active",
+        "department",
+        "headed_departments",
+        "form_master_classes",
     }
 )
 
@@ -476,6 +479,25 @@ def _staff_account_payload(user):
         "role": role,
         "role_display": dict(StaffRole.choices).get(role, role),
         "is_active": user.is_active,
+        "department": profile.department_id if profile and profile.department_id else None,
+        "headed_departments": [
+            str(department_id)
+            for department_id in (
+                profile.headed_departments.values_list("pk", flat=True)
+                if profile
+                else []
+            )
+        ],
+        "form_master_classes": [
+            str(class_id)
+            for class_id in (
+                profile.form_master_assignments.filter(is_active=True).values_list(
+                    "class_group_id", flat=True
+                )
+                if profile
+                else []
+            )
+        ],
         "is_superuser": user.is_superuser,
         "last_login": user.last_login.isoformat() if user.last_login else None,
     }
@@ -560,6 +582,20 @@ def staff_accounts(request):
         return success(request, items, pagination=pagination)
 
     payload = parse_json(request)
+    role = str(payload.get("role") or "").strip()
+    house_id = payload.get("house_id")
+    if (
+        role in {StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR}
+        and house_id
+        and "roll_call_dormitory_ids" not in payload
+    ):
+        payload = dict(payload)
+        payload["roll_call_dormitory_ids"] = [
+            str(dormitory_id)
+            for dormitory_id in Dormitory.objects.filter(house_id=house_id).values_list(
+                "pk", flat=True
+            )
+        ]
     form_payload = {
         "is_active": True,
         "roll_call_dormitory_ids": [],
@@ -607,10 +643,14 @@ def staff_accounts(request):
                 role=data["role"],
                 is_teacher=bool(data.get("is_teacher", False)),
                 phone_number=data["phone_number"],
+                department=data.get("department"),
+                department_provided=True,
                 house=data.get("house"),
                 house_provided=True,
                 dormitories=data["roll_call_dormitories"],
                 dormitories_provided=True,
+                headed_departments=data.get("headed_departments"),
+                form_master_classes=data.get("form_master_classes"),
                 duties_submitted=True,
                 actor=request.api_user,
             )

@@ -3,6 +3,7 @@
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
@@ -23,7 +24,10 @@ from core.models import (
 )
 from core.services.guardian_decisions import guardian_rejected
 from core.services.exeat_policy import evaluate_exeat_policy
-from core.services.exeat_times import in_allowed_exeat_window, night_window_message
+from core.services.exeat_times import (
+    night_window_message,
+    validate_exeat_schedule,
+)
 from core.services.sms import enqueue_exeat_event_sms
 
 
@@ -164,6 +168,31 @@ def cancel_exeat(exeat, *, actor):
 
 
 @transaction.atomic
+def reject_exeat(exeat, *, actor, remarks):
+    """Reject a pending pass with a complete, centralized audit state."""
+    remarks = (remarks or "").strip()
+    if not remarks:
+        raise ValueError("A rejection reason is required.")
+
+    locked = (
+        Exeat.objects.select_for_update(of=("self",))
+        .select_related("student", "student__house")
+        .get(pk=exeat.pk)
+    )
+    if locked.status != Exeat.Status.PENDING:
+        raise ValueError("Only pending requests can be rejected.")
+
+    locked.status = Exeat.Status.REJECTED
+    locked.approved_by = None
+    locked.approved_by_user = actor
+    locked.approval_remarks = remarks
+    locked.decided_at = timezone.now()
+    locked.save()
+    enqueue_exeat_event_sms(locked, SMSDelivery.EventType.REJECTED)
+    return locked
+
+
+@transaction.atomic
 def reschedule_exeat(exeat, *, new_departure, new_return, reason, actor):
     """Change an approved/pending pass's travel window and preserve the old one.
 
@@ -191,12 +220,19 @@ def reschedule_exeat(exeat, *, new_departure, new_return, reason, actor):
         )
     if ExeatReconciliation.objects.filter(exeat=locked).exists():
         raise ValueError("A reconciled pass cannot be rescheduled.")
-    if new_return <= new_departure:
-        raise ValueError("The new return time must be after the new departure time.")
-    if not locked.is_emergency_override and any(
-        not in_allowed_exeat_window(value) for value in (new_departure, new_return)
-    ):
-        raise ValueError(night_window_message())
+    try:
+        validate_exeat_schedule(
+            new_departure,
+            new_return,
+            category=getattr(locked, "category", None),
+            is_emergency_override=locked.is_emergency_override,
+            allow_night_pending=False,
+        )
+    except ValidationError as error:
+        message = " ".join(error.messages)
+        if "night" in message.lower() or "scheduled" in message.lower():
+            raise ValueError(night_window_message()) from error
+        raise ValueError(message) from error
 
     previous = {
         "expected_departure": locked.expected_departure,

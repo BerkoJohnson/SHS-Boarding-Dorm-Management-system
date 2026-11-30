@@ -190,7 +190,7 @@ def overview(request):
     now = timezone.now()
     profile = getattr(user, "profile", None)
     current_duty = None
-    if profile and profile.role == StaffRole.GATE_OFFICER:
+    if user.is_superuser or (profile and profile.can_log_gate_movement()):
         assignment = active_gate_assignment(user, at=now)
         if assignment is not None:
             current_duty = gate_duty_payload(assignment)

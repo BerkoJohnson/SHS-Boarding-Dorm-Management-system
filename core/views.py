@@ -271,6 +271,7 @@ from .services.exeat_workflow import (
     decide_exeat_review,
     decide_exeat_confirmation,
     reschedule_exeat,
+    reject_exeat,
 )
 from .services.exeat_policy import ensure_required_confirmations, evaluate_exeat_policy
 from .services.gate_movements import (
@@ -5673,16 +5674,15 @@ def exeat_action_view(request, pk, action):
                         "can understand the decision.",
                     )
                     return redirect("core:exeat_detail", pk=exeat.pk)
-                exeat.approval_remarks = rejection_reason
-                exeat.approved_by_user = request.user
-                exeat.approved_by = None
-                exeat.status = Exeat.Status.REJECTED
                 try:
-                    exeat.save()
-                except ValidationError as error:
-                    messages.error(request, " ".join(error.messages))
+                    exeat = reject_exeat(
+                        exeat,
+                        actor=request.user,
+                        remarks=rejection_reason,
+                    )
+                except (ValueError, ValidationError) as error:
+                    messages.error(request, str(error))
                     return redirect("core:exeat_detail", pk=exeat.pk)
-                enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.REJECTED)
                 messages.info(
                     request, f"Exeat request {exeat.exeat_number} was rejected."
                 )

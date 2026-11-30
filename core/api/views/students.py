@@ -105,13 +105,17 @@ def _student_queryset():
     )
 
 
-def _scoped_students(user):
+def _scoped_student_base(user):
     return filter_queryset_by_house(
         user,
-        _student_queryset(),
+        Student.objects.all(),
         "house_id",
         school_wide_roles=get_academic_school_wide_roles(),
     )
+
+
+def _scoped_students(user):
+    return _scoped_student_base(user).filter(pk__in=_student_queryset().values("pk"))
 
 
 def _apply_filters(request, queryset):
@@ -628,12 +632,9 @@ def commit_student_import(request):
 
 @api_endpoint(["GET"], roles=STUDENT_RECORD_ROLES)
 def student_detail_view(request, student_id):
-    from core.permissions import filter_queryset_by_house
-
     student = (
-        filter_queryset_by_house(
-            request.api_user,
-            Student.objects.select_related(
+        _scoped_student_base(request.api_user)
+        .select_related(
                 "programme",
                 "house",
                 "dormitory",
@@ -641,12 +642,11 @@ def student_detail_view(request, student_id):
                 "class_group",
                 "guardian",
                 "secondary_guardian",
-            ).annotate(
+        )
+        .annotate(
                 _has_active_exeat=Exists(
                     Exeat.objects.filter(student=OuterRef("pk"), is_active=True)
                 )
-            ),
-            "house_id",
         )
         .filter(pk=student_id)
         .first()
@@ -849,9 +849,9 @@ def student_lookup(request):
 
 
 def _resolve_student(raw, user):
-    from core.permissions import filter_queryset_by_house
-
-    queryset = filter_queryset_by_house(user, _student_queryset(), "house_id")
+    queryset = _scoped_student_base(user).filter(
+        pk__in=_student_queryset().values("pk")
+    )
     candidate = _uuid_from_code(raw)
     if candidate is not None:
         student = queryset.filter(public_token=candidate).first()
@@ -889,12 +889,8 @@ def _uuid_from_code(raw):
 
 @api_endpoint(["GET"], roles=STUDENT_RECORD_ROLES)
 def student_photo(request, student_id):
-    from core.permissions import filter_queryset_by_house
-
     student = (
-        filter_queryset_by_house(
-            request.api_user, Student.objects.all(), "house_id"
-        )
+        _scoped_student_base(request.api_user)
         .filter(pk=student_id)
         .first()
     )
@@ -933,7 +929,7 @@ def student_import_template(request):
 
 @api_endpoint(["GET"], roles=STUDENT_MANAGEMENT_ROLES, features=("student_id_cards",))
 def student_id_card(request, student_id):
-    student = Student.objects.select_related(
+    student = _scoped_student_base(request.api_user).select_related(
         "programme", "house", "dormitory", "class_group"
     ).filter(pk=student_id).first()
     if student is None:
@@ -1133,7 +1129,7 @@ def download_student_id_export(request, export_id):
 
 @api_endpoint(["POST"], roles=STUDENT_MANAGEMENT_ROLES, features=("student_id_cards",))
 def rotate_public_token(request, student_id):
-    student = Student.objects.filter(pk=student_id).first()
+    student = _scoped_student_base(request.api_user).filter(pk=student_id).first()
     if student is None:
         raise NotFound("That student was not found.")
     ttl_days = getattr(settings, "STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS", 180)

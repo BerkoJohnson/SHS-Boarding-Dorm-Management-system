@@ -43,8 +43,9 @@
     );
   });
 
-  window.addEventListener("pageshow", () => {
-    document
+  const resetSubmitLock = (root) => {
+    const scope = root || document;
+    scope
       .querySelectorAll('form[data-lock-submit][data-submitting="true"]')
       .forEach((form) => {
         delete form.dataset.submitting;
@@ -59,5 +60,15 @@
             delete button.dataset.submitLockWasDisabled;
           });
       });
+  };
+
+  window.addEventListener("pageshow", () => {
+    resetSubmitLock(document);
+  });
+  document.addEventListener("htmx:afterRequest", () => {
+    resetSubmitLock(document);
+  });
+  document.addEventListener("htmx:responseError", () => {
+    resetSubmitLock(document);
   });
 })();

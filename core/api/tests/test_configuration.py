@@ -163,7 +163,10 @@ class ConfigurationApiTests(TestCase):
             created.json()["data"]["roll_call_dormitory_ids"],
             [str(self.dormitory.pk)],
         )
-        self.assertIsNone(created.json()["data"]["house_id"])
+        self.assertEqual(
+            created.json()["data"]["house_id"],
+            str(self.dormitory.house_id),
+        )
         self.assertTrue(
             ConfigurationAuditLog.objects.filter(
                 actor=self.admin,

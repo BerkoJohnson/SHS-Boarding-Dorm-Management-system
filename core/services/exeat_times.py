@@ -3,6 +3,7 @@
 from zoneinfo import ZoneInfo
 
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.utils import timezone
 
 
@@ -50,3 +51,50 @@ def gate_night_window_message():
         f"{start:02d}:00 and before {end:02d}:00 school time. Use the documented "
         "emergency override workflow if the student must leave outside those hours."
     )
+
+
+def validate_exeat_schedule(
+    departure,
+    expected_return,
+    *,
+    category=None,
+    is_emergency_override=False,
+    allow_night_pending=False,
+):
+    """Validate an exeat travel window consistently across forms, models, and APIs."""
+    errors = {}
+    if departure and expected_return and expected_return <= departure:
+        errors["expected_return"] = (
+            "Expected return time must be after expected departure time."
+        )
+
+    duration_errors = {}
+    if departure and expected_return and category is not None:
+        maximum_hours = getattr(category, "maximum_duration_hours", None)
+        if maximum_hours:
+            duration_hours = (expected_return - departure).total_seconds() / 3600
+            if duration_hours > maximum_hours:
+                duration_errors["expected_return"] = (
+                    f"This category allows a maximum duration of {maximum_hours} hours."
+                )
+
+    if duration_errors:
+        errors.update(duration_errors)
+
+    if (
+        departure
+        and expected_return
+        and not is_emergency_override
+        and not allow_night_pending
+        and (
+            not in_allowed_exeat_window(departure)
+            or not in_allowed_exeat_window(expected_return)
+        )
+    ):
+        for field_name in ("expected_departure", "expected_return"):
+            value = departure if field_name == "expected_departure" else expected_return
+            if value is not None and not in_allowed_exeat_window(value):
+                errors[field_name] = night_window_message()
+
+    if errors:
+        raise ValidationError(errors)

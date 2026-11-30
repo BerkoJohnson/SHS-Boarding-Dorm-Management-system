@@ -21,6 +21,22 @@
       if (!field.name || field.disabled) return;
       if (field.type === "submit" || field.type === "button" || field.type === "reset") return;
       if (field.type === "file") return;
+      if (field.tagName === "SELECT" && field.multiple) {
+        payload[field.name] = Array.from(field.selectedOptions || [])
+          .map((option) => option.value);
+        return;
+      }
+      const named = form.elements.namedItem(field.name);
+      if (named && typeof RadioNodeList !== "undefined" && named instanceof RadioNodeList) {
+        if (named.length !== undefined) {
+          payload[field.name] = Array.from(named)
+            .filter((control) => control.checked)
+            .map((control) => control.value);
+        } else if (field.checked) {
+          payload[field.name] = [field.value];
+        }
+        return;
+      }
       if (field.type === "checkbox" || field.type === "radio") {
         payload[field.name] = field.checked ? "checked" : "unchecked";
         return;
@@ -82,6 +98,22 @@
       Object.entries(values).forEach(function ([name, value]) {
         const element = form.elements.namedItem(name);
         if (!element) return;
+        if (element.multiple) {
+          const selected = Array.isArray(value) ? value : [];
+          Array.from(element.options || []).forEach(function (option) {
+            option.selected = selected.includes(option.value);
+          });
+          return;
+        }
+        if (typeof RadioNodeList !== "undefined" && element instanceof RadioNodeList) {
+          const selected = Array.isArray(value) ? value : [];
+          Array.from(element).forEach(function (control) {
+            if (control.type === "checkbox") {
+              control.checked = selected.includes(control.value);
+            }
+          });
+          return;
+        }
         if (element.type === "checkbox" || element.type === "radio") {
           element.checked = value === "checked";
           return;

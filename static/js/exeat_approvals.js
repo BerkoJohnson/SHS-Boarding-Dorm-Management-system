@@ -17,8 +17,6 @@
       updateButtonState();
     }
   });
-    document.addEventListener("htmx:afterSettle", updateButtonState);
-    document.addEventListener("htmx:after:settle", updateButtonState);
-    document.body?.addEventListener("htmx:after:settle", updateButtonState);
+  document.addEventListener("htmx:afterSettle", updateButtonState);
   updateButtonState();
 })();

@@ -43,6 +43,15 @@ STUDENT_ID_LAYOUT_CHOICES = (
 )
 
 
+def _invalidate_header_alerts_version():
+    schema = get_active_schema_name()
+    version_key = f"header_alerts_ver:{schema}"
+    try:
+        cache.incr(version_key)
+    except ValueError:
+        cache.set(version_key, 1, timeout=None)
+
+
 def _reference_token():
     """Random tail for generated institutional references (48 bits of entropy)."""
     return secrets.token_hex(6).upper()
@@ -1341,6 +1350,24 @@ class Guardian(BaseModel):
     class Meta:
         ordering = ["full_name"]
 
+    def clean(self):
+        super().clean()
+        from core.services.sms import normalize_phone_number
+
+        if self.phone_number:
+            self.phone_number = normalize_phone_number(self.phone_number)
+        if self.alt_phone_number:
+            self.alt_phone_number = normalize_phone_number(self.alt_phone_number)
+
+    def save(self, *args, **kwargs):
+        from core.services.sms import normalize_phone_number
+
+        if self.phone_number:
+            self.phone_number = normalize_phone_number(self.phone_number)
+        if self.alt_phone_number:
+            self.alt_phone_number = normalize_phone_number(self.alt_phone_number)
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.full_name} ({self.phone_number})"
 
@@ -1687,6 +1714,22 @@ class Student(BaseModel):
 
     def save(self, *args, **kwargs):
         with transaction.atomic():
+            was_adding = self._state.adding
+            placement_fields = (
+                "house_id",
+                "dormitory_id",
+                "room_id",
+                "bed_number",
+                "residency",
+                "status",
+            )
+            previous_placement = None
+            if not self._state.adding:
+                previous_placement = (
+                    Student.objects.filter(pk=self.pk)
+                    .values(*placement_fields)
+                    .first()
+                )
             if (
                 not self.expected_completion_year_id
                 and self.status == self.EnrollmentStatus.ENROLLED
@@ -1740,6 +1783,25 @@ class Student(BaseModel):
 
                 optimize_student_photo(self.photo)
             super().save(*args, **kwargs)
+            if (
+                was_adding
+                or (
+                    previous_placement is not None
+                    and any(
+                        getattr(self, field) != previous_placement[field]
+                        for field in placement_fields
+                    )
+                )
+            ):
+                cache_delete_now_and_on_commit(
+                    f"sidebar_houses:{get_active_schema_name()}"
+                )
+
+    def delete(self, *args, **kwargs):
+        cache_delete_now_and_on_commit(
+            f"sidebar_houses:{get_active_schema_name()}"
+        )
+        return super().delete(*args, **kwargs)
 
     @property
     def bed_label(self):
@@ -2180,6 +2242,37 @@ class Exeat(BaseModel):
 
     def clean(self):
         super().clean()
+        if (
+            getattr(self, "category", None)
+            and getattr(self.category, "code", "").lower() == "medical"
+        ):
+            self.exeat_type = self.ExeatType.MEDICAL
+
+        if self.expected_departure and self.expected_return:
+            from core.services.exeat_times import validate_exeat_schedule
+
+            allow_night_pending = (
+                self.status == self.Status.PENDING
+                and (
+                    self.exeat_type == self.ExeatType.EMERGENCY
+                    or (
+                        getattr(self, "category", None)
+                        and getattr(
+                            self.category,
+                            "allows_restricted_override",
+                            False,
+                        )
+                    )
+                )
+            )
+            validate_exeat_schedule(
+                self.expected_departure,
+                self.expected_return,
+                category=getattr(self, "category", None),
+                is_emergency_override=self.is_emergency_override,
+                allow_night_pending=allow_night_pending,
+            )
+
         if self._state.adding:
             if self.student_id:
                 from core.services.calendar_guard import resolve_operational_term
@@ -2210,14 +2303,6 @@ class Exeat(BaseModel):
                 raise ValidationError(
                     {"student": "Completed students cannot receive new exeat passes."}
                 )
-
-            if self.expected_departure and self.expected_return:
-                if self.expected_return <= self.expected_departure:
-                    raise ValidationError(
-                        {
-                            "expected_return": "Expected return time must be after expected departure time."
-                        }
-                    )
 
             allow_night_pending = (
                 self.status == self.Status.PENDING
@@ -5068,15 +5153,11 @@ class RollCallSession(BaseModel):
     def expires_at(self):
         if not self.created_at:
             return None
-        configuration = (
-            OperationalSettings.objects.filter(pk=1)
-            .only("roll_call_timeout_minutes")
-            .first()
-        )
-        timeout_minutes = (
-            configuration.roll_call_timeout_minutes
-            if configuration is not None
-            else int(ROLL_CALL_SESSION_TIMEOUT.total_seconds() // 60)
+        configuration = OperationalSettings.get_solo()
+        timeout_minutes = getattr(
+            configuration,
+            "roll_call_timeout_minutes",
+            int(ROLL_CALL_SESSION_TIMEOUT.total_seconds() // 60),
         )
         return self.created_at + timedelta(minutes=timeout_minutes)
 
@@ -5848,6 +5929,20 @@ def ensure_user_profile(sender, instance, created, **kwargs):
     if created:
         role = StaffRole.ADMIN if instance.is_superuser else StaffRole.UNASSIGNED
         UserProfile.objects.get_or_create(user=instance, defaults={"role": role})
+
+
+@receiver(post_save, sender=Exeat)
+@receiver(post_save, sender=ExeatMovement)
+@receiver(post_save, sender=ExeatReconciliation)
+@receiver(post_save, sender=DisciplinaryRecord)
+@receiver(post_save, sender=Student)
+@receiver(post_delete, sender=Exeat)
+@receiver(post_delete, sender=ExeatMovement)
+@receiver(post_delete, sender=ExeatReconciliation)
+@receiver(post_delete, sender=DisciplinaryRecord)
+@receiver(post_delete, sender=Student)
+def invalidate_header_alert_cache(sender, instance, **kwargs):
+    _invalidate_header_alerts_version()
 
 
 @receiver(pre_save, sender=settings.AUTH_USER_MODEL)

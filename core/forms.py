@@ -63,7 +63,11 @@ from .models import (
 )
 from .permissions import NON_TEACHING_ROLES, get_hod_eligible_profiles_queryset
 from .widgets import PrivateStudentPhotoInput
-from .services.exeat_times import exeat_timezone, exeat_window_label
+from .services.exeat_times import (
+    exeat_timezone,
+    exeat_window_label,
+    validate_exeat_schedule,
+)
 from .services.occupancy import format_bed_label
 from .services.sms import normalize_phone_number
 from .services.sms_optout import guardian_has_active_student_link
@@ -510,14 +514,28 @@ class ExeatRequestForm(forms.ModelForm):
                 {"student": "Completed students cannot request new exeat passes."}
             )
 
-        # 2. Date chronological validation
+        # 2. Shared schedule validation
         if departure and expected_return:
-            if expected_return <= departure:
-                raise ValidationError(
-                    {
-                        "expected_return": "Expected return datetime must be after scheduled departure datetime."
-                    }
+            allow_night_pending = bool(
+                cleaned_data.get("exeat_type") == Exeat.ExeatType.EMERGENCY
+                or (
+                    category
+                    and getattr(category, "allows_restricted_override", False)
                 )
+            )
+            try:
+                validate_exeat_schedule(
+                    departure,
+                    expected_return,
+                    category=category,
+                    allow_night_pending=allow_night_pending,
+                )
+            except ValidationError as error:
+                if hasattr(error, "message_dict"):
+                    for field_name, messages in error.message_dict.items():
+                        self.add_error(field_name, messages)
+                else:
+                    raise
 
         # 3. Backend coercion: status MUST end up PENDING regardless of any POST tampering.
         cleaned_data["status"] = Exeat.Status.PENDING
@@ -1770,10 +1788,37 @@ class ExeatRescheduleForm(forms.Form):
         cleaned = super().clean()
         departure = cleaned.get("expected_departure")
         returned = cleaned.get("expected_return")
-        if departure and returned and returned <= departure:
-            raise ValidationError(
-                {"expected_return": "The new return time must be after departure."}
-            )
+        if departure and returned:
+            try:
+                validate_exeat_schedule(
+                    departure,
+                    returned,
+                    category=getattr(self.exeat, "category", None),
+                    is_emergency_override=bool(
+                        getattr(self.exeat, "is_emergency_override", False)
+                    ),
+                    allow_night_pending=bool(
+                        getattr(self.exeat, "status", None) == Exeat.Status.PENDING
+                        and (
+                            getattr(self.exeat, "exeat_type", None)
+                            == Exeat.ExeatType.EMERGENCY
+                            or (
+                                getattr(self.exeat, "category", None)
+                                and getattr(
+                                    self.exeat.category,
+                                    "allows_restricted_override",
+                                    False,
+                                )
+                            )
+                        )
+                    ),
+                )
+            except ValidationError as error:
+                if hasattr(error, "message_dict"):
+                    for field_name, messages in error.message_dict.items():
+                        self.add_error(field_name, messages)
+                else:
+                    raise
         return cleaned
 
 

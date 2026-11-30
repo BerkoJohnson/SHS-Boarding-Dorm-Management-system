@@ -74,8 +74,8 @@ def report_client_error(request: HttpRequest) -> JsonResponse:
 
     # Sanitize and truncate inputs
     source = str(data.get("source", "unknown"))[:500]
-    lineno = str(data.get("lineno", "?"))[:20]
-    colno = str(data.get("colno", "?"))[:20]
+    lineno = str(data.get("lineno") or 0)[:20]
+    colno = str(data.get("colno") or 0)[:20]
     page_url = str(data.get("url", request.build_absolute_uri()))[:1000]
     stack = str(data.get("stack", "No stack trace provided"))[:6000]
     user_agent = request.META.get("HTTP_USER_AGENT", data.get("user_agent", "unknown"))[:500]
@@ -87,28 +87,37 @@ def report_client_error(request: HttpRequest) -> JsonResponse:
         user_desc = f"{request.user.get_username()} (ID: {request.user.pk})"
 
     tenant = getattr(request, "tenant", None)
-    tenant_desc = f"{tenant.name} [{tenant.schema_name}]" if tenant else "Public / Main"
+    schema = getattr(tenant, "schema_name", "public") if tenant else "public"
+    tenant_desc = f"{tenant.name} [{schema}]" if tenant else "Public / Main"
 
     # Deduplication and rate-limiting
     sig = hashlib.sha256(f"{message}:{source}:{lineno}".encode("utf-8", errors="ignore")).hexdigest()[:16]
     dedup_key = f"client_err_dedup_{sig}"
-    global_rate_key = "client_err_global_hourly_count"
+    ip_rate_key = f"client_err_ip:{schema}:{client_ip}"
+    hourly_rate_key = f"client_err_hourly:{schema}"
 
     # If this specific error was seen within the window, skip sending another email
     if cache.get(dedup_key):
         return JsonResponse({"status": "rate_limited_duplicate"}, status=200)
 
     # Check global hourly cap
-    current_hourly = cache.get(global_rate_key) or 0
+    current_ip = cache.get(ip_rate_key) or 0
+    if current_ip >= 5:
+        return JsonResponse({"status": "ip_cap_reached"}, status=200)
+    current_hourly = cache.get(hourly_rate_key) or 0
     if current_hourly >= MAX_CLIENT_ERRORS_PER_HOUR:
-        return JsonResponse({"status": "global_cap_reached"}, status=200)
+        return JsonResponse({"status": "tenant_hourly_cap_reached"}, status=200)
 
     # Mark keys in cache
     cache.set(dedup_key, True, timeout=ERROR_DEDUP_WINDOW_SECONDS)
     try:
-        cache.incr(global_rate_key)
+        cache.incr(ip_rate_key)
     except ValueError:
-        cache.set(global_rate_key, 1, timeout=3600)
+        cache.set(ip_rate_key, 1, timeout=3600)
+    try:
+        cache.incr(hourly_rate_key)
+    except ValueError:
+        cache.set(hourly_rate_key, 1, timeout=3600)
 
     # Construct alert email
     subject = f"[SHS Frontend Console Error] {message[:60]}"
