@@ -1388,3 +1388,9 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   - **Form Controls:** Dark rounded input boxes (`bg-[#0f172a]/60 border-slate-700/80 text-white placeholder-slate-500 rounded-xl`) with sky accent focuses.
   - **Actions:** Pill buttons (`rounded-xl text-xs font-semibold`), secondary cancel button (`border border-slate-700/80 bg-slate-800/60 hover:bg-slate-800 text-slate-300 hover:text-white`), and primary submission button (`bg-[#0f172a] hover:bg-slate-800 text-white border border-slate-700/80 inline-flex items-center gap-1.5`).
 
+## Placement Selector & Roll-Call Void Visibility (2026-11-30)
+
+- `HouseBoardingAssignmentForm` normalizes the unbound form's initial room and bed against the currently selected room after HTMX GET refreshes. This prevents a stale model-instance room value from making the browser display the blank room option after changing dormitory or room; regression tests assert the selected option in rendered HTML.
+- The roll-call roster shows `Void Roll Call` only to authorized users for `In Progress` sessions that have not expired. Completed, expired, and voided sessions do not expose the button; server-side ownership and role checks remain authoritative.
+- **Verification:** the two placement selector regressions and roll-call action visibility regression passed; `manage.py check` passed; `npm run test:js` passed (50/50).
+

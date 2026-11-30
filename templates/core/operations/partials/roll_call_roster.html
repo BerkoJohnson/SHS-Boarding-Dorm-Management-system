@@ -40,7 +40,7 @@
 
         <!-- Session Command Actions -->
         {% include "core/operations/partials/roll_call_actions.html" with current_session=current_session %}
-        {% if can_delete_session %}
+        {% if can_delete_session and current_session.status == 'In Progress' and not current_session.is_expired %}
           <form method="post" action="{% url 'core:roll_call_delete' current_session.id %}"
                 data-confirm-message="Void this roll call? Its attendance records are kept for audit but hidden from lists and reports.">
             {% csrf_token %}

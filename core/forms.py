@@ -1468,13 +1468,25 @@ class HouseBoardingAssignmentForm(forms.ModelForm):
             )
         self.fields["room"].queryset = rooms
 
-        raw_room = (
-            self.data.get("room")
-            if self.is_bound
-            else (self.initial.get("room") or self.instance.room_id)
-        )
+        if self.is_bound:
+            raw_room = self.data.get("room")
+        else:
+            initial_room = self.initial.get("room")
+            dormitory_changed = (
+                selected_dormitory is not None
+                and self.instance.dormitory_id
+                != selected_dormitory.pk
+            )
+            raw_room = (
+                initial_room
+                if initial_room
+                else (None if dormitory_changed else self.instance.room_id)
+            )
         selected_room_id = _uuid_or_none(raw_room)
         selected_room = rooms.filter(pk=selected_room_id).first()
+        if not self.is_bound:
+            self.initial["room"] = selected_room.pk if selected_room else None
+            self.initial["bed_number"] = None
         bed_choices = [("", "Select a bed")]
         if selected_room is not None:
             other_boarders_qs = Student.objects.filter(

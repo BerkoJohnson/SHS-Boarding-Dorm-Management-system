@@ -115,6 +115,27 @@ class RollCallVoidFixture:
 
 
 class RollCallSessionVoidTests(RollCallVoidFixture, TestCase):
+    def test_void_action_is_shown_only_for_active_unexpired_roll_calls(self):
+        session = self.make_session()
+        self.client.force_login(self.user)
+        url = reverse("core:roll_call_sessions")
+        query = {"session_id": str(session.pk)}
+
+        active_response = self.client.get(url, query)
+        self.assertContains(active_response, "Void Roll Call")
+
+        RollCallSession.objects.filter(pk=session.pk).update(
+            status=RollCallSession.Status.COMPLETED
+        )
+        completed_response = self.client.get(url, query)
+        self.assertNotContains(completed_response, "Void Roll Call")
+
+        RollCallSession.objects.filter(pk=session.pk).update(
+            status=RollCallSession.Status.EXPIRED
+        )
+        expired_response = self.client.get(url, query)
+        self.assertNotContains(expired_response, "Void Roll Call")
+
     def test_voiding_keeps_the_session_and_its_attendance_records(self):
         session = self.make_session()
         update_entry_status(

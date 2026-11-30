@@ -179,13 +179,25 @@
     </div>
 
     <!-- Room-by-Room Dry-Run Preview -->
-    <div class="space-y-2">
-      <h3 class="text-xs font-bold uppercase tracking-wider text-slate-300">
-        Room-by-Room Allocation Preview ({{ plan.room_plans|length }} room{{ plan.room_plans|length|pluralize }})
-      </h3>
+    <details class="group space-y-2 rounded-xl border border-slate-800 bg-[#0f172a]/30 p-3" open>
+      <summary class="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-bold uppercase tracking-wider text-slate-300">
+        <span>
+          Room-by-Room Allocation Preview
+          <span class="ml-1 normal-case tracking-normal font-normal text-slate-400">
+            ({{ plan.room_plans|length }} room{{ plan.room_plans|length|pluralize }}; available beds and form targets applied)
+          </span>
+        </span>
+        <svg class="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+        </svg>
+      </summary>
+
+      <p class="mt-2 text-[11px] leading-relaxed text-slate-400">
+        Expand a room below to review who will move there, the form mix before and after, and each assigned bunk. The preview does not save any changes.
+      </p>
 
       {% if plan.room_plans %}
-        <div class="max-h-60 overflow-y-auto rounded-xl border border-slate-800">
+        <div class="mt-2 max-h-60 overflow-y-auto rounded-xl border border-slate-800">
           <table class="min-w-full divide-y divide-slate-800 text-xs">
             <thead class="sticky top-0 bg-[#0f172a] text-left text-[11px] font-semibold uppercase tracking-wide text-slate-400">
               <tr>
@@ -243,20 +255,26 @@
           No eligible unplaced boarders match the selected scope and available room capacities/quotas.
         </div>
       {% endif %}
-    </div>
+    </details>
 
     {% if plan.unplaced_remaining %}
       <div class="rounded-xl border border-amber-800/80 bg-amber-950/40 p-3.5">
         <p class="text-xs font-bold text-amber-200">
-          {{ plan.unplaced_remaining|length }} boarder{{ plan.unplaced_remaining|length|pluralize }} will remain unplaced:
+          {{ plan.unplaced_remaining|length }} boarder{{ plan.unplaced_remaining|length|pluralize }} could not be placed
         </p>
-        <div class="mt-1.5 max-h-24 overflow-y-auto space-y-1">
-          {% for rem in plan.unplaced_remaining %}
-            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-300">
-              <span><strong>{{ rem.student.full_name }}</strong> ({{ rem.student.get_gender_display }}, {{ rem.student.class_group|default:"Unassigned class" }})</span>
-              <span class="italic text-amber-400/80">{{ rem.reason }}</span>
-            </div>
+        <p class="mt-1 text-[11px] text-amber-300/80">Review the first few below, then adjust the dormitory scope or room quotas.</p>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          {% for rem in plan.unplaced_remaining|slice:":5" %}
+            <span class="inline-flex items-center rounded-lg border border-amber-800/80 bg-amber-950/60 px-2 py-1 text-[10px] text-amber-200" title="{{ rem.reason }}">
+              <strong>{{ rem.student.full_name }}</strong>
+              <span class="ml-1 text-amber-300/80">- {{ rem.student.class_group|default:"No form" }}</span>
+            </span>
           {% endfor %}
+          {% if plan.unplaced_remaining|length > 5 %}
+            <span class="inline-flex items-center rounded-lg px-2 py-1 text-[10px] font-semibold text-amber-300">
+              +{{ plan.unplaced_remaining|length|add:"-5" }} more
+            </span>
+          {% endif %}
         </div>
       </div>
     {% endif %}

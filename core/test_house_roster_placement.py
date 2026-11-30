@@ -270,6 +270,53 @@ class HouseRosterAndPlacementWorkflowTests(TestCase):
         form = res.context["form"]
         # Room A has no occupants yet, so bed 1 is the first free bed and should be auto-selected
         self.assertEqual(form.initial.get("bed_number"), 1)
+        self.assertContains(
+            res,
+            f'value="{self.room_a.pk}" class="bg-slate-900 text-white" selected',
+        )
+
+    def test_changing_dormitory_clears_stale_room_and_bed_selection(self):
+        self.client.force_login(self.hm_h4)
+        url = reverse("core:house_student_assignment", args=[self.boarder_1.pk])
+        alternate_boys_dorm = Dormitory.objects.create(
+            house=self.house_four,
+            name="Alternate Boys Dormitory",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=20,
+        )
+        alternate_room = DormitoryRoom.objects.create(
+            dormitory=alternate_boys_dorm,
+            name="Alternate Room",
+            capacity=4,
+        )
+        self.boarder_1.room = self.room_a
+        self.boarder_1.bed_number = 1
+        self.boarder_1.save(update_fields=("room", "bed_number"))
+        res = self.client.get(
+            url,
+            {"dormitory": str(alternate_boys_dorm.pk)},
+            HTTP_HX_REQUEST="true",
+        )
+        self.assertEqual(res.status_code, 200)
+        form = res.context["form"]
+        self.assertEqual(
+            form.fields["dormitory"].queryset.filter(pk=alternate_boys_dorm.pk).count(),
+            1,
+        )
+        self.assertTrue(
+            form.fields["room"].queryset.filter(pk=alternate_room.pk).exists()
+        )
+        self.assertFalse(form.fields["room"].queryset.filter(pk=self.room_a.pk).exists())
+        self.assertEqual(form.initial.get("dormitory"), str(alternate_boys_dorm.pk))
+        self.assertIsNone(form.initial.get("room"))
+        self.assertIsNone(form.initial.get("bed_number"))
+        self.assertContains(
+            res,
+            f'value="{alternate_boys_dorm.pk}" class="bg-slate-900 text-white" selected',
+        )
+        self.assertTemplateUsed(
+            res, "core/students/partials/placement_form_fields.html"
+        )
 
     def test_assign_vacant_bed_modal_get_and_post(self):
         self.client.force_login(self.hm_h4)
@@ -801,6 +848,8 @@ class GenderSegregatedAndAutoPlacementTests(TestCase):
         self.assertContains(preview_res, b1.full_name)
         self.assertContains(preview_res, g1.full_name)
         self.assertContains(preview_res, "Boys &rarr; Boys Dorm")
+        self.assertContains(preview_res, "<details")
+        self.assertContains(preview_res, "The preview does not save any changes")
 
         exec_res = self.client.post(
             url,
