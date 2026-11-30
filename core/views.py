@@ -366,6 +366,7 @@ class StaffLoginView(auth_views.LoginView):
                         StaffRole.TEACHER,
                     )
                     or getattr(profile, "is_teacher", False)
+                    or profile.is_hod
                 ):
                     messages.warning(
                         self.request,
@@ -624,6 +625,7 @@ def dashboard_view(request):
                 StaffRole.TEACHER,
             )
             or getattr(profile, "is_teacher", False)
+            or profile.is_hod
         ):
             pending_reason = (
                 "Academic and timetable features are currently disabled for your school. "

@@ -177,6 +177,7 @@ class AcademicLoginAndDashboardViewTests(SimpleTestCase):
         profile = MagicMock()
         profile.role = StaffRole.GATE_OFFICER
         profile.is_teacher = False
+        profile.is_hod = False
 
         view = StaffLoginView()
         view.request = request
@@ -191,6 +192,34 @@ class AcademicLoginAndDashboardViewTests(SimpleTestCase):
         dispatched = [str(m.message) for m in get_messages(request)]
         self.assertFalse(any("Academic and timetable features" in m for m in dispatched))
 
+    @patch("core.views.feature_enabled", return_value=False)
+    def test_login_warning_dispatched_for_department_derived_hod(self, mock_feature):
+        request = self.factory.post("/login/")
+        request.session = {}
+        setattr(request, "_messages", FallbackStorage(request))
+
+        user = MagicMock()
+        user.is_authenticated = True
+        user.is_superuser = False
+        profile = MagicMock()
+        profile.role = StaffRole.HOUSEMASTER
+        profile.is_teacher = False
+        profile.is_hod = True
+
+        view = StaffLoginView()
+        view.request = request
+        request.user = user
+        with patch("core.views.get_user_profile", return_value=profile), patch(
+            "django.contrib.auth.views.LoginView.form_valid",
+            return_value=MagicMock(status_code=302),
+        ):
+            view.form_valid(MagicMock())
+
+        dispatched = [str(message.message) for message in get_messages(request)]
+        self.assertTrue(
+            any("Academic and timetable features are currently disabled" in message for message in dispatched)
+        )
+
     @patch("core.views.feature_enabled")
     def test_dashboard_renders_access_pending_for_pure_academic_when_disabled(self, mock_feature):
         mock_feature.side_effect = lambda key: False if key == "academic_features" else True
@@ -204,6 +233,7 @@ class AcademicLoginAndDashboardViewTests(SimpleTestCase):
         profile = MagicMock()
         profile.role = StaffRole.ACADEMIC_HEAD
         profile.is_academic_head = True
+        profile.is_hod = False
         profile.roll_call_dormitories.exists.return_value = False
         profile.has_role = lambda *roles: False
         setattr(request.user, "housemaster", None)
@@ -217,6 +247,33 @@ class AcademicLoginAndDashboardViewTests(SimpleTestCase):
             self.assertEqual(args[1], "core/access_pending.html")
             context = args[2]
             self.assertIn("Academic and timetable features are currently disabled", context.get("pending_reason", ""))
+
+    @patch("core.views.feature_enabled", return_value=False)
+    def test_dashboard_pending_message_for_department_derived_hod(self, mock_feature):
+        request = self.factory.get("/")
+        request.session = {}
+        request.user = MagicMock()
+        request.user.is_authenticated = True
+        request.user.is_superuser = False
+        request.user.housemaster = None
+
+        profile = MagicMock()
+        profile.role = StaffRole.HOUSEMASTER
+        profile.is_teacher = False
+        profile.is_hod = True
+        profile.roll_call_dormitories.exists.return_value = False
+        profile.has_role = lambda *roles: False
+
+        with patch("core.views.get_user_profile", return_value=profile), patch(
+            "core.views.get_available_workspaces", return_value=[]
+        ), patch("core.views.render") as mock_render:
+            dashboard_view(request)
+
+        context = mock_render.call_args.args[2]
+        self.assertIn(
+            "Academic and timetable features are currently disabled",
+            context.get("pending_reason", ""),
+        )
 
 
 class AcademicViewsEndpointAccessTests(SimpleTestCase):

@@ -6,7 +6,7 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-28
+**Last updated:** 2026-11-30
 
 ## Backend Audit Remediation — Batch 2: Medium & Low Fixes (2026-11-28)
 - **Dynamic Weekly Subject Load Cap (`core/models.py`, `core/migrations/0088_*`, `core/forms.py`, `core/services/timetable.py`, `core/timetable_views.py`, `templates/core/timetable/settings.html`):**
@@ -48,6 +48,11 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - **Login Notice & Safe Landing:** `StaffLoginView.form_valid` checks if `academic_features` is disabled for the school; if the authenticating staff member holds an academic role (`ACADEMIC_HEAD`, `HOD`, `FORM_MASTER`, `TEACHER`, or `is_teacher=True`), it dispatches a `messages.warning` alert instructing them to contact their administrator. `dashboard_view` avoids redirects into disabled dashboards; pure academic staff land on `templates/core/access_pending.html` with an explanatory message, while dual-role staff smoothly fall back to non-academic workspaces (e.g. `boarding`).
 - **UI & Navigation:** `core/context_processors.py` exposes `academic_features_enabled`, and `templates/base.html` suppresses Timetable Studio, Teaching Hub, HOD, Form Master, and Academic Head links when disabled.
 - **Verification:** System check passed (`manage.py check` 0 issues); `npm run test:js` passed 49/49; focused suite `core.test_academic_feature_entitlement` passed (15/15 OK); `tenancy.test_entitlements` passed (8/8 OK).
+
+## Academic Feature Entitlement Follow-up (2026-11-30)
+- Disabled-feature login and access-pending notices include department-derived HODs (`UserProfile.is_hod`), not only profiles whose primary role is `HOD`.
+- Academic form-master assignment/rollover, teacher attendance, assessment reminders, and timetable teacher-assignment service operations enforce `academic_features` themselves. The staff-account lifecycle sync explicitly preserves administrator setup of Form Master assignments while the feature is disabled.
+- **Verification:** `manage.py check` passed; `core.test_academic_feature_entitlement` and four focused timetable/teaching-learning service regressions passed (22 tests total) on a uniquely named scratch test database. Follow the isolated database guidance in `task_plan.md` §6–7.
 
 ## Teacher/Form Master Exeat Requests
 - Teachers and Form Masters can create Exeats from a dashboard modal that reuses `templates/core/exeats/partials/create_form.html`; the full-page route still renders through `templates/core/exeats/create.html`. `templates/core/exeats/partials/requester_dashboard.html` shows each user's recent requests and own history link.

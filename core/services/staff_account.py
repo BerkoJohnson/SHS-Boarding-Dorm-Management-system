@@ -204,6 +204,7 @@ def sync_staff_account_lifecycle(
                     teacher=profile,
                     actor=actor,
                     notify=True,
+                    allow_when_disabled=True,
                 )
             elif cg.form_master_id != profile.pk:
                 cg.form_master = profile

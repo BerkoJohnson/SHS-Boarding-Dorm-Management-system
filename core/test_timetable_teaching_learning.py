@@ -2,6 +2,7 @@ from datetime import date, time, timedelta
 from decimal import Decimal
 import json
 import random
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -323,6 +324,160 @@ class TimetableAndTeachingLearningBackendTests(TestCase):
         self.assertEqual(
             FormMasterAssignment.objects.filter(academic_year=next_year).count(),
             2,
+        )
+
+    def test_academic_service_writes_are_denied_when_feature_is_disabled(self):
+        from core.services.teaching_learning import (
+            create_assessment_reminder,
+            record_teacher_attendance,
+            toggle_assessment_reminder,
+        )
+
+        class_group = ClassGroup.objects.create(
+            name="1AS",
+            programme=self.prog_agric,
+        )
+        reminder = AssessmentReminder.objects.create(
+            academic_year=self.academic_year,
+            teacher=self.teacher1_profile,
+            title="Submit marks",
+            due_date=date(2026, 11, 30),
+        )
+        next_year = AcademicYear.objects.create(
+            name="2027/2028-disabled",
+            start_date=date(2027, 9, 1),
+            end_date=date(2028, 7, 31),
+            is_current=False,
+        )
+
+        with patch(
+            "core.services.teaching_learning.feature_enabled",
+            return_value=False,
+        ):
+            with self.assertRaises(PermissionDenied):
+                assign_or_reassign_form_master(
+                    academic_year=self.academic_year,
+                    class_group=class_group,
+                    teacher=self.teacher1_profile,
+                    actor=self.academic_head_user,
+                )
+            with self.assertRaises(PermissionDenied):
+                carry_over_form_masters_to_year(
+                    source_year=self.academic_year,
+                    target_year=next_year,
+                    actor=self.academic_head_user,
+                )
+            with self.assertRaises(PermissionDenied):
+                record_teacher_attendance(
+                    academic_year=self.academic_year,
+                    teacher=self.teacher1_profile,
+                    status=TeacherAttendance.Status.PRESENT,
+                    recorded_by=self.academic_head_user,
+                )
+            with self.assertRaises(PermissionDenied):
+                create_assessment_reminder(
+                    academic_year=self.academic_year,
+                    teacher=self.teacher1_profile,
+                    title="Submit marks",
+                    due_date=date(2026, 11, 30),
+                    actor=self.teacher1_user,
+                )
+            with self.assertRaises(PermissionDenied):
+                toggle_assessment_reminder(
+                    reminder,
+                    actor=self.teacher1_user,
+                )
+
+        self.assertFalse(
+            FormMasterAssignment.objects.filter(
+                academic_year=self.academic_year,
+                class_group=class_group,
+            ).exists()
+        )
+        self.assertFalse(
+            TeacherAttendance.objects.filter(
+                academic_year=self.academic_year,
+                teacher=self.teacher1_profile,
+            ).exists()
+        )
+        self.assertEqual(
+            AssessmentReminder.objects.filter(teacher=self.teacher1_profile).count(),
+            1,
+        )
+        reminder.refresh_from_db()
+        self.assertFalse(reminder.is_completed)
+
+    def test_timetable_teacher_assignment_requires_academic_feature(self):
+        class_group = ClassGroup.objects.create(
+            name="1AS",
+            programme=self.prog_agric,
+        )
+
+        with patch(
+            "core.services.timetable.feature_enabled",
+            return_value=False,
+        ):
+            with self.assertRaises(PermissionDenied):
+                assign_teacher_to_subject_class(
+                    academic_year=self.academic_year,
+                    teacher=self.teacher1_profile,
+                    subject=self.sub_cmaths,
+                    class_group=class_group,
+                    assigned_by=self.academic_head_user,
+                )
+
+        self.assertFalse(
+            TeacherClassification.objects.filter(
+                academic_year=self.academic_year,
+                subject=self.sub_cmaths,
+                class_group=class_group,
+            ).exists()
+        )
+
+    @patch(
+        "core.services.teaching_learning.feature_enabled",
+        return_value=False,
+    )
+    def test_staff_configuration_can_assign_form_master_when_feature_is_disabled(
+        self,
+        mock_feature,
+    ):
+        class_group = ClassGroup.objects.create(
+            name="1AS-config",
+            programme=self.prog_agric,
+        )
+        admin = User.objects.create_superuser(
+            "config_admin_feature_off",
+            "config_admin_feature_off@school.com",
+            "password123",
+        )
+        self.client.force_login(admin)
+
+        response = self.client.post(
+            reverse("core:configuration_entity_create", args=["staff"]),
+            {
+                "username": "fm_configured_feature_off",
+                "first_name": "Esi",
+                "last_name": "Assigned",
+                "email": "fm_configured_feature_off@school.com",
+                "role": StaffRole.FORM_MASTER,
+                "academic_duties_submitted": "1",
+                "form_master_classes": [str(class_group.pk)],
+                "password": "password123",
+                "is_active": "true",
+            },
+            follow=True,
+        )
+
+        self.assertContains(response, "Staff account saved.")
+        profile = User.objects.get(username="fm_configured_feature_off").profile
+        self.assertTrue(
+            FormMasterAssignment.objects.filter(
+                academic_year=self.academic_year,
+                teacher=profile,
+                class_group=class_group,
+                is_active=True,
+            ).exists()
         )
 
     # ------------------------------------------------------------------

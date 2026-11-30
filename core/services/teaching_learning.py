@@ -60,6 +60,7 @@ from core.permissions import (
     is_academic_head_or_admin,
     is_hod_user,
 )
+from tenancy.entitlements import feature_enabled
 
 TWOPLACES = Decimal("0.01")
 
@@ -70,6 +71,13 @@ REPORT_PERIOD_CHOICES = (
     ("termly", "Termly"),
     ("yearly", "Yearly"),
 )
+
+
+def _require_academic_features_enabled() -> None:
+    if not feature_enabled("academic_features"):
+        raise PermissionDenied(
+            "Academic and timetable features are currently disabled for this school."
+        )
 
 
 def resolve_reporting_period(
@@ -138,8 +146,14 @@ def resolve_reporting_period(
 # ==============================================================================
 
 
-def _require_academic_head_or_admin(actor: Any) -> Optional[UserProfile]:
-    """Ensure `actor` is an authenticated Academic Head or System Administrator."""
+def _require_academic_head_or_admin(
+    actor: Any,
+    *,
+    allow_when_disabled: bool = False,
+) -> Optional[UserProfile]:
+    """Authorize academic governance, with a configuration-only entitlement exception."""
+    if not allow_when_disabled:
+        _require_academic_features_enabled()
     if actor is None:
         return None
     if not getattr(actor, "is_authenticated", False):
@@ -160,14 +174,20 @@ def assign_or_reassign_form_master(
     actor: Any = None,
     notes: str = "",
     notify: bool = True,
+    *,
+    allow_when_disabled: bool = False,
 ) -> FormMasterAssignment:
     """
     Assign or re-assign a Form Master to oversee a `ClassGroup` for an `AcademicYear`.
 
     Governed by the Academic Head (or System Administrator). Automatically updates
     `ClassGroup.form_master` and sends a `StaffNotification` to the assigned teacher.
+    `allow_when_disabled` is reserved for staff-account lifecycle configuration.
     """
-    _require_academic_head_or_admin(actor)
+    _require_academic_head_or_admin(
+        actor,
+        allow_when_disabled=allow_when_disabled,
+    )
 
     if teacher.role in NON_TEACHING_ROLES or not (
         teacher.role == StaffRole.FORM_MASTER or teacher.is_teaching_staff
@@ -1456,6 +1476,8 @@ def record_teacher_attendance(
     Authorized for Academic Head / System Administrator (school-wide) or an HOD
     overseeing the teacher's home or allocated department.
     """
+    _require_academic_features_enabled()
+
     valid_statuses = {choice[0] for choice in TeacherAttendance.Status.choices}
     if status not in valid_statuses:
         raise ValidationError(
@@ -2033,6 +2055,8 @@ def create_assessment_reminder(
     Create an `AssessmentReminder` for `teacher` (either self-scheduled or assigned
     by an HOD / Academic Head) and notify the teacher when assigned by leadership.
     """
+    _require_academic_features_enabled()
+
     cleaned_title = (title or "").strip()
     if not cleaned_title:
         raise ValidationError({"title": "Reminder title is required."})
@@ -2138,6 +2162,8 @@ def toggle_assessment_reminder(
     actor: Any = None,
 ) -> AssessmentReminder:
     """Mark an `AssessmentReminder` completed or reopen it."""
+    _require_academic_features_enabled()
+
     if actor is not None and getattr(actor, "is_authenticated", False):
         actor_profile = get_user_profile(actor)
         is_self = bool(actor_profile and actor_profile.pk == reminder.teacher_id)

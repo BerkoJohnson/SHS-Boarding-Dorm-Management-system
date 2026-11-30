@@ -64,6 +64,7 @@ from core.models import (
     UserProfile,
     get_user_profile,
 )
+from tenancy.entitlements import feature_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -899,6 +900,13 @@ def validate_timetable_capacity(timetable: TimeTable) -> Dict[str, Any]:
 # ==============================================================================
 
 
+def _require_academic_features_enabled() -> None:
+    if not feature_enabled("academic_features"):
+        raise PermissionDenied(
+            "Academic and timetable features are currently disabled for this school."
+        )
+
+
 @transaction.atomic
 def assign_teacher_to_subject_class(
     academic_year: AcademicYear,
@@ -912,6 +920,8 @@ def assign_teacher_to_subject_class(
     """
     Assign or re-assign a teacher to a (Subject, ClassGroup) for an AcademicYear.
     """
+    _require_academic_features_enabled()
+
     if not all(
         getattr(instance, "pk", None)
         for instance in (academic_year, teacher, subject, class_group)
