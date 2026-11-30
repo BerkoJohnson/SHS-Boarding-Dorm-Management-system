@@ -38,8 +38,27 @@ function loadScript({ storage = new Map(), failSet = false } = {}) {
   const alpineState = { selectedStudent: null };
   const studentField = { name: "student", type: "hidden", value: "" };
   const reasonField = { name: "reason", type: "textarea", value: "" };
-  const fields = [studentField, reasonField];
-  fields.namedItem = (name) => fields.find((field) => field.name === name) ?? null;
+  const radioAMorning = {
+    name: "departure_period",
+    type: "radio",
+    tagName: "INPUT",
+    value: "morning",
+    checked: false,
+  };
+  const radioAEvening = {
+    name: "departure_period",
+    type: "radio",
+    tagName: "INPUT",
+    value: "evening",
+    checked: false,
+  };
+  class TestRadioNodeList extends Array {}
+  const radioGroup = new TestRadioNodeList(radioAMorning, radioAEvening);
+  const fields = [studentField, reasonField, radioAMorning, radioAEvening];
+  fields.namedItem = (name) => {
+    if (name === "departure_period") return radioGroup;
+    return fields.find((field) => field.name === name) ?? null;
+  };
   const saveButton = {
     addEventListener: buttonListeners.add,
   };
@@ -116,6 +135,7 @@ function loadScript({ storage = new Map(), failSet = false } = {}) {
     FormData: TestFormData,
     JSON,
     Object,
+    RadioNodeList: TestRadioNodeList,
     console,
     document,
     localStorage,
@@ -148,6 +168,22 @@ function clickSave(state) {
 }
 
 describe("form drafts", () => {
+  it("restores a selected radio button", () => {
+    const saved = loadScript();
+    const group = saved.fields.filter((field) => field.name === "departure_period");
+    group[1].checked = true;
+
+    clickSave(saved);
+
+    const restored = loadScript({ storage: saved.storage });
+    const restoredGroup = restored.fields.filter(
+      (field) => field.name === "departure_period",
+    );
+
+    assert.equal(restoredGroup[0].checked, false);
+    assert.equal(restoredGroup[1].checked, true);
+  });
+
   it("restores selected-student state, hidden ID, and other fields", () => {
     const saved = loadScript();
     const student = {

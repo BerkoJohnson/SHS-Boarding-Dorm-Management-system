@@ -110,6 +110,8 @@
           Array.from(element).forEach(function (control) {
             if (control.type === "checkbox") {
               control.checked = selected.includes(control.value);
+            } else if (control.type === "radio") {
+              control.checked = selected.includes(control.value);
             }
           });
           return;

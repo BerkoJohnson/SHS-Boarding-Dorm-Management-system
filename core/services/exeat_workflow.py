@@ -220,13 +220,20 @@ def reschedule_exeat(exeat, *, new_departure, new_return, reason, actor):
         )
     if ExeatReconciliation.objects.filter(exeat=locked).exists():
         raise ValueError("A reconciled pass cannot be rescheduled.")
+    allow_night_pending = locked.status == Exeat.Status.PENDING and (
+        locked.exeat_type == Exeat.ExeatType.EMERGENCY
+        or (
+            getattr(locked, "category", None)
+            and getattr(locked.category, "allows_restricted_override", False)
+        )
+    )
     try:
         validate_exeat_schedule(
             new_departure,
             new_return,
             category=getattr(locked, "category", None),
             is_emergency_override=locked.is_emergency_override,
-            allow_night_pending=False,
+            allow_night_pending=allow_night_pending,
         )
     except ValidationError as error:
         message = " ".join(error.messages)

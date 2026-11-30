@@ -154,6 +154,8 @@ class ExeatLifecyclePersistenceTests(TestCase):
 
     @override_settings(EXEAT_ALLOWED_START_HOUR=5, EXEAT_ALLOWED_END_HOUR=18)
     def test_rescheduling_still_rejects_times_outside_the_allowed_window(self):
+        self.exeat.category.allows_restricted_override = False
+        self.exeat.category.save(update_fields=["allows_restricted_override", "updated_at"])
         departure = timezone.make_aware(datetime(2026, 11, 12, 3))
         returned = timezone.make_aware(datetime(2026, 11, 12, 4))
 
@@ -165,3 +167,22 @@ class ExeatLifecyclePersistenceTests(TestCase):
                 reason="Test invalid schedule",
                 actor=None,
             )
+
+    @override_settings(EXEAT_ALLOWED_START_HOUR=5, EXEAT_ALLOWED_END_HOUR=18)
+    def test_rescheduling_pending_restricted_category_allows_night_window(self):
+        departure = timezone.make_aware(datetime(2026, 11, 12, 22))
+        returned = timezone.make_aware(datetime(2026, 11, 12, 23))
+
+        change = reschedule_exeat(
+            self.exeat,
+            new_departure=departure,
+            new_return=returned,
+            reason="Approved restricted-category schedule",
+            actor=None,
+        )
+
+        self.assertEqual(change.new_departure, departure)
+        self.assertEqual(change.new_return, returned)
+        self.exeat.refresh_from_db()
+        self.assertEqual(self.exeat.expected_departure, departure)
+        self.assertEqual(self.exeat.expected_return, returned)
