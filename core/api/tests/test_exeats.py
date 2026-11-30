@@ -16,6 +16,7 @@ from core.api.tests.factories import (
     token_from,
 )
 from core.models import (
+    AuditEvent,
     Exeat,
     ExeatCategory,
     ExeatMovement,
@@ -173,6 +174,30 @@ class ExeatLifecycleTests(TestCase):
         response = self._post("hm", "/api/v1/exeats/", payload)
         self.assertEqual(response.status_code, 400)
         self.assertIn("destination", response.json()["error"]["fields"])
+
+    def test_create_rejects_category_type_mismatch(self):
+        category, _created = ExeatCategory.objects.update_or_create(
+            code="emergency",
+            defaults={
+                "name": "Emergency",
+                "legacy_exeat_type": Exeat.ExeatType.EMERGENCY,
+                "allows_restricted_override": True,
+                "guardian_consent_required": True,
+                "is_active": True,
+            },
+        )
+        response = self._post(
+            "hm",
+            "/api/v1/exeats/",
+            self._create_payload(
+                category_id=str(category.pk),
+                exeat_type=Exeat.ExeatType.TOWN,
+            ),
+        )
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("exeat_type", response.json()["error"]["fields"])
+        self.assertFalse(Exeat.objects.filter(category=category).exists())
 
     def test_housemaster_can_approve_own_house_request(self):
         exeat = self._create_exeat()
@@ -457,6 +482,17 @@ class ExeatLifecycleTests(TestCase):
         self.assertEqual(response.json()["data"]["status"], Exeat.Status.REJECTED)
         self.assertEqual(
             response.json()["data"]["approval_remarks"], "No guardian confirmation."
+        )
+        event = AuditEvent.objects.get(
+            action=AuditEvent.Action.EXEAT_REJECTED,
+            target_type="Exeat",
+            target_id=exeat["id"],
+        )
+        self.assertEqual(event.actor, self.hm)
+        self.assertEqual(event.before["status"], Exeat.Status.PENDING)
+        self.assertEqual(event.after["status"], Exeat.Status.REJECTED)
+        self.assertEqual(
+            event.after["rejection_reason"], "No guardian confirmation."
         )
 
     def test_cancel_approved_pass(self):

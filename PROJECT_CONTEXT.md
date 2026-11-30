@@ -711,6 +711,14 @@ guardian-SMS page classes then passed on an isolated PostgreSQL test database.
   fields (migration-state user models do not provide model methods) and refuses to
   add the guardian-rejection constraint if invalid approvals need review. The
   method-free fallback is covered by `core.test_exeat_name_snapshot_migration`.
+- Exeat categories with a `legacy_exeat_type` are canonical for new requests;
+  API requests that submit a conflicting type/category pair are rejected, and
+  model validation synchronizes direct model writes. Web and API reconciliation
+  both use `core.services.gate_movements.reconcile_exeat()`, which locks the
+  Exeat row shared with gate movement transitions before checking for conflicts.
+  Rejections use `reject_exeat()` from every review path and emit the dedicated
+  `EXEAT_REJECTED` audit action. Focused coverage lives in
+  `core.api.tests.test_exeats` and `core.test_full_p1`.
 - `templates/core/exeats/approvals_hub.html` keeps bulk checkboxes associated with
   a separate form, never nested around per-card actions. The detail page shows
   decision actor and guardian consent independently of pass status.

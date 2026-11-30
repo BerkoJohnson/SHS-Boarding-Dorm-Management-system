@@ -1280,6 +1280,29 @@ class MedicalRoleScopeTests(TestCase):
         self.assertEqual(self.medical.approved_by_user, self.f.medical_user)
         self.assertTrue(self.medical.is_active)
 
+    def test_review_page_rejection_uses_locked_service_and_is_audited(self):
+        self.client.force_login(self.f.hm_user)
+        response = self.client.post(
+            reverse("core:exeat_review", args=[self.town.pk]),
+            {
+                "status": Exeat.Status.REJECTED,
+                "approval_remarks": "The guardian could not confirm the request.",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.town.refresh_from_db()
+        self.assertEqual(self.town.status, Exeat.Status.REJECTED)
+        self.assertEqual(self.town.approved_by_user, self.f.hm_user)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action=AuditEvent.Action.EXEAT_REJECTED,
+                target_id=str(self.town.pk),
+                actor=self.f.hm_user,
+            ).exists()
+        )
+        self.assertFalse(ExeatMovement.objects.filter(exeat=self.town).exists())
+
     def test_medical_lead_cannot_approve_ordinary_town_pass(self):
         self.client.force_login(self.f.medical_user)
         response = self.client.get(

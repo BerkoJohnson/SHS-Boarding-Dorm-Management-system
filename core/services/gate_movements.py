@@ -7,7 +7,7 @@ from django.db import transaction
 from django.db.models import Count, Q
 from django.utils import timezone
 
-from core.models import Exeat, ExeatMovement, ExeatReconciliation
+from core.models import Exeat, ExeatMovement, ExeatReconciliation, SMSDelivery
 from core.services.exeat_times import (
     gate_night_window_message,
     in_allowed_exeat_window,
@@ -169,6 +169,63 @@ def record_gate_departure(
             movement,
         )
     return movement, True, reconciled_count
+
+
+@transaction.atomic
+def reconcile_exeat(
+    exeat,
+    *,
+    outcome,
+    actual_departure=None,
+    actual_return=None,
+    reason,
+    actor,
+):
+    """Reconcile a missed movement while serializing against gate actions."""
+    locked_exeat = Exeat.objects.select_for_update(of=("self",)).get(pk=exeat.pk)
+    if locked_exeat.status != Exeat.Status.APPROVED:
+        raise ValueError("Only approved exeat passes can be reconciled.")
+    if timezone.now() < locked_exeat.expected_departure:
+        raise ValueError(
+            "A pass can only be reconciled after its scheduled departure time."
+        )
+    if ExeatReconciliation.objects.filter(exeat=locked_exeat).exists():
+        raise ValueError("This pass has already been reconciled.")
+
+    movement = ExeatMovement.objects.filter(exeat=locked_exeat).first()
+    if movement and (movement.actual_departure or movement.actual_return):
+        raise ValueError(
+            "This pass already has gate movement records and cannot be reconciled."
+        )
+
+    reconciliation = ExeatReconciliation(
+        exeat=locked_exeat,
+        outcome=outcome,
+        actual_departure=actual_departure,
+        actual_return=actual_return,
+        reason=reason,
+        reconciled_by=actor,
+    )
+    reconciliation.save()
+
+    from core.services.late_returns import open_late_return_incident
+    from core.services.sms import enqueue_exeat_event_sms
+
+    if outcome == ExeatReconciliation.Outcome.STUDENT_OUT:
+        open_late_return_incident(
+            locked_exeat, detected_at=timezone.now(), source="reconciliation"
+        )
+        enqueue_exeat_event_sms(
+            locked_exeat, SMSDelivery.EventType.DEPARTURE
+        )
+    elif outcome == ExeatReconciliation.Outcome.RETURNED:
+        open_late_return_incident(
+            locked_exeat,
+            actual_return=reconciliation.actual_return,
+            source="reconciliation",
+        )
+        enqueue_exeat_event_sms(locked_exeat, SMSDelivery.EventType.RETURN)
+    return reconciliation
 
 
 @transaction.atomic

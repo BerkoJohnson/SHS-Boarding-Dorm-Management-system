@@ -281,6 +281,7 @@ from .services.gate_movements import (
     log_gate_scan,
     record_gate_departure,
     record_gate_return,
+    reconcile_exeat as reconcile_exeat_service,
 )
 from .services.exeat_times import (
     exeat_window_label,
@@ -5337,12 +5338,17 @@ def exeat_approval_review_view(request, pk):
                     return redirect("core:exeat_detail", pk=pk)
             else:
                 try:
-                    reviewed.save()
+                    reviewed = reject_exeat(
+                        exeat,
+                        actor=request.user,
+                        remarks=reviewed.approval_remarks,
+                    )
                 except ValidationError as error:
                     messages.error(request, " ".join(error.messages))
                     return redirect("core:exeat_detail", pk=pk)
-                if reviewed.status == Exeat.Status.REJECTED:
-                    enqueue_exeat_event_sms(reviewed, SMSDelivery.EventType.REJECTED)
+                except ValueError as error:
+                    messages.error(request, str(error))
+                    return redirect("core:exeat_detail", pk=pk)
                 movement_created = False
 
             # Human-friendly success flash with different text per decision.
@@ -5455,24 +5461,22 @@ def exeat_reconcile_view(request, pk):
     form.instance.exeat = exeat
     form.instance.reconciled_by = request.user
     if request.method == "POST" and form.is_valid():
-        reconciliation = form.save(commit=False)
-        reconciliation.exeat = exeat
-        reconciliation.reconciled_by = request.user
-        reconciliation.save()
-        if reconciliation.outcome == ExeatReconciliation.Outcome.STUDENT_OUT:
-            open_late_return_incident(
+        try:
+            reconciliation = reconcile_exeat_service(
                 exeat,
-                detected_at=timezone.now(),
-                source="reconciliation",
+                outcome=form.cleaned_data["outcome"],
+                actual_departure=form.cleaned_data["actual_departure"],
+                actual_return=form.cleaned_data["actual_return"],
+                reason=form.cleaned_data["reason"],
+                actor=request.user,
             )
-            enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.DEPARTURE)
-        elif reconciliation.outcome == ExeatReconciliation.Outcome.RETURNED:
-            open_late_return_incident(
-                exeat,
-                actual_return=reconciliation.actual_return,
-                source="reconciliation",
+        except (ValueError, ValidationError) as error:
+            messages.error(request, str(error))
+            return render(
+                request,
+                "core/exeats/reconcile.html",
+                {"exeat": exeat, "form": form},
             )
-            enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.RETURN)
         messages.success(
             request, f"Movement records reconciled for {exeat.exeat_number}."
         )

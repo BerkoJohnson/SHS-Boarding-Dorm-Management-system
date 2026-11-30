@@ -188,6 +188,18 @@ def reject_exeat(exeat, *, actor, remarks):
     locked.approval_remarks = remarks
     locked.decided_at = timezone.now()
     locked.save()
+    AuditEvent.record(
+        actor=actor,
+        action=AuditEvent.Action.EXEAT_REJECTED,
+        target_type="Exeat",
+        target_id=locked.pk,
+        summary=f"Rejected {locked.exeat_number}",
+        before={"status": Exeat.Status.PENDING},
+        after={
+            "status": Exeat.Status.REJECTED,
+            "rejection_reason": remarks,
+        },
+    )
     enqueue_exeat_event_sms(locked, SMSDelivery.EventType.REJECTED)
     return locked
 

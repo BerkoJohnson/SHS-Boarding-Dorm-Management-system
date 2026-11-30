@@ -2242,11 +2242,15 @@ class Exeat(BaseModel):
 
     def clean(self):
         super().clean()
-        if (
-            getattr(self, "category", None)
-            and getattr(self.category, "code", "").lower() == "medical"
-        ):
-            self.exeat_type = self.ExeatType.MEDICAL
+        category = getattr(self, "category", None)
+        if category:
+            category_exeat_type = (
+                self.ExeatType.MEDICAL
+                if getattr(category, "code", "").lower() == "medical"
+                else category.legacy_exeat_type
+            )
+            if category_exeat_type:
+                self.exeat_type = category_exeat_type
 
         if self.expected_departure and self.expected_return:
             from core.services.exeat_times import validate_exeat_schedule
@@ -4465,6 +4469,7 @@ class AuditEvent(models.Model):
 
     class Action(models.TextChoices):
         EXEAT_CANCELLED = "exeat_cancelled", "Exeat cancelled"
+        EXEAT_REJECTED = "exeat_rejected", "Exeat rejected"
         EXEAT_RESCHEDULED = "exeat_rescheduled", "Exeat rescheduled"
         EXEAT_POLICY_EVALUATED = "exeat_policy_evaluated", "Exeat policy evaluated"
         EXEAT_POLICY_OVERRIDE = "exeat_policy_override", "Exeat policy override granted"

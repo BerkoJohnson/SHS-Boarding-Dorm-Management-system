@@ -31,7 +31,6 @@ from core.models import (
     Exeat,
     ExeatCategory,
     ExeatConfirmation,
-    ExeatMovement,
     ExeatReconciliation,
     ExeatReview,
     ExeatScheduleChange,
@@ -71,8 +70,8 @@ from core.services.guardian_decisions import (
 )
 from core.services.exeat_policy import ensure_required_confirmations, evaluate_exeat_policy
 from core.services.exeat_times import in_allowed_exeat_window
-from core.services.late_returns import open_late_return_incident
 from core.services.sms import enqueue_exeat_event_sms
+from core.services.gate_movements import reconcile_exeat as reconcile_exeat_service
 
 ORDERING_FIELDS = {
     "created_at",
@@ -554,6 +553,20 @@ def _create_exeat(request):
                 "Choose a valid exeat category.",
                 fields={"category": ["Unknown or inactive exeat category."]},
             )
+        category_exeat_type = (
+            Exeat.ExeatType.MEDICAL
+            if category.code.lower() == "medical"
+            else category.legacy_exeat_type
+        )
+        if category_exeat_type and category_exeat_type != exeat_type:
+            raise APIError(
+                "validation_error",
+                "The exeat type does not match the selected category.",
+                fields={
+                    "exeat_type": ["Choose the type associated with this category."],
+                    "category": ["Choose a category matching the exeat type."],
+                },
+            )
 
     term = None
     term_id = payload.get("academic_term_id")
@@ -578,8 +591,6 @@ def _create_exeat(request):
         status=Exeat.Status.PENDING,
         created_by=request.api_user,
     )
-    if category and getattr(category, "code", "").lower() == "medical":
-        exeat.exeat_type = Exeat.ExeatType.MEDICAL
     try:
         exeat.full_clean()
         exeat.save()
@@ -838,20 +849,6 @@ def reconcile_exeat(request, exeat_id):
             "reconcile this pass.",
             code="approval_forbidden",
         )
-    if exeat.status != Exeat.Status.APPROVED:
-        raise Conflict("Only approved exeat passes can be reconciled.")
-    if timezone.now() < exeat.expected_departure:
-        raise Conflict(
-            "A pass can only be reconciled after its scheduled departure time."
-        )
-    if ExeatReconciliation.objects.filter(exeat=exeat).exists():
-        raise Conflict("This pass has already been reconciled.")
-    movement = ExeatMovement.objects.filter(exeat=exeat).first()
-    if movement and (movement.actual_departure or movement.actual_return):
-        raise Conflict(
-            "This pass already has gate movement records and cannot be reconciled."
-        )
-
     payload = parse_json(request)
     outcome = str(payload.get("outcome") or "").strip()
     if outcome not in ExeatReconciliation.Outcome.values:
@@ -870,30 +867,19 @@ def reconcile_exeat(request, exeat_id):
     actual_departure = _parse_datetime(payload, "actual_departure")
     actual_return = _parse_datetime(payload, "actual_return")
 
-    reconciliation = ExeatReconciliation(
-        exeat=exeat,
-        outcome=outcome,
-        actual_departure=actual_departure,
-        actual_return=actual_return,
-        reason=reason,
-        reconciled_by=request.api_user,
-    )
     try:
-        reconciliation.full_clean()
-        reconciliation.save()
+        reconciliation = reconcile_exeat_service(
+            exeat,
+            outcome=outcome,
+            actual_departure=actual_departure,
+            actual_return=actual_return,
+            reason=reason,
+            actor=request.api_user,
+        )
+    except ValueError as error:
+        raise Conflict(str(error), code="invalid_state") from error
     except DjangoValidationError:
         raise
-
-    if outcome == ExeatReconciliation.Outcome.STUDENT_OUT:
-        open_late_return_incident(
-            exeat, detected_at=timezone.now(), source="reconciliation"
-        )
-        enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.DEPARTURE)
-    elif outcome == ExeatReconciliation.Outcome.RETURNED:
-        open_late_return_incident(
-            exeat, actual_return=reconciliation.actual_return, source="reconciliation"
-        )
-        enqueue_exeat_event_sms(exeat, SMSDelivery.EventType.RETURN)
     exeat.refresh_from_db()
     return success(request, _detail_payload(exeat))
 
