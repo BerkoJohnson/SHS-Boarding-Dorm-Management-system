@@ -8,6 +8,7 @@ import re
 import uuid
 from collections import defaultdict
 from pathlib import Path
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -150,6 +151,7 @@ from .forms import (
     AcademicTermForm,
     AcademicPeriodForm,
     ProgrammeForm,
+    DepartmentForm,
     HouseForm,
     DormitoryForm,
     DormitoryRoomForm,
@@ -8847,7 +8849,11 @@ def configuration_hub_view(request):
         .filter(is_staff=True)
         .order_by("username")
     )
-    all_departments = list(Department.objects.order_by("name"))
+    all_departments = list(
+        Department.objects.select_related("head", "head__user")
+        .prefetch_related("programmes")
+        .order_by("name")
+    )
     all_houses_list = list(
         House.objects.prefetch_related("dormitories").order_by(
             "display_order", "name"
@@ -9030,6 +9036,7 @@ def configuration_hub_view(request):
         "config_disciplinary_code_form": DisciplinaryCodeForm(),
         "config_whatsapp_help_topic_form": WhatsAppHelpTopicForm(),
         "config_programme_form": ProgrammeForm(),
+        "config_department_form": DepartmentForm(),
         "config_house_form": HouseForm(),
         "config_dormitory_form": config_dormitory_form,
         "config_room_form": config_room_form,
@@ -9037,6 +9044,7 @@ def configuration_hub_view(request):
         "config_staff_form": config_staff_form,
         "houses_with_dormitories": all_houses_with_dormitories,
         "all_houses": all_houses_list,
+        "all_dormitories": all_dormitories_by_house,
         "all_classgroups": all_classgroups,
         "departments": all_departments,
         "selected_dormitory_house": dormitory_house_filter,
@@ -9070,6 +9078,41 @@ def configuration_hub_view(request):
         "active_tab": "configuration",
     }
     return render(request, "core/config/hub.html", context)
+
+
+_CONFIGURATION_TABS = {"academic", "system", "structure", "people", "advanced"}
+_STRUCTURE_SECTIONS = {
+    "houses",
+    "dormitories",
+    "rooms",
+    "programmes",
+    "classgroups",
+    "departments",
+}
+
+
+def _configuration_return_url(request, entity=None):
+    """Return to the submitted tab and infer its structure subsection when needed."""
+    tab = (request.POST.get("configuration_tab") or "").strip()
+    section = (request.POST.get("structure_section") or "").strip()
+    if tab not in _CONFIGURATION_TABS:
+        tab = ""
+    if tab == "structure" and section not in _STRUCTURE_SECTIONS:
+        section = {
+            "house": "houses",
+            "dormitory": "dormitories",
+            "room": "rooms",
+            "programme": "programmes",
+            "classgroup": "classgroups",
+            "department": "departments",
+        }.get(entity, "")
+    query = {}
+    if tab:
+        query["configuration_tab"] = tab
+    if tab == "structure" and section in _STRUCTURE_SECTIONS:
+        query["structure_section"] = section
+    url = reverse("core:configuration")
+    return f"{url}?{urlencode(query)}" if query else url
 
 
 def _save_staff_account(request, data, user=None):
@@ -9280,7 +9323,7 @@ def send_staff_password_reset_view(request, user_id):
             request,
             f"Cannot send reset link: Staff member '{user.get_full_name() or user.username}' does not have an email address configured. Please edit the account to add an email address first.",
         )
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, "staff_password_reset"))
 
     try:
         from core.services.staff_account import send_staff_password_reset_email
@@ -9294,7 +9337,7 @@ def send_staff_password_reset_view(request, user_id):
             request,
             f"Failed to dispatch password reset email: {exc}",
         )
-    return redirect("core:configuration")
+    return redirect(_configuration_return_url(request, "staff_password_reset"))
 
 
 def staff_password_reset_confirm_view(request, uidb64, token):
@@ -9374,6 +9417,7 @@ def delete_configuration_entity_view(request, entity, entity_id):
         "term": AcademicTerm,
         "period": AcademicPeriod,
         "programme": Programme,
+        "department": Department,
         "house": House,
         "dormitory": Dormitory,
         "room": DormitoryRoom,
@@ -9403,13 +9447,13 @@ def delete_configuration_entity_view(request, entity, entity_id):
                 details={"user_id": str(entity_id), "action": "remove", "entity": "staff"},
             )
             messages.success(request, "Staff account removed.")
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, entity))
 
     if entity == "gate_assignment":
         assignment = get_object_or_404(GateDutyAssignment, pk=entity_id)
         if assignment.cancelled_at:
             messages.info(request, "This gate duty assignment is already cancelled.")
-            return redirect("core:configuration")
+            return redirect(_configuration_return_url(request, entity))
         assignment.cancelled_at = timezone.now()
         assignment.cancelled_by = request.user
         assignment.save()
@@ -9421,7 +9465,7 @@ def delete_configuration_entity_view(request, entity, entity_id):
             summary=f"Cancelled gate duty for {assignment.user} at {assignment.gate_name}.",
         )
         messages.success(request, "Gate duty assignment cancelled.")
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, entity))
 
     if entity not in entity_models:
         raise Http404("Unknown configuration section.")
@@ -9453,6 +9497,10 @@ def delete_configuration_entity_view(request, entity, entity_id):
             blockers.append(f"{class_count} class group(s)")
         if student_count:
             blockers.append(f"{student_count} assigned student(s)")
+    elif entity == "department":
+        subject_count = instance.subjects.count()
+        if subject_count:
+            blockers.append(f"{subject_count} subject(s)")
     elif entity == "classgroup":
         student_count = instance.students.count()
         if student_count:
@@ -9482,7 +9530,7 @@ def delete_configuration_entity_view(request, entity, entity_id):
             request,
             f"Cannot remove this {entity.replace('classgroup', 'class group')}: it is used by {' and '.join(blockers)}.",
         )
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, entity))
 
     label = str(instance)
     instance.delete()
@@ -9493,7 +9541,7 @@ def delete_configuration_entity_view(request, entity, entity_id):
         details={"entity": entity, "entity_id": str(entity_id), "action": "remove"},
     )
     messages.success(request, f"{entity.replace('classgroup', 'class group').title()} removed.")
-    return redirect("core:configuration")
+    return redirect(_configuration_return_url(request, entity))
 
 
 @login_required
@@ -9506,6 +9554,7 @@ def save_configuration_entity_view(request, entity, entity_id=None):
         "term": (AcademicTerm, AcademicTermForm),
         "period": (AcademicPeriod, AcademicPeriodForm),
         "programme": (Programme, ProgrammeForm),
+        "department": (Department, DepartmentForm),
         "house": (House, HouseForm),
         "dormitory": (Dormitory, DormitoryForm),
         "room": (DormitoryRoom, DormitoryRoomForm),
@@ -9539,22 +9588,22 @@ def save_configuration_entity_view(request, entity, entity_id=None):
             for field, errors in form.errors.items():
                 for error in errors:
                     messages.error(request, f"{field.replace('_', ' ').title()}: {error}")
-            return redirect("core:configuration")
+            return redirect(_configuration_return_url(request, entity))
 
         data = form.cleaned_data
         user = editing_user
         if not entity_id:
             if not data.get("password"):
                 messages.error(request, "Add a starting password for the new staff account.")
-                return redirect("core:configuration")
+                return redirect(_configuration_return_url(request, entity))
         try:
             _save_staff_account(request, data, user=user)
         except ValidationError as error:
             for message in error.messages:
                 messages.error(request, message)
-            return redirect("core:configuration")
+            return redirect(_configuration_return_url(request, entity))
         messages.success(request, "Staff account saved.")
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, entity))
 
     if entity == "gate_assignment":
         instance = get_object_or_404(GateDutyAssignment, pk=entity_id) if entity_id else None
@@ -9564,7 +9613,7 @@ def save_configuration_entity_view(request, entity, entity_id=None):
             for field, errors in form.errors.items():
                 for error in errors:
                     messages.error(request, f"{field.replace('_', ' ').title()}: {error}")
-            return redirect("core:configuration")
+            return redirect(_configuration_return_url(request, entity))
         assignment = form.save(commit=False)
         assignment.approved_by = request.user
         try:
@@ -9572,7 +9621,7 @@ def save_configuration_entity_view(request, entity, entity_id=None):
         except ValidationError as error:
             for message in error.messages:
                 messages.error(request, message)
-            return redirect("core:configuration")
+            return redirect(_configuration_return_url(request, entity))
         AuditEvent.record(
             actor=request.user,
             action=AuditEvent.Action.GATE_DUTY_CHANGED,
@@ -9581,7 +9630,7 @@ def save_configuration_entity_view(request, entity, entity_id=None):
             summary=f"Gate duty for {assignment.user} at {assignment.gate_name} saved.",
         )
         messages.success(request, "Gate duty assignment saved.")
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, entity))
 
     if entity not in entity_forms:
         raise Http404("Unknown configuration section.")
@@ -9592,14 +9641,14 @@ def save_configuration_entity_view(request, entity, entity_id=None):
         for field, errors in form.errors.items():
             for error in errors:
                 messages.error(request, f"{field.replace('_', ' ').title()}: {error}")
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, entity))
 
     try:
         saved = form.save()
     except ValidationError as error:
         for message in error.messages:
             messages.error(request, message)
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, entity))
 
     ConfigurationAuditLog.objects.create(
         actor=request.user,
@@ -9612,7 +9661,81 @@ def save_configuration_entity_view(request, entity, entity_id=None):
         details={"entity": entity, "entity_id": str(saved.pk), "action": "update" if entity_id else "create"},
     )
     messages.success(request, f"{entity.replace('classgroup', 'class group').title()} saved.")
-    return redirect("core:configuration")
+    return redirect(_configuration_return_url(request, entity))
+
+
+@login_required
+@role_required(StaffRole.ADMIN)
+@require_POST
+def bulk_create_configuration_rooms_view(request):
+    """Create several rooms in one dormitory as a single all-or-nothing action."""
+    dormitory = get_object_or_404(Dormitory, pk=request.POST.get("dormitory"))
+    names = [
+        line.strip()
+        for line in (request.POST.get("room_names") or "").splitlines()
+        if line.strip()
+    ]
+    try:
+        capacity = int(request.POST.get("capacity", ""))
+    except (TypeError, ValueError):
+        messages.error(request, "Enter a valid room capacity.")
+        return redirect(_configuration_return_url(request, "room"))
+
+    if not names:
+        messages.error(request, "Enter at least one room name.")
+        return redirect(_configuration_return_url(request, "room"))
+    if len(names) > 100:
+        messages.error(request, "Create no more than 100 rooms in one batch.")
+        return redirect(_configuration_return_url(request, "room"))
+    if not 1 <= capacity <= 32767:
+        messages.error(request, "Room capacity must be between 1 and 32767.")
+        return redirect(_configuration_return_url(request, "room"))
+    if any(len(name) > 100 for name in names):
+        messages.error(request, "Room names must be 100 characters or fewer.")
+        return redirect(_configuration_return_url(request, "room"))
+    normalized_names = [name.casefold() for name in names]
+    if len(set(normalized_names)) != len(normalized_names):
+        messages.error(request, "Each room name in the batch must be unique.")
+        return redirect(_configuration_return_url(request, "room"))
+
+    existing_names = {
+        name.casefold()
+        for name in DormitoryRoom.objects.filter(dormitory=dormitory).values_list(
+            "name", flat=True
+        )
+    }
+    if existing_names.intersection(normalized_names):
+        messages.error(
+            request,
+            "A room name in the batch already exists in this dormitory.",
+        )
+        return redirect(_configuration_return_url(request, "room"))
+
+    rooms = [
+        DormitoryRoom(dormitory=dormitory, name=name, capacity=capacity)
+        for name in names
+    ]
+    try:
+        for room in rooms:
+            room.full_clean()
+        with transaction.atomic():
+            DormitoryRoom.objects.bulk_create(rooms)
+            ConfigurationAuditLog.objects.create(
+                actor=request.user,
+                event=ConfigurationAuditLog.Event.CONFIGURATION_ENTITY_CHANGED,
+                description=f"{len(rooms)} rooms created in {dormitory}.",
+                details={
+                    "entity": "room",
+                    "entity_ids": [str(room.pk) for room in rooms],
+                    "action": "bulk_create",
+                },
+            )
+    except ValidationError as error:
+        messages.error(request, "; ".join(error.messages))
+        return redirect(_configuration_return_url(request, "room"))
+
+    messages.success(request, f"{len(rooms)} rooms created in {dormitory}.")
+    return redirect(_configuration_return_url(request, "room"))
 
 
 @login_required
@@ -9672,7 +9795,7 @@ def set_active_term_view(request, term_id):
         messages.error(request, "Academic term not found.")
 
     response = HttpResponse(status=204)
-    response["HX-Redirect"] = reverse("core:configuration")
+    response["HX-Redirect"] = _configuration_return_url(request, "term")
     return response
 
 
@@ -9730,7 +9853,7 @@ def set_active_year_view(request, year_id):
         messages.error(request, "Academic year not found.")
 
     response = HttpResponse(status=204)
-    response["HX-Redirect"] = reverse("core:configuration")
+    response["HX-Redirect"] = _configuration_return_url(request, "year")
     return response
 
 
@@ -9744,13 +9867,13 @@ def set_sms_enabled_view(request):
         messages.error(
             request, "Choose whether SMS notifications should be enabled or disabled."
         )
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, "sms"))
     if enabled_value == "true" and not feature_enabled("sms_dispatch"):
         messages.error(
             request,
             "SMS notifications are not included in this school's subscription.",
         )
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, "sms"))
     if (
         enabled_value == "true"
         and not settings.BACKGROUND_JOBS_ENABLED
@@ -9760,7 +9883,7 @@ def set_sms_enabled_view(request):
             request,
             "Cannot enable SMS while background jobs are disabled. Add a worker and Beat service first.",
         )
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, "sms"))
 
     with transaction.atomic():
         configuration, _created = (
@@ -9783,7 +9906,7 @@ def set_sms_enabled_view(request):
 
     state_label = "enabled" if configuration.enabled else "disabled"
     messages.success(request, f"SMS notifications are now {state_label}.")
-    return redirect("core:configuration")
+    return redirect(_configuration_return_url(request, "sms"))
 
 
 @login_required
@@ -9796,7 +9919,7 @@ def set_whatsapp_enabled_view(request):
             request,
             "Choose whether WhatsApp notifications should be enabled or disabled.",
         )
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, "whatsapp"))
     if enabled_value == "true":
         from core.services.whatsapp import whatsapp_configuration_errors
 
@@ -9806,7 +9929,7 @@ def set_whatsapp_enabled_view(request):
                 request,
                 "WhatsApp cannot be enabled: " + " ".join(errors),
             )
-            return redirect("core:configuration")
+            return redirect(_configuration_return_url(request, "whatsapp"))
         if (
             not settings.BACKGROUND_JOBS_ENABLED
             and not getattr(settings, "CELERY_TASK_ALWAYS_EAGER", False)
@@ -9816,7 +9939,7 @@ def set_whatsapp_enabled_view(request):
                 "Cannot enable WhatsApp while background jobs are disabled. "
                 "Add a worker and Beat service first.",
             )
-            return redirect("core:configuration")
+            return redirect(_configuration_return_url(request, "whatsapp"))
 
     with transaction.atomic():
         configuration, _created = (
@@ -9839,7 +9962,7 @@ def set_whatsapp_enabled_view(request):
             )
     state_label = "enabled" if configuration.enabled else "disabled"
     messages.success(request, f"WhatsApp notifications are now {state_label}.")
-    return redirect("core:configuration")
+    return redirect(_configuration_return_url(request, "whatsapp"))
 
 
 @csrf_exempt
@@ -9897,7 +10020,7 @@ def set_whatsapp_two_way_view(request):
             request,
             "Choose whether two-way WhatsApp parent help should be enabled or disabled.",
         )
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, "whatsapp_two_way"))
 
     with transaction.atomic():
         configuration, _created = (
@@ -9920,7 +10043,7 @@ def set_whatsapp_two_way_view(request):
             )
     state_label = "enabled" if configuration.two_way_help_enabled else "disabled"
     messages.success(request, f"Two-way WhatsApp parent help is now {state_label}.")
-    return redirect("core:configuration")
+    return redirect(_configuration_return_url(request, "whatsapp_two_way"))
 
 
 def _whatsapp_thread_context(conversation: WhatsAppConversation | None) -> dict:
@@ -10116,13 +10239,13 @@ def create_student_id_export_view(request):
 
     if layout not in STUDENT_ID_LAYOUTS:
         messages.error(request, "Choose a supported student ID card layout.")
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, "student_id_export"))
     if image_format not in {
         StudentIDExport.ImageFormat.PNG,
         StudentIDExport.ImageFormat.JPEG,
     }:
         messages.error(request, "Choose PNG or JPEG format for the export.")
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, "student_id_export"))
 
     export = StudentIDExport.objects.create(
         requested_by=request.user,
@@ -10144,7 +10267,7 @@ def create_student_id_export_view(request):
     messages.success(
         request, "Student ID export queued. It will be generated in the background."
     )
-    return redirect("core:configuration")
+    return redirect(_configuration_return_url(request, "student_id_export"))
 
 
 @login_required
@@ -10751,7 +10874,15 @@ def dormitory_capacity_exceptions_view(request):
                 require_https=request.is_secure(),
             ):
                 return redirect(next_url)
-            return redirect("core:dormitory_capacity_exceptions")
+            return redirect(_configuration_return_url(request, "capacity_exception"))
+    if request.method == "POST":
+        for field, errors in form.errors.items():
+            for error in errors:
+                messages.error(
+                    request,
+                    error if field == "__all__" else f"{form.fields[field].label}: {error}",
+                )
+        return redirect(_configuration_return_url(request, "capacity_exception"))
     now = timezone.now()
     exceptions = DormitoryCapacityException.objects.select_related(
         "dormitory",
@@ -10810,12 +10941,12 @@ def school_identity_settings_view(request):
             details={"previous": previous, "current": changed},
         )
         messages.success(request, "School identity updated.")
-        return redirect("core:configuration")
+        return redirect(_configuration_return_url(request, "school_identity"))
     if request.method == "POST":
         for field, errors in form.errors.items():
             for error in errors:
                 messages.error(request, error if field == "__all__" else f"{form.fields[field].label}: {error}")
-    return redirect("core:configuration")
+    return redirect(_configuration_return_url(request, "school_identity"))
 
 
 @login_required
@@ -10836,7 +10967,15 @@ def operational_settings_view(request):
             form.add_error(None, error)
         else:
             messages.success(request, "Operational settings updated.")
-            return redirect("core:configuration")
+            return redirect(_configuration_return_url(request, "operational_settings"))
+    if request.method == "POST":
+        for field, errors in form.errors.items():
+            for error in errors:
+                messages.error(
+                    request,
+                    error if field == "__all__" else f"{form.fields[field].label}: {error}",
+                )
+        return redirect(_configuration_return_url(request, "operational_settings"))
     return render(
         request,
         "core/operations/settings.html",

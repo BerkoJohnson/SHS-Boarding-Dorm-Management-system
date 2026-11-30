@@ -11,7 +11,9 @@ from PIL import Image
 from core.models import (
     AcademicYear,
     ConfigurationAuditLog,
+    Department,
     Dormitory,
+    DormitoryRoom,
     House,
     SchoolConfiguration,
     SMSConfiguration,
@@ -324,6 +326,139 @@ class SchoolConfigurationTests(TestCase):
 
         self.assertRedirects(response, reverse("core:configuration"))
         self.assertTrue(House.objects.filter(pk=house.pk).exists())
+
+    def test_department_crud_returns_to_department_structure_tab(self):
+        admin_user = User.objects.create_superuser(
+            username="configuration-department-admin",
+            password="secure-test-password",
+        )
+        UserProfile.objects.filter(user=admin_user).update(role=StaffRole.ADMIN)
+        self.client.force_login(admin_user)
+
+        hub = self.client.get(
+            reverse("core:configuration"),
+            {"configuration_tab": "structure", "structure_section": "departments"},
+        )
+        self.assertContains(hub, 'data-structure-section="departments"')
+        self.assertContains(hub, 'id="structure-panel-departments"')
+
+        return_url = (
+            f"{reverse('core:configuration')}?configuration_tab=structure"
+            "&structure_section=departments"
+        )
+        create_response = self.client.post(
+            reverse("core:configuration_entity_create", args=["department"]),
+            {
+                "name": "Science Department",
+                "code": "SCI",
+                "configuration_tab": "structure",
+                "structure_section": "departments",
+            },
+        )
+        self.assertRedirects(create_response, return_url)
+        department = Department.objects.get(name="Science Department")
+
+        update_response = self.client.post(
+            reverse(
+                "core:configuration_entity_update",
+                args=["department", str(department.pk)],
+            ),
+            {
+                "name": "Science and Technology",
+                "code": "SAT",
+                "configuration_tab": "structure",
+                "structure_section": "departments",
+            },
+        )
+        self.assertRedirects(update_response, return_url)
+        department.refresh_from_db()
+        self.assertEqual(department.name, "Science and Technology")
+
+        delete_response = self.client.post(
+            reverse(
+                "core:configuration_entity_delete",
+                args=["department", str(department.pk)],
+            ),
+            {
+                "configuration_tab": "structure",
+                "structure_section": "departments",
+            },
+        )
+        self.assertRedirects(delete_response, return_url)
+        self.assertFalse(Department.objects.filter(pk=department.pk).exists())
+
+    def test_bulk_room_creation_is_atomic_and_returns_to_rooms_tab(self):
+        admin_user = User.objects.create_superuser(
+            username="configuration-bulk-room-admin",
+            password="secure-test-password",
+        )
+        UserProfile.objects.filter(user=admin_user).update(role=StaffRole.ADMIN)
+        house = House.objects.create(name="Bulk Room House")
+        dormitory = Dormitory.objects.create(
+            house=house,
+            name="North Block",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=80,
+        )
+        self.client.force_login(admin_user)
+
+        return_url = (
+            f"{reverse('core:configuration')}?configuration_tab=structure"
+            "&structure_section=rooms"
+        )
+        response = self.client.post(
+            reverse("core:configuration_rooms_bulk_create"),
+            {
+                "dormitory": str(dormitory.pk),
+                "room_names": "Room 1\nRoom 2\nRoom 3",
+                "capacity": "4",
+                "configuration_tab": "structure",
+                "structure_section": "rooms",
+            },
+        )
+
+        self.assertRedirects(response, return_url)
+        self.assertEqual(
+            DormitoryRoom.objects.filter(dormitory=dormitory).count(),
+            3,
+        )
+        self.assertTrue(
+            ConfigurationAuditLog.objects.filter(
+                actor=admin_user,
+                details__action="bulk_create",
+                details__entity="room",
+            ).exists()
+        )
+
+    def test_bulk_room_creation_rejects_duplicate_names_without_partial_saves(self):
+        admin_user = User.objects.create_superuser(
+            username="configuration-bulk-room-invalid-admin",
+            password="secure-test-password",
+        )
+        UserProfile.objects.filter(user=admin_user).update(role=StaffRole.ADMIN)
+        house = House.objects.create(name="Invalid Bulk Room House")
+        dormitory = Dormitory.objects.create(
+            house=house,
+            name="South Block",
+            gender=Dormitory.GenderBlock.FEMALE,
+            capacity=80,
+        )
+        self.client.force_login(admin_user)
+
+        response = self.client.post(
+            reverse("core:configuration_rooms_bulk_create"),
+            {
+                "dormitory": str(dormitory.pk),
+                "room_names": "Room A\nRoom A",
+                "capacity": "4",
+                "configuration_tab": "structure",
+                "structure_section": "rooms",
+            },
+            follow=True,
+        )
+
+        self.assertContains(response, "Each room name in the batch must be unique.")
+        self.assertFalse(DormitoryRoom.objects.filter(dormitory=dormitory).exists())
 
     def test_sms_admin_page_does_not_bypass_audited_configuration_action(self):
         admin_user = User.objects.create_superuser(

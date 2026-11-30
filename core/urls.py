@@ -414,6 +414,11 @@ urlpatterns = [
         name="configuration_entity_update",
     ),
     path(
+        "configuration/rooms/bulk-create/",
+        views.bulk_create_configuration_rooms_view,
+        name="configuration_rooms_bulk_create",
+    ),
+    path(
         "configuration/delete/<str:entity>/<str:entity_id>/",
         views.delete_configuration_entity_view,
         name="configuration_entity_delete",
