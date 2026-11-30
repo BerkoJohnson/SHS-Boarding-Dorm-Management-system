@@ -327,6 +327,40 @@ class SchoolConfigurationTests(TestCase):
         self.assertRedirects(response, reverse("core:configuration"))
         self.assertTrue(House.objects.filter(pk=house.pk).exists())
 
+    def test_all_houses_filter_keeps_dormitories_tab_and_shows_all_blocks(self):
+        admin_user = User.objects.create_superuser(
+            username="configuration-all-dormitories-admin",
+            password="secure-test-password",
+        )
+        for house_name, dormitory_name in (
+            ("North House", "North Block"),
+            ("South House", "South Block"),
+        ):
+            house = House.objects.create(name=house_name)
+            Dormitory.objects.create(
+                house=house,
+                name=dormitory_name,
+                gender=Dormitory.GenderBlock.MALE,
+                capacity=50,
+            )
+        self.client.force_login(admin_user)
+
+        response = self.client.get(
+            reverse("core:configuration"),
+            {
+                "configuration_tab": "structure",
+                "structure_section": "dormitories",
+            },
+        )
+
+        self.assertContains(
+            response,
+            'href="?configuration_tab=structure&structure_section=dormitories"',
+        )
+        self.assertContains(response, "North Block")
+        self.assertContains(response, "South Block")
+        self.assertEqual(response.context["dormitories"].paginator.count, 2)
+
     def test_department_crud_returns_to_department_structure_tab(self):
         admin_user = User.objects.create_superuser(
             username="configuration-department-admin",
