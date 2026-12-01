@@ -8,6 +8,11 @@ Do not use this as a second task plan or copy unrelated task details into it.
 
 **Last updated:** 2026-11-30
 
+## Admin Browser QA Follow-up — Housing Placement and Registry Filters (2026-11-30)
+- Dashboard capacity occupancy counts active boarders assigned to a matching dormitory; completed bed placement separately requires matching dormitory, room, and bed assignments. House cards expose both dorm-assigned boarders and room/bed placement gaps.
+- Student Registry filter labels include house, dormitory, and dormitory gender; room labels trim trailing commas for display. Exeat destinations remain free text; no validation rule is defined.
+- **Verification:** `core.test_house_roster_placement core.test_student_registry` passed (77 tests) using the isolated `shs_scratch7_settings`; `manage.py check` passed during the run; `npm run test:js` passed (50 tests); Tailwind compiled successfully to a temporary output file.
+
 ## Backend Audit Remediation — Batch 2: Medium & Low Fixes (2026-11-28)
 - **Dynamic Weekly Subject Load Cap (`core/models.py`, `core/migrations/0088_*`, `core/forms.py`, `core/services/timetable.py`, `core/timetable_views.py`, `templates/core/timetable/settings.html`):**
   - Added `TimeTable.max_weekly_slots_per_subject` (`1–12`, default `5`), replacing hardcoded `4`-slot caps across `SubjectForm`, `SubjectAllocationForm`, `validate_timetable_capacity`, `assign_teacher_to_subject_class`, `resolve_block_durations` (supporting `5 -> [2, 2, 1]*` / `[2, 1, 1, 1]*` plus `2+2+1` and `2+1+1+1` strategies), and `GeneticTimetableGeneratorV2`.

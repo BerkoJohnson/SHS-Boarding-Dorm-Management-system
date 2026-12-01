@@ -224,6 +224,42 @@ class HouseRosterAndPlacementWorkflowTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
 
+    def test_dashboard_and_house_overview_distinguish_dorm_and_bed_assignments(self):
+        self.boarder_1.room = self.room_a
+        self.boarder_1.bed_number = 1
+        self.boarder_1.save(update_fields=["room", "bed_number"])
+        self.client.force_login(self.admin_user)
+
+        dashboard_response = self.client.get(reverse("core:dashboard"))
+        self.assertEqual(dashboard_response.status_code, 200)
+        self.assertEqual(dashboard_response.context["dorm_assigned_boarders"], 5)
+        self.assertEqual(dashboard_response.context["housed_boarders"], 1)
+        self.assertEqual(dashboard_response.context["occupancy_rate"], 8.3)
+        self.assertContains(
+            dashboard_response,
+            "5 assigned to dorms · 1 placed in rooms and beds",
+        )
+
+        houses_response = self.client.get(reverse("core:house_list"))
+        self.assertEqual(houses_response.status_code, 200)
+        house_four = next(
+            house
+            for house in houses_response.context["houses"]
+            if house.pk == self.house_four.pk
+        )
+        self.assertEqual(house_four.housed_boarders, 4)
+        self.assertEqual(house_four.room_bed_placed_count, 1)
+        self.assertEqual(house_four.unplaced_boarders, 3)
+        self.assertContains(
+            houses_response,
+            "4 assigned to dorms / 40 authorized beds",
+        )
+        self.assertContains(houses_response, "1 placed in rooms and beds")
+        self.assertContains(
+            houses_response,
+            "3 boarder(s) need room / bed placement",
+        )
+
     def test_single_student_placement_modal_htmx_get_and_post(self):
         self.client.force_login(self.hm_h4)
         url = reverse("core:house_student_assignment", args=[self.boarder_1.pk])
@@ -520,8 +556,8 @@ class HouseRosterAndPlacementWorkflowTests(TestCase):
         dash_res = self.client.get(reverse("core:dashboard"))
         self.assertEqual(dash_res.status_code, 200)
         self.assertContains(dash_res, "Dorm occupancy")
-        # boarders without beds are not counted as occupying beds
-        self.assertContains(dash_res, "placed in beds")
+        # Dorm capacity occupancy and room/bed placement are reported separately.
+        self.assertContains(dash_res, "placed in rooms and beds")
 
         # 2. Houses Overview (/houses/)
         houses_res = self.client.get(reverse("core:house_list"))

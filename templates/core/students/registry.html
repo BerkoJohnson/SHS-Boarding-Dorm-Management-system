@@ -105,14 +105,14 @@
         <select id="student-dormitory" name="dormitory" class="px-3 py-2 text-xs bg-white border rounded-lg border-slate-300">
           <option value="">All dormitories</option>
           {% for option in filter_options.dormitory %}
-          <option value="{{ option.pk }}" {% if filter_values.dormitory == option.pk|stringformat:"s" %}selected{% endif %}>{{ option.house.name }} / {{ option.name }}</option>
+          <option value="{{ option.pk }}" {% if filter_values.dormitory == option.pk|stringformat:"s" %}selected{% endif %}>{{ option.registry_label }}</option>
           {% endfor %}
         </select>
         <label class="sr-only" for="student-room">Room</label>
         <select id="student-room" name="room" class="px-3 py-2 text-xs bg-white border rounded-lg border-slate-300">
           <option value="">All rooms</option>
           {% for option in filter_options.room %}
-          <option value="{{ option.pk }}" {% if filter_values.room == option.pk|stringformat:"s" %}selected{% endif %}>{{ option.dormitory.name }} / {{ option.name }}</option>
+          <option value="{{ option.pk }}" {% if filter_values.room == option.pk|stringformat:"s" %}selected{% endif %}>{{ option.registry_label }}</option>
           {% endfor %}
         </select>
         <label class="sr-only" for="student-programme">Programme</label>

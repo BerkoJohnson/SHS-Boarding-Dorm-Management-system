@@ -507,6 +507,50 @@ class StudentRegistryTests(TestCase):
         self.assertContains(response, female_student.full_name)
         self.assertNotContains(response, "Other Male")
 
+    def test_dormitory_and_room_filter_labels_are_unique_and_clean(self):
+        same_name_boys_dorm = Dormitory.objects.create(
+            house=self.house,
+            name="Shared Block",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=2,
+        )
+        same_name_girls_dorm = Dormitory.objects.create(
+            house=self.house,
+            name="Shared Block",
+            gender=Dormitory.GenderBlock.FEMALE,
+            capacity=2,
+        )
+        DormitoryRoom.objects.create(
+            dormitory=same_name_boys_dorm,
+            name="RM 1,",
+            capacity=2,
+        )
+        DormitoryRoom.objects.create(
+            dormitory=same_name_girls_dorm,
+            name="RM 1,",
+            capacity=2,
+        )
+
+        response = self.client.get(reverse("core:student_registry"))
+
+        self.assertContains(
+            response,
+            "Red House / Shared Block (Boys Dormitory)",
+        )
+        self.assertContains(
+            response,
+            "Red House / Shared Block (Girls Dormitory)",
+        )
+        self.assertContains(
+            response,
+            "Red House / Shared Block (Boys Dormitory) / RM 1",
+        )
+        self.assertContains(
+            response,
+            "Red House / Shared Block (Girls Dormitory) / RM 1",
+        )
+        self.assertNotContains(response, "RM 1,")
+
     def test_registry_paginates_and_keeps_search_and_filter_parameters(self):
         students = [
             Student(

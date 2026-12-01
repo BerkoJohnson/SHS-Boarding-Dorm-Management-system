@@ -673,6 +673,25 @@ def _boarding_dashboard_context(request, house_scope, profile):
         total_boarders=Count(
             "id", filter=Q(residency=Student.ResidencyStatus.BOARDING)
         ),
+        dorm_assigned_boarders=Count(
+            "id",
+            filter=Q(
+                residency=Student.ResidencyStatus.BOARDING,
+                dormitory__isnull=False,
+                dormitory__house_id=F("house_id"),
+            ),
+        ),
+        placed_bed_boarders=Count(
+            "id",
+            filter=Q(
+                residency=Student.ResidencyStatus.BOARDING,
+                dormitory__isnull=False,
+                room__isnull=False,
+                bed_number__isnull=False,
+                dormitory__house_id=F("house_id"),
+                room__dormitory_id=F("dormitory_id"),
+            ),
+        ),
         day_students_count=Count(
             "id", filter=Q(residency=Student.ResidencyStatus.DAY)
         ),
@@ -701,20 +720,21 @@ def _boarding_dashboard_context(request, house_scope, profile):
         ),
     )
     total_boarders = student_counts["total_boarders"] or 0
+    dorm_assigned_boarders = student_counts["dorm_assigned_boarders"] or 0
     day_students_count = student_counts["day_students_count"] or 0
     total_students = total_boarders + day_students_count
 
     unassigned_dorm_count = student_counts["unassigned_dorm_count"] or 0
     unassigned_room_count = student_counts["unassigned_room_count"] or 0
     unassigned_bed_count = student_counts["unassigned_bed_count"] or 0
-    unassigned_placement_count = (
-        unassigned_dorm_count + unassigned_room_count + unassigned_bed_count
-    )
-    housed_boarders = max(total_boarders - unassigned_placement_count, 0)
+    housed_boarders = student_counts["placed_bed_boarders"] or 0
+    unassigned_placement_count = max(total_boarders - housed_boarders, 0)
 
     total_capacity = dormitories.aggregate(total=Sum("capacity"))["total"] or 0
     occupancy_rate = (
-        round((total_boarders / total_capacity * 100), 1) if total_capacity > 0 else 0
+        round((dorm_assigned_boarders / total_capacity * 100), 1)
+        if total_capacity > 0
+        else 0
     )
 
     # 2. Exeat & Real-Time Gate Movement Metrics
@@ -846,6 +866,7 @@ def _boarding_dashboard_context(request, house_scope, profile):
     return {
         "active_terms": active_terms,
         "total_boarders": total_boarders,
+        "dorm_assigned_boarders": dorm_assigned_boarders,
         "housed_boarders": housed_boarders,
         "day_students_count": day_students_count,
         "total_students": total_students,
@@ -1626,7 +1647,20 @@ def house_list_view(request):
                     students__status__in=ACTIVE_ENROLLMENT_STATUSES,
                 ),
                 distinct=True,
-            )
+            ),
+            room_bed_placed_count=Count(
+                "students",
+                filter=Q(
+                    students__residency=boarding,
+                    students__status__in=active_statuses,
+                    students__dormitory__isnull=False,
+                    students__room__isnull=False,
+                    students__bed_number__isnull=False,
+                    students__dormitory__house_id=F("students__house_id"),
+                    students__room__dormitory_id=F("students__dormitory_id"),
+                ),
+                distinct=True,
+            ),
         )
         .prefetch_related(
             Prefetch("dormitories", queryset=dormitories),
@@ -1687,7 +1721,9 @@ def house_list_view(request):
         house.capacity = house_capacity
         house.exception_capacity = house_capacity - house_normal_capacity
         house.housed_boarders = housed_boarders
-        house.unplaced_boarders = max(house.boarder_count - housed_boarders, 0)
+        house.unplaced_boarders = max(
+            house.boarder_count - house.room_bed_placed_count, 0
+        )
         house.occupancy_rate = (
             round(housed_boarders / house_capacity * 100, 1) if house_capacity else 0
         )
@@ -1699,7 +1735,7 @@ def house_list_view(request):
             house.attention_items.append("No dormitories configured")
         if house.unplaced_boarders:
             house.attention_items.append(
-                f"{house.unplaced_boarders} boarder(s) without a matching dormitory placement"
+                f"{house.unplaced_boarders} boarder(s) need room / bed placement"
             )
         if over_capacity_dormitories:
             house.attention_items.append(
@@ -1846,6 +1882,19 @@ def student_registry_view(request):
         if not is_htmx:
             filter_options[name] = options
 
+    if not is_htmx:
+        for dormitory in filter_options["dormitory"]:
+            dormitory.registry_label = (
+                f"{dormitory.house.name} / {dormitory.name} "
+                f"({dormitory.get_gender_display()})"
+            )
+        for room in filter_options["room"]:
+            room_name = room.name.strip().rstrip(",").strip()
+            room.registry_label = (
+                f"{room.dormitory.house.name} / {room.dormitory.name} "
+                f"({room.dormitory.get_gender_display()}) / {room_name}"
+            )
+
     students_page, pagination_query = paginate_queryset(
         students.order_by("full_name", "admission_no"),
         request,
@@ -1979,7 +2028,9 @@ def house_student_roster_view(request, house_pk=None):
     else:
         filter_values["form_level"] = ""
 
-    dormitories_list = list(Dormitory.objects.filter(house=house).order_by("name"))
+    dormitories_list = list(
+        Dormitory.objects.filter(house=house).order_by("name")
+    )
     dormitories_by_id = {d.pk: d for d in dormitories_list}
 
     # Build room occupancy summary once and reuse it for room filter options.
