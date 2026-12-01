@@ -1006,10 +1006,30 @@ def _route_inbound_message(
     normalized_cmd = (selected_key or raw_text or "").strip().lower()
 
     if normalized_cmd in _OPT_OUT_COMMANDS:
-        if guardian is not None and guardian.whatsapp_opt_in:
-            guardian.whatsapp_opt_in = False
-            guardian.whatsapp_consent_updated_at = timezone.now()
-            guardian.save(update_fields=["whatsapp_opt_in", "whatsapp_consent_updated_at", "updated_at"])
+        now = timezone.now()
+        phone_candidates = {
+            value
+            for value in (
+                sender_phone,
+                normalize_phone_number(sender_phone),
+                getattr(guardian, "phone_number", None),
+                getattr(guardian, "alt_phone_number", None),
+            )
+            if value
+        }
+        matching_variants = set(phone_candidates)
+        for candidate in phone_candidates:
+            matching_variants.update(_phone_lookup_variants(candidate))
+        if matching_variants:
+            Guardian.objects.filter(
+                Q(phone_number__in=matching_variants)
+                | Q(alt_phone_number__in=matching_variants),
+                whatsapp_opt_in=True,
+            ).update(
+                whatsapp_opt_in=False,
+                whatsapp_consent_updated_at=now,
+                updated_at=now,
+            )
         return (
             WhatsAppMessage.MessageType.TEXT,
             (

@@ -4,7 +4,17 @@
  */
 
 (function() {
-    const QUEUE_KEY = "eden_roll_call_offline_queue";
+    const explicitUserScope =
+        document.body &&
+        document.body.dataset &&
+        document.body.dataset.userScope;
+    const host =
+        window.location && window.location.host
+            ? window.location.host
+            : "test";
+    const QUEUE_KEY = explicitUserScope
+        ? `eden_roll_call_offline_queue:${host}:${explicitUserScope}`
+        : "eden_roll_call_offline_queue";
     const MAX_SERVER_ATTEMPTS = 3;
     const STALE_AFTER_MS = 60 * 60 * 1000;
 

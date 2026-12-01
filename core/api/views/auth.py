@@ -105,12 +105,23 @@ def login(request):
 
     identity = f"{client_ip(request)}:{username.lower()}"
     window = getattr(settings, "API_LOGIN_RATE_WINDOW", 300)
-    if is_rate_limited(
-        "api-login",
-        identity,
-        getattr(settings, "API_LOGIN_RATE_LIMIT", 10),
-        window,
-    ):
+    from core.throttling import RateLimitUnavailable
+
+    try:
+        limited = is_rate_limited(
+            "api-login",
+            identity,
+            getattr(settings, "API_LOGIN_RATE_LIMIT", 10),
+            window,
+        )
+    except RateLimitUnavailable:
+        raise APIError(
+            "rate_limit_unavailable",
+            "Authentication throttling is temporarily unavailable. Try again shortly.",
+            status=503,
+            headers={"Retry-After": "60"},
+        )
+    if limited:
         raise APIError(
             "rate_limited",
             "Too many sign-in attempts. Try again later.",
@@ -310,12 +321,23 @@ def revoke_device(request, token_id):
 def _enforce_invite_rate_limit(request):
     """Throttle invite probing before touching the invite table."""
     window = getattr(settings, "API_LOGIN_RATE_WINDOW", 300)
-    if is_rate_limited(
-        "api-invite",
-        client_ip(request),
-        getattr(settings, "API_LOGIN_RATE_LIMIT", 10),
-        window,
-    ):
+    from core.throttling import RateLimitUnavailable
+
+    try:
+        limited = is_rate_limited(
+            "api-invite",
+            client_ip(request),
+            getattr(settings, "API_LOGIN_RATE_LIMIT", 10),
+            window,
+        )
+    except RateLimitUnavailable:
+        raise APIError(
+            "rate_limit_unavailable",
+            "Invite verification throttling is temporarily unavailable. Try again shortly.",
+            status=503,
+            headers={"Retry-After": "60"},
+        )
+    if limited:
         raise APIError(
             "rate_limited",
             "Too many attempts. Try again later.",

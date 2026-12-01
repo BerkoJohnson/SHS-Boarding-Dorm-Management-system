@@ -1860,12 +1860,6 @@ def lesson_attendance_view(request, class_pk, subject_pk):
 @require_http_methods(["GET", "POST"])
 def subject_assessment_view(request, class_pk, subject_pk):
     """Manage SBA ClassWork exercises, Terminal Exam marks, and WASSCE grading."""
-    if not can_access_teaching_workspace(request.user):
-        messages.error(
-            request, "Access denied: Teaching workspace permission required."
-        )
-        return redirect("core:dashboard")
-
     profile = get_user_profile(request.user)
     class_group = get_object_or_404(ClassGroup, pk=class_pk)
     subject = get_object_or_404(
@@ -1888,9 +1882,35 @@ def subject_assessment_view(request, class_pk, subject_pk):
             ).exists()
         )
     )
-    if not is_assigned_teacher:
+    can_lock = can_lock_subject_assessment(request.user, subject)
+    is_class_form_master = bool(
+        selected_year
+        and profile
+        and (
+            FormMasterAssignment.objects.filter(
+                academic_year=selected_year,
+                class_group=class_group,
+                teacher=profile,
+                is_active=True,
+            ).exists()
+            or class_group.form_master_id == profile.pk
+        )
+    )
+    has_gradebook_view_access = (
+        is_assigned_teacher or can_lock or is_class_form_master
+    )
+    if not (
+        can_access_teaching_workspace(request.user) or can_lock
+    ):
+        messages.error(
+            request,
+            "Access denied: Teaching or Academic Leadership permission required.",
+        )
+        return redirect("core:dashboard")
+
+    if not has_gradebook_view_access:
         raise PermissionDenied(
-            "You are not assigned to manage assessments for this class and subject."
+            "You are not assigned to view or manage assessments for this class and subject."
         )
 
     if not selected_year:
@@ -1899,8 +1919,20 @@ def subject_assessment_view(request, class_pk, subject_pk):
         )
         return redirect("core:teaching_hub")
 
-    can_lock = can_lock_subject_assessment(request.user, subject)
-    default_teacher = profile
+    assigned_tc = (
+        TeacherClassification.objects.filter(
+            academic_year=selected_year,
+            class_group=class_group,
+            subject=subject,
+        )
+        .select_related("teacher")
+        .first()
+    )
+    default_teacher = (
+        profile
+        if is_assigned_teacher and profile is not None
+        else (assigned_tc.teacher if assigned_tc else profile)
+    )
 
     assessment, _ = Assessment.objects.get_or_create(
         academic_year=selected_year,
@@ -1928,6 +1960,10 @@ def subject_assessment_view(request, class_pk, subject_pk):
         action = request.POST.get("action", "")
 
         if action == "toggle_lock":
+            if not can_lock:
+                raise PermissionDenied(
+                    "Only the HOD for this department, Academic Head, or Admin may lock or unlock assessments."
+                )
             desired_raw = (request.POST.get("locked") or "").strip().lower()
             desired_locked = (
                 desired_raw in {"1", "true", "yes"}

@@ -7,6 +7,7 @@ from datetime import date, datetime
 from pathlib import Path
 from zipfile import BadZipFile
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q, Sum
@@ -27,6 +28,7 @@ from core.models import (
     Student,
 )
 from core.services.roster import normalize_roster_house_name
+from core.services.sms import normalize_phone_number
 
 MAX_ROSTER_ROWS = 2000
 REQUIRED_COLUMNS = {
@@ -448,16 +450,19 @@ def validate_student_roster(
 
     existing_admission_numbers = {
         value.casefold()
-        for value in Student.objects.values_list("admission_no", flat=True)
+        for value in Student.all_objects.values_list("admission_no", flat=True)
+        if value
     }
     existing_index_numbers = {
         value.casefold()
-        for value in Student.objects.values_list("index_number", flat=True)
+        for value in Student.all_objects.values_list("index_number", flat=True)
+        if value
     }
     seen_admission_numbers = set()
     seen_index_numbers = set()
     roster_guardian_phones = {
-        row.get(field, "").strip()
+        normalize_phone_number(row.get(field, "").strip())
+        or row.get(field, "").strip()
         for _, _, row in parsed_rows
         for field in ("guardian_phone", "secondary_guardian_phone")
         if row.get(field, "").strip()
@@ -466,7 +471,11 @@ def validate_student_roster(
     for guardian in Guardian.objects.filter(
         phone_number__in=roster_guardian_phones
     ).only("id", "full_name", "phone_number", "alt_phone_number"):
-        guardians_by_phone.setdefault(guardian.phone_number, []).append(guardian)
+        normalized_phone = (
+            normalize_phone_number(guardian.phone_number)
+            or guardian.phone_number
+        )
+        guardians_by_phone.setdefault(normalized_phone, []).append(guardian)
 
     staged = []
     staged_guardian_names = {}
@@ -648,10 +657,19 @@ def validate_student_roster(
 
         dob = _parse_date(row.get("date_of_birth"), location, errors)
         guardian_name = row.get("guardian_name", "").strip()
-        guardian_phone = row.get("guardian_phone", "").strip()
-        guardian_alt_phone = row.get("guardian_alt_phone", "").strip()
+        guardian_phone = (
+            normalize_phone_number(row.get("guardian_phone", "").strip())
+            or row.get("guardian_phone", "").strip()
+        )
+        guardian_alt_phone = (
+            normalize_phone_number(row.get("guardian_alt_phone", "").strip())
+            or row.get("guardian_alt_phone", "").strip()
+        )
         secondary_guardian_name = row.get("secondary_guardian_name", "").strip()
-        secondary_guardian_phone = row.get("secondary_guardian_phone", "").strip()
+        secondary_guardian_phone = (
+            normalize_phone_number(row.get("secondary_guardian_phone", "").strip())
+            or row.get("secondary_guardian_phone", "").strip()
+        )
         if secondary_guardian_phone and not guardian_phone:
             errors.append(
                 f"{location}: provide the primary guardian before adding a second parent."
@@ -1145,6 +1163,19 @@ def commit_student_roster(validation, progress_callback=None):
                     Guardian.objects.bulk_create(new_guardians, batch_size=500)
 
                 students = [item.student for item in staged]
+                ttl_days = getattr(
+                    settings,
+                    "STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS",
+                    180,
+                )
+                token_expiry = (
+                    timezone.now() + timezone.timedelta(days=ttl_days)
+                    if ttl_days and ttl_days > 0
+                    else None
+                )
+                for student in students:
+                    if not student.public_token_expires_at:
+                        student.public_token_expires_at = token_expiry
                 students_needing_completion_year = [
                     student
                     for student in students
@@ -1166,7 +1197,7 @@ def commit_student_roster(validation, progress_callback=None):
                 # per-row full_clean, quota, and capacity queries in Student.save.
                 for offset in range(0, len(students), 500):
                     batch = students[offset : offset + 500]
-                    Student.objects.bulk_create(batch, batch_size=500)
+                    Student.all_objects.bulk_create(batch, batch_size=500)
                     if progress_callback:
                         for row_index in range(offset + 1, offset + len(batch) + 1):
                             progress_callback(

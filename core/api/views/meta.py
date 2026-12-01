@@ -48,7 +48,23 @@ def _enforce_public_rate_limit(request):
     if limit <= 0:
         return
     window = getattr(settings, "API_PUBLIC_RATE_WINDOW", 60)
-    if is_rate_limited("api-public", client_ip(request), limit, window):
+    from core.throttling import RateLimitUnavailable
+
+    try:
+        limited = is_rate_limited(
+            "api-public",
+            client_ip(request),
+            limit,
+            window,
+        )
+    except RateLimitUnavailable:
+        raise APIError(
+            "rate_limit_unavailable",
+            "Public discovery service is temporarily unavailable. Try again shortly.",
+            status=503,
+            headers={"Retry-After": "60"},
+        )
+    if limited:
         raise APIError(
             "rate_limited",
             "Too many requests. Try again later.",

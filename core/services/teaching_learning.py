@@ -750,11 +750,16 @@ def get_form_master_class_overview(
         cbucket[crec.status] = cbucket.get(crec.status, 0) + 1
         cbucket["total"] += 1
 
+    totals_qs = TotalAssessment.objects.filter(
+        assessment__academic_year=academic_year,
+        assessment__class_group=class_group,
+    )
+    if active_term is not None:
+        totals_qs = totals_qs.filter(
+            assessment__academic_term=active_term
+        )
     totals = list(
-        TotalAssessment.objects.filter(
-            assessment__academic_year=academic_year,
-            assessment__class_group=class_group,
-        ).select_related("assessment__subject", "student")
+        totals_qs.select_related("assessment__subject", "student")
     )
     scores_by_student: Dict[Any, List[Decimal]] = defaultdict(list)
     for tot in totals:
@@ -1063,7 +1068,11 @@ def get_lesson_attendance_sheet(
         is_on_exeat = st.pk in exeat_ids
         is_in_infirmary = st.pk in infirmary_ids
         is_official_activity = st.pk in activity_ids
-        if is_on_exeat:
+        is_historical_date = day < timezone.localdate()
+        if existing and is_historical_date:
+            suggested = existing.status
+            remark = existing.remarks
+        elif is_on_exeat:
             suggested = LessonAttendanceRecord.Status.EXCUSED
             remark = "On Exeat"
         elif is_in_infirmary:
@@ -1265,6 +1274,17 @@ def recalculate_total_assessments(
         for em in ExamMark.objects.filter(examination=exam):
             exam_marks_by_student[em.student_id] = em.score
 
+    assessed_student_ids = set(cw_marks_by_student.keys()) | set(
+        exam_marks_by_student.keys()
+    )
+    if not assessed_student_ids:
+        TotalAssessment.objects.filter(assessment=assessment).delete()
+        return []
+
+    TotalAssessment.objects.filter(assessment=assessment).exclude(
+        student_id__in=assessed_student_ids
+    ).delete()
+
     cw_weight = (
         Decimal("30.00")
         if assessment.classwork_percentage is None
@@ -1278,6 +1298,8 @@ def recalculate_total_assessments(
 
     upserted: List[TotalAssessment] = []
     for student in students:
+        if student.pk not in assessed_student_ids:
+            continue
         raw_cw = cw_marks_by_student.get(student.pk, Decimal("0.00"))
         if total_cw_max > Decimal("0.00"):
             scaled_cw = ((raw_cw / total_cw_max) * cw_weight).quantize(
@@ -1327,10 +1349,9 @@ def recalculate_total_assessments(
             tot.position = current_rank
             tot.save(update_fields=["position", "updated_at"])
 
-    if upserted:
-        TotalAssessment.objects.filter(assessment=assessment).exclude(
-            student_id__in=[s.pk for s in students]
-        ).update(position=None)
+    TotalAssessment.objects.filter(assessment=assessment).exclude(
+        student_id__in=[tot.student_id for tot in upserted]
+    ).update(position=None)
 
     return upserted
 
@@ -1796,43 +1817,72 @@ def _active_exeat_ids_for_students(
     if not student_ids:
         return set()
     day = target_date or timezone.localdate()
+    tz = timezone.get_current_timezone()
     day_start = timezone.make_aware(
-        timezone.datetime.combine(day, time.min)
-    ) if timezone.is_naive(timezone.datetime.combine(day, time.min)) else timezone.datetime.combine(day, time.min)
+        timezone.datetime.combine(day, time.min),
+        tz,
+    )
     day_end = timezone.make_aware(
-        timezone.datetime.combine(day, time.max)
-    ) if timezone.is_naive(timezone.datetime.combine(day, time.max)) else timezone.datetime.combine(day, time.max)
+        timezone.datetime.combine(day, time.max),
+        tz,
+    )
+    today = timezone.localdate()
+    cutoff = day_end if day < today else timezone.now()
 
     movement_ids = ExeatMovement.objects.filter(
         exeat__student_id__in=student_ids,
         actual_departure__isnull=False,
-        actual_return__isnull=True,
+        actual_departure__lte=day_end,
+    ).filter(
+        Q(actual_return__isnull=True) | Q(actual_return__gte=day_start)
+    ).filter(
+        actual_departure__lte=cutoff,
     ).values_list("exeat__student_id", flat=True)
     reconciled_ids = ExeatReconciliation.objects.filter(
         exeat__student_id__in=student_ids,
         outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
-        actual_return__isnull=True,
+        actual_departure__lte=day_end,
+    ).filter(
+        Q(actual_return__isnull=True) | Q(actual_return__gte=day_start)
     ).values_list("exeat__student_id", flat=True)
     approved_ids = Exeat.objects.filter(
         student_id__in=student_ids,
         status=Exeat.Status.APPROVED,
-        expected_departure__lte=day_end,
+        expected_departure__lte=cutoff,
         expected_return__gte=day_start,
     ).exclude(
-        movement__actual_return__isnull=False
+        movement__actual_return__lt=day_start
     ).exclude(
-        reconciliation__outcome=ExeatReconciliation.Outcome.RETURNED
+        reconciliation__outcome__in=(
+            ExeatReconciliation.Outcome.RETURNED,
+            ExeatReconciliation.Outcome.UNUSED,
+        )
     ).values_list("student_id", flat=True)
     return set(movement_ids).union(reconciled_ids).union(approved_ids)
 
 
-def _active_infirmary_ids_for_students(student_ids: Sequence[Any]) -> set:
+def _active_infirmary_ids_for_students(
+    student_ids: Sequence[Any],
+    target_date: Optional[date] = None,
+) -> set:
     if not student_ids:
         return set()
+    day = target_date or timezone.localdate()
+    tz = timezone.get_current_timezone()
+    day_start = timezone.make_aware(
+        timezone.datetime.combine(day, time.min),
+        tz,
+    )
+    day_end = timezone.make_aware(
+        timezone.datetime.combine(day, time.max),
+        tz,
+    )
     return set(
         SickBayVisit.objects.filter(
             student_id__in=student_ids,
-            checked_out_at__isnull=True,
+            checked_in_at__lte=day_end,
+        ).filter(
+            Q(checked_out_at__isnull=True) | Q(checked_out_at__gte=day_start)
         ).values_list("student_id", flat=True)
     )
 
@@ -1861,7 +1911,10 @@ def get_student_live_exceptions(
     """Fetch active Exeat, open Sick Bay, and Official Activity student IDs in compact queries."""
     return {
         "exeat_ids": _active_exeat_ids_for_students(student_ids, target_date=target_date),
-        "infirmary_ids": _active_infirmary_ids_for_students(student_ids),
+        "infirmary_ids": _active_infirmary_ids_for_students(
+            student_ids,
+            target_date=target_date,
+        ),
         "official_activity_ids": _active_official_activity_ids_for_students(
             student_ids, target_date=target_date
         ),
@@ -2037,10 +2090,13 @@ def record_daily_class_attendance(
 
     for st in students:
         st_key = str(st.pk)
-        if st.pk in exeat_ids:
+        is_historical_date = att_date < timezone.localdate()
+        if st.pk in exeat_ids and (not is_historical_date or st_key not in status_map):
             # Active Exeat pass cannot be overridden to Present or Absent
             chosen_status = ClassAttendanceRecord.Status.ON_EXEAT
-        elif st.pk in infirmary_ids:
+        elif st.pk in infirmary_ids and (
+            not is_historical_date or st_key not in status_map
+        ):
             # Open Sick Bay visit cannot be overridden to Present or Absent
             chosen_status = ClassAttendanceRecord.Status.INFIRMARY
         elif st.pk in activity_ids:

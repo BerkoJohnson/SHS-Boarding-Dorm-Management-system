@@ -274,12 +274,25 @@ def demo_request(request):
         context["form"] = DemoRequestForm()
         return _render(request, "website/demo_request.html", context)
 
-    if is_rate_limited(
-        "demo-request",
-        client_ip(request),
-        settings.DEMO_REQUEST_RATE_LIMIT,
-        settings.DEMO_REQUEST_RATE_WINDOW,
-    ):
+    from core.throttling import RateLimitUnavailable
+
+    try:
+        limited = is_rate_limited(
+            "demo-request",
+            client_ip(request),
+            settings.DEMO_REQUEST_RATE_LIMIT,
+            settings.DEMO_REQUEST_RATE_WINDOW,
+        )
+    except RateLimitUnavailable:
+        context["form"] = DemoRequestForm(request.POST)
+        context["rate_limit_unavailable"] = True
+        return _render(
+            request,
+            "website/demo_request.html",
+            context,
+            status=503,
+        )
+    if limited:
         context["form"] = DemoRequestForm(request.POST)
         context["rate_limited"] = True
         return _render(request, "website/demo_request.html", context, status=429)

@@ -1719,6 +1719,18 @@ class Student(BaseModel):
     def save(self, *args, **kwargs):
         with transaction.atomic():
             was_adding = self._state.adding
+            if was_adding and not self.public_token_expires_at:
+                from django.conf import settings
+
+                ttl_days = getattr(
+                    settings,
+                    "STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS",
+                    180,
+                )
+                if ttl_days and ttl_days > 0:
+                    self.public_token_expires_at = (
+                        timezone.now() + timezone.timedelta(days=ttl_days)
+                    )
             placement_fields = (
                 "house_id",
                 "dormitory_id",

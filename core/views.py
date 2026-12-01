@@ -70,6 +70,7 @@ def healthz_view(request):
     return JsonResponse({"status": "ok"})
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.debug import sensitive_post_parameters
 from django.utils.http import url_has_allowed_host_and_scheme
 from tenancy.entitlements import feature_enabled, tenant_feature_required
 from .models import (
@@ -5813,14 +5814,17 @@ def exeat_action_view(request, pk, action):
 
 @require_POST
 def logout_view(request):
-    """Terminate the user session and redirect to login with flash feedback."""
+    """Terminate the user session and clear shared-browser caches on sign-out."""
     if request.user.is_authenticated:
         username = request.user.get_full_name() or request.user.username
         logout(request)
         messages.info(
             request, f"You have been signed out successfully. Goodbye, {username}!"
         )
-    return redirect("core:login")
+    response = redirect("core:login")
+    response["Clear-Site-Data"] = '"cache", "storage"'
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 @never_cache
@@ -9393,12 +9397,31 @@ def send_staff_password_reset_view(request, user_id):
     return redirect(_configuration_return_url(request, "staff_password_reset"))
 
 
+@never_cache
+@sensitive_post_parameters("new_password", "confirm_password")
 def staff_password_reset_confirm_view(request, uidb64, token):
     """Public token-validated password reset form for staff members."""
     from django.contrib.auth import get_user_model
+    from django.contrib.auth.password_validation import validate_password
     from django.contrib.auth.tokens import default_token_generator
+    from django.core.exceptions import ValidationError as DjangoValidationError
     from django.utils.http import urlsafe_base64_decode
     from django.utils.encoding import force_str
+
+    try:
+        if is_rate_limited(
+            "staff-password-reset-confirm",
+            client_ip(request),
+            limit=10,
+            window=300,
+            fail_closed=True,
+        ):
+            return HttpResponse(
+                "Too many password reset attempts. Please try again later.",
+                status=429,
+            )
+    except RateLimitUnavailable:
+        return HttpResponse("Service temporarily unavailable.", status=503)
 
     user_model = get_user_model()
     user = None
@@ -9426,19 +9449,28 @@ def staff_password_reset_confirm_view(request, uidb64, token):
 
     errors = []
     if request.method == "POST":
-        new_password = request.POST.get("new_password", "").strip()
-        confirm_password = request.POST.get("confirm_password", "").strip()
+        new_password = request.POST.get("new_password", "")
+        confirm_password = request.POST.get("confirm_password", "")
 
-        if not new_password:
+        if not new_password.strip():
             errors.append("Please enter a new password.")
-        elif len(new_password) < 8:
-            errors.append("Password must be at least 8 characters long.")
         elif new_password != confirm_password:
             errors.append("Passwords do not match. Please re-enter them.")
+        else:
+            try:
+                validate_password(new_password, user=user)
+            except DjangoValidationError as error:
+                errors.extend(error.messages)
 
         if not errors:
             user.set_password(new_password)
             user.save()
+            from core.models import APIAccessToken
+
+            APIAccessToken.objects.filter(
+                user=user,
+                revoked_at__isnull=True,
+            ).update(revoked_at=timezone.now())
             ConfigurationAuditLog.objects.create(
                 actor=user,
                 event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
@@ -12030,13 +12062,14 @@ def pwa_manifest_view(request):
         ],
     }
     response = JsonResponse(manifest, content_type="application/manifest+json")
-    response["Cache-Control"] = "public, max-age=3600"
+    response["Cache-Control"] = "private, max-age=3600"
+    response["Vary"] = "Host"
     return response
 
 
 @require_GET
 def pwa_service_worker_view(request):
-    """Serve a lightweight Service Worker for offline static assets and print sheets."""
+    """Serve a Service Worker that caches static assets only, never PII pages."""
     from django.templatetags.static import static
 
     shell_assets = []
@@ -12053,13 +12086,9 @@ def pwa_service_worker_view(request):
             shell_assets.append(f"{settings.STATIC_URL}{asset_path}")
 
     precache_assets_json = json.dumps(shell_assets)
-    sw_script = f"""const CACHE_NAME = 'shs-boarding-pwa-v2';
+    sw_script = f"""const CACHE_NAME = 'shs-boarding-static-v3';
+const LEGACY_CACHE_PREFIXES = ['shs-boarding-pwa-'];
 const PRECACHE_ASSETS = {precache_assets_json};
-const OFFLINE_PRINT_PATHS = [
-  '/operations/roll-call/print-sheet/',
-  '/operations/gate/print-sheet/',
-  '/operations/gate/visitors/print/',
-];
 
 self.addEventListener('install', (event) => {{
   event.waitUntil(
@@ -12071,9 +12100,26 @@ self.addEventListener('install', (event) => {{
 self.addEventListener('activate', (event) => {{
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
+      Promise.all(
+        keys
+          .filter((k) =>
+            k !== CACHE_NAME ||
+            LEGACY_CACHE_PREFIXES.some((prefix) => k.startsWith(prefix))
+          )
+          .map((k) => caches.delete(k))
+      )
     ).then(() => self.clients.claim())
   );
+}});
+
+self.addEventListener('message', (event) => {{
+  if (event.data && event.data.type === 'CLEAR_USER_CACHES') {{
+    event.waitUntil(
+      caches.keys().then((keys) =>
+        Promise.all(keys.map((k) => caches.delete(k)))
+      )
+    );
+  }}
 }});
 
 self.addEventListener('fetch', (event) => {{
@@ -12096,24 +12142,9 @@ self.addEventListener('fetch', (event) => {{
     );
     return;
   }}
-
-  const isPrintableSheet = OFFLINE_PRINT_PATHS.some((path) => url.pathname.startsWith(path));
-  if (isPrintableSheet) {{
-    event.respondWith(
-      fetch(event.request)
-        .then((response) => {{
-          if (response && response.ok) {{
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }}
-          return response;
-        }})
-        .catch(() => caches.match(event.request))
-    );
-  }}
 }});
 """
     response = HttpResponse(sw_script, content_type="application/javascript; charset=utf-8")
     response["Service-Worker-Allowed"] = "/"
-    response["Cache-Control"] = "no-cache"
+    response["Cache-Control"] = "no-store"
     return response

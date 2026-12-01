@@ -256,12 +256,19 @@ def review_emergency_campaign(request, campaign_id):
     note = str(payload.get("note") or "").strip()
     from core.services.group_sms import decide_emergency_sms_review
 
-    campaign = decide_emergency_sms_review(
-        campaign_id=campaign_id,
-        actor=request.api_user,
-        outcome=outcome,
-        note=note,
-    )
+    from core.models import GroupSMSCampaign
+
+    try:
+        campaign = decide_emergency_sms_review(
+            campaign_id=campaign_id,
+            actor=request.api_user,
+            outcome=outcome,
+            note=note,
+        )
+    except GroupSMSCampaign.DoesNotExist:
+        raise NotFound("Emergency SMS campaign was not found.")
+    except ValueError as error:
+        raise Conflict(str(error), code="campaign_state_error")
     return success(request, _campaign_payload(_campaign_with_relations(campaign.pk)))
 
 
@@ -282,10 +289,17 @@ def decide_campaign(request, campaign_id):
     note = str(payload.get("decision_note") or "").strip()
     from core.services.group_sms import decide_group_sms_campaign
 
-    campaign = decide_group_sms_campaign(
-        campaign_id=campaign_id,
-        actor=request.api_user,
-        approve=payload["approve"],
-        decision_note=note,
-    )
+    from core.models import GroupSMSCampaign
+
+    try:
+        campaign = decide_group_sms_campaign(
+            campaign_id=campaign_id,
+            actor=request.api_user,
+            approve=payload["approve"],
+            decision_note=note,
+        )
+    except GroupSMSCampaign.DoesNotExist:
+        raise NotFound("Group SMS campaign was not found.")
+    except ValueError as error:
+        raise Conflict(str(error), code="campaign_state_error")
     return success(request, _campaign_payload(_campaign_with_relations(campaign.pk)))

@@ -171,7 +171,7 @@
   {% block extra_head %}{% endblock %}
 </head>
 
-<body class="h-full text-slate-800 antialiased flex overflow-hidden text-sm selection:bg-brand-500 selection:text-white"
+<body data-user-scope="{{ request.user.pk|default:'anon' }}" class="h-full text-slate-800 antialiased flex overflow-hidden text-sm selection:bg-brand-500 selection:text-white"
       hx-headers='{"X-CSRFToken": "{{ csrf_token }}"}'
       x-data="{
         sidebarCollapsed: false,

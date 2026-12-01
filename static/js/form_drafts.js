@@ -1,7 +1,16 @@
 (function () {
+  function getUserScope() {
+    const scope = (
+      document.body &&
+      document.body.dataset &&
+      document.body.dataset.userScope
+    ) || "anon";
+    return `${window.location.host}:${scope}`;
+  }
+
   function getDraftStorageKey(form) {
     const base = form.id || form.getAttribute("name") || form.action || window.location.pathname;
-    return `dirty-form-draft:${base}`;
+    return `dirty-form-draft:${getUserScope()}:${base}`;
   }
 
   function getFormSignature(form) {

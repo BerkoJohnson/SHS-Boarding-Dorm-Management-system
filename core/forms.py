@@ -2549,6 +2549,14 @@ class StaffAccountForm(forms.Form):
             ):
                 self.fields.pop(admin_only_field, None)
 
+    def clean_password(self):
+        password = self.cleaned_data.get("password") or ""
+        if password:
+            from django.contrib.auth.password_validation import validate_password
+
+            validate_password(password, user=self.editing_user)
+        return password
+
     def clean(self):
         cleaned_data = super().clean()
         role = cleaned_data.get("role")

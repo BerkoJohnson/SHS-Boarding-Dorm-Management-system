@@ -280,7 +280,8 @@ class PilotFeaturesAndFixesTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn("application/javascript", response["Content-Type"])
         self.assertEqual(response["Service-Worker-Allowed"], "/")
-        self.assertContains(response, "/operations/roll-call/print-sheet/")
+        self.assertContains(response, "url.pathname.startsWith('/static/')")
+        self.assertNotContains(response, "/operations/roll-call/print-sheet/")
 
     # 7. Backup task tenant_backup argument & error notification context
     @override_settings(TENANCY_ENABLED=True)

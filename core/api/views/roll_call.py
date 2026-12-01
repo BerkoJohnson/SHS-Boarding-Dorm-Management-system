@@ -236,7 +236,15 @@ def sessions(request):
 
     house_id = (request.GET.get("house_id") or "").strip()
     if house_id:
-        queryset = queryset.filter(house_id=house_id)
+        try:
+            house_uuid = uuid.UUID(house_id)
+        except (ValueError, AttributeError):
+            raise APIError(
+                "invalid_filter",
+                "house_id must be a valid UUID.",
+                fields={"house_id": ["Must be a valid UUID."]},
+            )
+        queryset = queryset.filter(house_id=house_uuid)
 
     queryset = apply_ordering(
         request, queryset, ORDERING_FIELDS, default="-date,-created_at"

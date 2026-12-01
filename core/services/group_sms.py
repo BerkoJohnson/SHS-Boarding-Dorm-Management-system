@@ -257,9 +257,6 @@ def decide_group_sms_campaign(*, campaign_id, actor, approve, decision_note=""):
                 "updated_at",
             )
         )
-        from core.services.whatsapp import enqueue_group_campaign_whatsapp
-
-        enqueue_group_campaign_whatsapp(campaign)
         AuditEvent.record(
             actor=actor,
             action=AuditEvent.Action.ADMIN_EDIT,
@@ -313,6 +310,9 @@ def decide_group_sms_campaign(*, campaign_id, actor, approve, decision_note=""):
                 "updated_at",
             )
         )
+        from core.services.whatsapp import enqueue_group_campaign_whatsapp
+
+        enqueue_group_campaign_whatsapp(campaign)
         AuditEvent.record(
             actor=actor,
             action=AuditEvent.Action.ADMIN_EDIT,

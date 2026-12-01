@@ -25,10 +25,10 @@ class PublicTokenExpiryTests(TestCase):
             **kwargs,
         )
 
-    def test_new_tokens_have_no_expiry_by_default(self):
+    def test_new_tokens_have_configured_expiry_by_default(self):
         student = self._student("TOK-001")
 
-        self.assertIsNone(student.public_token_expires_at)
+        self.assertIsNotNone(student.public_token_expires_at)
         self.assertFalse(student.public_token_expired)
 
     def test_expired_token_is_rejected_by_the_public_exeat_check(self):

@@ -609,6 +609,16 @@ def staff_accounts(request):
             "A starting password is required for a new staff account.",
             fields={"password": ["This field is required."]},
         )
+    try:
+        from django.contrib.auth.password_validation import validate_password
+
+        validate_password(data["password"], user=None)
+    except ValidationError as error:
+        raise APIError(
+            "validation_error",
+            "Correct the invalid password fields.",
+            fields={"password": list(error.messages)},
+        )
 
     try:
         with transaction.atomic():
@@ -724,6 +734,30 @@ def staff_account_detail(request, staff_id):
     profile = getattr(user, "profile", None)
     existing_hm = getattr(user, "housemaster", None)
     raw_password = str(payload.get("password") or "")
+    from core.models import AcademicYear, FormMasterAssignment
+
+    current_year = AcademicYear.objects.filter(is_current=True).first()
+    existing_headed = (
+        [
+            str(pk)
+            for pk in profile.headed_departments.values_list("pk", flat=True)
+        ]
+        if profile
+        else []
+    )
+    existing_fm_classes = []
+    if profile:
+        fm_qs = FormMasterAssignment.objects.filter(
+            teacher=profile,
+            is_active=True,
+        )
+        if current_year is not None:
+            fm_qs = fm_qs.filter(academic_year=current_year)
+        existing_fm_classes = [
+            str(pk)
+            for pk in fm_qs.values_list("class_group_id", flat=True)
+        ]
+    previous_role = profile.role if profile else StaffRole.UNASSIGNED
     form_payload = {
         "username": user.get_username(),
         "first_name": user.first_name,
@@ -732,6 +766,13 @@ def staff_account_detail(request, staff_id):
         "phone_number": profile.phone_number if profile else "",
         "whatsapp_opt_in": profile.whatsapp_opt_in if profile else False,
         "is_teacher": bool(profile and profile.is_teacher),
+        "department": (
+            str(profile.department_id)
+            if profile and profile.department_id
+            else ""
+        ),
+        "headed_departments": existing_headed,
+        "form_master_classes": existing_fm_classes,
         "house_id": (
             str(existing_hm.house_id)
             if existing_hm and existing_hm.house_id
@@ -747,7 +788,7 @@ def staff_account_detail(request, staff_id):
             if profile
             else []
         ),
-        "role": profile.role if profile else StaffRole.UNASSIGNED,
+        "role": previous_role,
         "password": "",
         "is_active": user.is_active,
         **payload,
@@ -756,6 +797,17 @@ def staff_account_detail(request, staff_id):
         form_payload, is_edit=True, editing_user=user
     )
     data = form.cleaned_data
+    if raw_password:
+        try:
+            from django.contrib.auth.password_validation import validate_password
+
+            validate_password(raw_password, user=user)
+        except ValidationError as error:
+            raise APIError(
+                "validation_error",
+                "Correct the invalid password fields.",
+                fields={"password": list(error.messages)},
+            )
     try:
         with transaction.atomic():
             from core.services.staff_account import sync_staff_account_lifecycle
@@ -769,6 +821,13 @@ def staff_account_detail(request, staff_id):
             if raw_password:
                 user.set_password(raw_password)
             user.save()
+            if raw_password:
+                from core.models import APIAccessToken
+
+                APIAccessToken.objects.filter(
+                    user=user,
+                    revoked_at__isnull=True,
+                ).update(revoked_at=timezone.now())
             profile, profile_created = UserProfile.objects.get_or_create(user=user)
             phone_changed = not profile_created and (
                 normalize_phone_number(profile.phone_number)
@@ -795,12 +854,29 @@ def staff_account_detail(request, staff_id):
                 role=data["role"],
                 is_teacher=bool(data.get("is_teacher", False)),
                 phone_number=data["phone_number"],
+                department=data.get("department"),
+                department_provided=("department" in payload or "department_id" in payload),
                 house=data.get("house"),
-                house_provided=("house_id" in payload),
+                house_provided=("house" in payload or "house_id" in payload),
                 dormitories=data["roll_call_dormitories"],
-                dormitories_provided=True,
+                dormitories_provided=(
+                    "roll_call_dormitories" in payload
+                    or "roll_call_dormitory_ids" in payload
+                ),
+                headed_departments=data.get("headed_departments"),
+                form_master_classes=data.get("form_master_classes"),
                 duties_submitted=(
-                    profile_created or data["role"] != profile.role
+                    bool(
+                        {
+                            "headed_departments",
+                            "headed_department_ids",
+                            "form_master_classes",
+                            "form_master_class_ids",
+                        }
+                        & set(payload)
+                    )
+                    or profile_created
+                    or data["role"] != previous_role
                 ),
                 actor=request.api_user,
             )
