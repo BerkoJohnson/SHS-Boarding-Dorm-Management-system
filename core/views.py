@@ -5895,8 +5895,16 @@ def global_search_view(request):
 
     # All authenticated users can find basic student details. House-scoped staff
     # remain restricted to their house; other operational roles see no private details.
+    student_name_query = Q()
+    exeat_student_name_query = Q()
+    conduct_student_name_query = Q()
+    for term in query.split():
+        student_name_query &= Q(full_name__icontains=term)
+        exeat_student_name_query &= Q(student__full_name__icontains=term)
+        conduct_student_name_query &= Q(student__full_name__icontains=term)
+
     student_results = Student.objects.filter(
-        Q(full_name__icontains=query)
+        student_name_query
         | Q(admission_no__icontains=query)
         | Q(index_number__icontains=query)
     ).select_related(
@@ -5932,7 +5940,7 @@ def global_search_view(request):
         exeat_results = Exeat.objects.filter(
             Q(exeat_number__icontains=query)
             | Q(destination__icontains=query)
-            | Q(student__full_name__icontains=query)
+            | exeat_student_name_query
             | Q(student__admission_no__icontains=query)
         ).select_related("student", "student__house", "movement")
         exeat_results = filter_exeats_for_user(request.user, exeat_results)
@@ -5974,7 +5982,7 @@ def global_search_view(request):
     if can_search_manage_conduct:
         conduct_results = DisciplinaryRecord.objects.filter(
             Q(offense__icontains=query)
-            | Q(student__full_name__icontains=query)
+            | conduct_student_name_query
             | Q(action_taken__icontains=query)
         ).select_related("student", "student__house")
         conduct_results = filter_queryset_by_house(

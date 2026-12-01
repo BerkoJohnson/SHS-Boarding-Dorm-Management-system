@@ -2184,6 +2184,36 @@ class GlobalSearchTests(TestCase):
         self.assertEqual(resp_adm.status_code, 200)
         self.assertIn(b'Kwame Nkrumah Mensah', resp_adm.content)
 
+    def test_search_matches_nonadjacent_student_name_tokens(self):
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.TOWN,
+            expected_departure=now,
+            expected_return=now + timezone.timedelta(hours=4),
+            destination='Cape Coast',
+            reason='Family visit',
+            status=Exeat.Status.APPROVED,
+            approved_by=self.housemaster,
+        )
+        record = DisciplinaryRecord.objects.create(
+            student=self.student,
+            academic_term=self.term,
+            offense='Late return to dormitory',
+            description='Returned after curfew',
+            severity=DisciplinaryRecord.Severity.MINOR,
+            action_taken='Warning',
+        )
+        self.client.login(username='search_user', password='password123')
+
+        response = self.client.get('/search/?q=Kwame+Mensah')
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Kwame Nkrumah Mensah')
+        self.assertContains(response, exeat.exeat_number)
+        self.assertContains(response, record.offense)
+
     def test_search_by_exeat_details(self):
         """Search finds active or past exeat passes by exeat number or destination."""
         now = timezone.now()

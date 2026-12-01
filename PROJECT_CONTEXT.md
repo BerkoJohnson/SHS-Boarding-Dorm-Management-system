@@ -13,6 +13,10 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - Student autocomplete matches each token in a multi-word name query against the full name, while retaining admission/index-number matching and existing house/boarding scope filters.
 - **Verification:** Two focused `ExeatCreateViewTests` passed with isolated `shs_scratch7_settings`; `manage.py check` passed; `npm run build` completed (Browserslist data update notice only); `npm run test:js` passed (50 tests); `git diff --check` passed.
 
+## Global Search Multi-Word Student Names (2026-12-01)
+- Global search matches all whitespace-separated query tokens against student full names, in any order, in direct student results and linked Exeat/conduct results. Admission/index queries and other result-field matching remain unchanged.
+- **Verification:** Five focused `GlobalSearchTests` passed with isolated `shs_scratch7_settings`; `manage.py check` and `git diff --check` passed. The full `GlobalSearchTests` class has one unrelated failure: its admin quick-action test expects “Django Administration” while the rendered label is “Platform Administration”.
+
 ## Admin Browser QA Follow-up — Housing Placement and Registry Filters (2026-11-30)
 - Dashboard capacity occupancy counts active boarders assigned to a matching dormitory; completed bed placement separately requires matching dormitory, room, and bed assignments. House cards expose both dorm-assigned boarders and room/bed placement gaps.
 - Student Registry filter labels include house, dormitory, and dormitory gender; room labels trim trailing commas for display. Exeat destinations remain free text; no validation rule is defined.
