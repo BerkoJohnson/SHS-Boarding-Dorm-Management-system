@@ -36,7 +36,23 @@
     {% endif %}
 
     <!-- Configuration Rules Grid -->
-    <div class="space-y-3 rounded-xl border border-slate-800 bg-[#0f172a]/50 p-4">
+    <details class="group rounded-xl border border-slate-800 bg-[#0f172a]/50 p-4" open>
+      <summary class="flex cursor-pointer list-none items-center justify-between gap-3 text-xs font-bold uppercase tracking-wider text-slate-300">
+        <span>
+          Placement Rules &amp; Form Targets
+          <span class="ml-1 normal-case tracking-normal font-normal text-slate-400">
+            ({{ selected_dorm.name|default:"All Dormitories" }} · {% if scope == "needs_room" %}Awaiting Room Only{% else %}All Unplaced{% endif %} · Mix F3:{{ form3_per_room }} · F2:{{ form2_per_room }} · F1:{{ form1_per_room }})
+          </span>
+        </span>
+        <svg class="h-4 w-4 shrink-0 text-slate-400 transition-transform group-open:rotate-180" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/>
+        </svg>
+      </summary>
+
+      <div class="mt-3 space-y-3 border-t border-slate-800/80 pt-3">
+        <p class="text-[11px] leading-relaxed text-slate-400">
+          Set the dormitory scope, bunk pairing strategy, and per-room form targets. Rule changes refresh the dry-run preview below without saving until you execute placement.
+        </p>
       <div class="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <div>
           <label for="auto-dormitory" class="mb-1.5 block text-[10px] font-semibold uppercase tracking-wider text-slate-400">
@@ -150,7 +166,8 @@
           Update Preview
         </button>
       </div>
-    </div>
+      </div>
+    </details>
 
     <!-- Dry-Run Summary KPIs -->
     <div class="grid grid-cols-2 gap-2.5 sm:grid-cols-5">

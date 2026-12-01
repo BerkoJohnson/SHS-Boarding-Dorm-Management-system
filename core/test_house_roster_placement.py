@@ -885,7 +885,10 @@ class GenderSegregatedAndAutoPlacementTests(TestCase):
         self.assertContains(preview_res, b1.full_name)
         self.assertContains(preview_res, g1.full_name)
         self.assertContains(preview_res, "Boys &rarr; Boys Dorm")
-        self.assertContains(preview_res, "<details")
+        self.assertContains(preview_res, "<details", count=2)
+        self.assertContains(preview_res, "Placement Rules &amp; Form Targets")
+        self.assertContains(preview_res, "Mix F3:1 · F2:2 · F1:5")
+        self.assertContains(preview_res, "Rule changes refresh the dry-run preview below")
         self.assertContains(preview_res, "The preview does not save any changes")
 
         exec_res = self.client.post(
