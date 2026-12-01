@@ -2649,6 +2649,25 @@ class StaffAccountForm(forms.Form):
         return cleaned_data
 
 
+class RollCallStaffAssignmentForm(forms.ModelForm):
+    roll_call_dormitories = forms.ModelMultipleChoiceField(
+        queryset=Dormitory.objects.none(),
+        required=True,
+        label="Roll-call access",
+        help_text="Choose the dormitories this existing staff member may take roll call in.",
+        widget=forms.SelectMultiple(attrs={"class": _INPUT_CLASS, "size": "5"}),
+    )
+
+    class Meta:
+        model = UserProfile
+        fields = ("roll_call_dormitories",)
+
+    def __init__(self, *args, available_dormitories=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        if available_dormitories is not None:
+            self.fields["roll_call_dormitories"].queryset = available_dormitories
+
+
 class OperationalSettingsForm(forms.ModelForm):
     class Meta:
         model = OperationalSettings

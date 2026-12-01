@@ -157,6 +157,7 @@ from .forms import (
     DormitoryRoomForm,
     ClassGroupForm,
     StaffAccountForm,
+    RollCallStaffAssignmentForm,
     DisputeCaseForm,
     DisputeDecisionForm,
     GroupSMSForm,
@@ -6461,10 +6462,6 @@ def roll_call_sessions_view(request):
         "can_view_all_houses": get_roll_call_dormitories(request.user) is None,
         "can_delete_session": can_delete_session,
         "available_roll_call_dormitories": available_dormitories,
-        "can_manage_roll_call_staff": bool(
-            profile
-            and profile.has_role(*SCHOOL_WIDE_BOARDING_ROLES)
-        ),
     }
 
     if request.htmx:
@@ -9286,102 +9283,86 @@ def _save_staff_account(request, data, user=None):
 
 
 @login_required
-@role_required(*SCHOOL_WIDE_BOARDING_ROLES)
+@role_required(
+    StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
+    StaffRole.SENIOR_HOUSEMASTER,
+    StaffRole.HOUSEMASTER,
+)
 @require_http_methods(["GET", "POST"])
-def roll_call_staff_accounts_view(request):
-        """Let senior housemasters manage only house staff roll-call assignments."""
-        profile = get_user_profile(request.user)
-        is_admin = request.user.is_superuser or (
-            profile is not None and profile.role == StaffRole.ADMIN
+def roll_call_staff_assignments_view(request):
+    """Assign roll-call dormitories to existing house staff."""
+    house_scope = get_house_scope(request.user)
+    staff_accounts = (
+        get_user_model()
+        .objects.select_related("profile", "housemaster__house")
+        .prefetch_related("profile__roll_call_dormitories__house")
+        .filter(
+            is_staff=True,
+            profile__role__in=(StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR),
+            housemaster__house__isnull=False,
         )
-        allowed_roles = (
-            StaffRole.choices
-            if is_admin
-            else (
-                (StaffRole.HOUSEMASTER, StaffRole.HOUSEMASTER.label),
-                (StaffRole.HOUSE_TUTOR, StaffRole.HOUSE_TUTOR.label),
-            )
-        )
-        staff_accounts = (
-            get_user_model()
-            .objects.select_related("profile")
-            .prefetch_related("profile__roll_call_dormitories")
-            .filter(
-                is_staff=True,
-                profile__role__in=(StaffRole.HOUSEMASTER, StaffRole.HOUSE_TUTOR),
-            )
-            .order_by("username")
-        )
-        edit_id = request.GET.get("edit")
-        editing_user = (
-            get_object_or_404(staff_accounts, pk=edit_id) if edit_id else None
-        )
+        .order_by("username")
+    )
+    if house_scope is not None:
+        staff_accounts = staff_accounts.filter(housemaster__house_id=house_scope.pk)
 
-        initial = None
-        if editing_user is not None:
-            assigned_house_id = None
-            if hasattr(editing_user, "housemaster") and editing_user.housemaster and editing_user.housemaster.house_id:
-                assigned_house_id = editing_user.housemaster.house_id
-            elif editing_user.profile.roll_call_dormitories.exists():
-                first_dorm = editing_user.profile.roll_call_dormitories.select_related("house").first()
-                if first_dorm and first_dorm.house_id:
-                    assigned_house_id = first_dorm.house_id
-            initial = {
-                "username": editing_user.username,
-                "first_name": editing_user.first_name,
-                "last_name": editing_user.last_name,
-                "email": editing_user.email,
-                "phone_number": editing_user.profile.phone_number,
-                "whatsapp_opt_in": editing_user.profile.whatsapp_opt_in,
-                "role": editing_user.profile.role,
-                "is_teacher": editing_user.profile.is_teacher,
-                "department": editing_user.profile.department_id,
-                "headed_departments": editing_user.profile.headed_departments.all(),
-                "form_master_classes": editing_user.profile.managed_classes.all(),
-                "house": assigned_house_id,
-                "roll_call_dormitories": (
-                    editing_user.profile.roll_call_dormitories.all()
+    edit_id = request.GET.get("edit")
+    editing_user = (
+        get_object_or_404(staff_accounts, pk=edit_id) if edit_id else None
+    )
+    if request.method == "POST" and editing_user is None:
+        raise Http404("Select an existing house staff account to update.")
+
+    dormitories = Dormitory.objects.select_related("house").order_by(
+        "house__name", "name"
+    )
+    if editing_user is not None:
+        dormitories = dormitories.filter(
+            house_id=editing_user.housemaster.house_id
+        )
+    elif house_scope is not None:
+        dormitories = dormitories.filter(house_id=house_scope.pk)
+
+    form = RollCallStaffAssignmentForm(
+        request.POST if request.method == "POST" else None,
+        instance=editing_user.profile if editing_user else None,
+        available_dormitories=dormitories,
+    )
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            updated_profile = form.save()
+            ConfigurationAuditLog.objects.create(
+                actor=request.user,
+                event=ConfigurationAuditLog.Event.STAFF_ROLE_CHANGED,
+                description=(
+                    "Roll-call dormitory access updated for "
+                    f"{editing_user.get_full_name() or editing_user.username}."
                 ),
-                "is_active": editing_user.is_active,
-            }
-        elif not is_admin:
-            initial = {
-                "role": StaffRole.HOUSEMASTER,
-                "is_active": True,
-            }
+                details={
+                    "user_id": str(editing_user.pk),
+                    "role": updated_profile.role,
+                    "house_id": str(editing_user.housemaster.house_id),
+                    "roll_call_dormitory_ids": [
+                        str(dormitory.pk)
+                        for dormitory in updated_profile.roll_call_dormitories.all()
+                    ],
+                    "entity": "staff",
+                },
+            )
+        messages.success(request, "Roll-call access saved.")
+        return redirect("core:roll_call_staff_assignments")
 
-        dormitory_queryset = Dormitory.objects.select_related("house").order_by(
-            "house__name", "name"
-        )
-        form = StaffAccountForm(
-            request.POST or None,
-            initial=initial,
-            is_edit=bool(editing_user),
-            editing_user=editing_user,
-            roll_call_only=not is_admin,
-        )
-        form.fields["house"].queryset = House.objects.order_by("display_order", "name")
-        form.fields["roll_call_dormitories"].queryset = dormitory_queryset
-        form.fields["role"].choices = allowed_roles
-
-        if request.method == "POST" and form.is_valid():
-            data = form.cleaned_data
-            if editing_user is None and not data.get("password"):
-                form.add_error("password", "Add a starting password for the new account.")
-            else:
-                _save_staff_account(request, data, user=editing_user)
-                messages.success(request, "Staff account saved.")
-                return redirect("core:roll_call_staff_accounts")
-
-        return render(
-            request,
-            "core/config/roll_call_staff.html",
-            {
-                "form": form,
-                "staff_accounts": staff_accounts,
-                "editing_user": editing_user,
-            },
-        )
+    return render(
+        request,
+        "core/config/roll_call_staff.html",
+        {
+            "form": form,
+            "staff_accounts": staff_accounts,
+            "editing_user": editing_user,
+            "house_scope": house_scope,
+        },
+    )
 
 
 @login_required

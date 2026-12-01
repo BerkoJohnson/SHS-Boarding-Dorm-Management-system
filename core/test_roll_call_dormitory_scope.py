@@ -14,7 +14,6 @@ from core.models import (
     RollCallEntry,
     RollCallSession,
     StaffRole,
-    UserProfile,
 )
 
 
@@ -126,54 +125,74 @@ class RollCallDormitoryScopeTests(TestCase):
             1,
         )
 
-    def test_senior_housemaster_can_assign_multiple_dormitories_to_staff(self):
-        self.client.force_login(self.senior)
-        page = self.client.get(reverse("core:roll_call_staff_accounts"))
+    def test_housemaster_can_assign_existing_staff_within_house_scope(self):
+        tutor = create_staff(
+            "existing-house-tutor",
+            role=StaffRole.HOUSE_TUTOR,
+            house=self.house,
+            first_name="Abena",
+            last_name="Owusu",
+        )
+        tutor.is_staff = True
+        tutor.save(update_fields=["is_staff"])
+
+        other_house = create_house("Other House")
+        other_dormitory = Dormitory.objects.create(
+            house=other_house,
+            name="Other Boys Block",
+            gender=Dormitory.GenderBlock.MALE,
+            capacity=50,
+        )
+        other_tutor = create_staff(
+            "other-house-tutor",
+            role=StaffRole.HOUSE_TUTOR,
+            house=other_house,
+            first_name="Kofi",
+            last_name="Other",
+        )
+        other_tutor.is_staff = True
+        other_tutor.save(update_fields=["is_staff"])
+
+        self.client.force_login(self.boys_staff)
+        assignments_url = reverse("core:roll_call_staff_assignments")
+        page = self.client.get(assignments_url, {"edit": tutor.pk})
         self.assertEqual(page.status_code, 200)
-        self.assertContains(page, "Roll Call Staff")
-        self.assertNotContains(page, "School Years")
+        self.assertContains(page, "People")
+        self.assertContains(page, "Abena Owusu")
+        self.assertNotContains(page, "Kofi Other")
+        self.assertNotContains(page, "Create staff account")
+        self.assertNotContains(page, "Password")
+
+        create_attempt = self.client.post(
+            assignments_url,
+            {
+                "username": "roll-call-only-account",
+                "first_name": "New",
+                "last_name": "Account",
+                "password": "temporary-test-password",
+            },
+        )
+        self.assertEqual(create_attempt.status_code, 404)
+
+        denied_edit = self.client.get(
+            assignments_url, {"edit": other_tutor.pk}
+        )
+        self.assertEqual(denied_edit.status_code, 404)
+
+        invalid_assignment = self.client.post(
+            f"{assignments_url}?edit={tutor.pk}",
+            {"roll_call_dormitories": [str(other_dormitory.pk)]},
+        )
+        self.assertEqual(invalid_assignment.status_code, 200)
+        self.assertContains(invalid_assignment, "Select a valid choice")
 
         response = self.client.post(
-            reverse("core:roll_call_staff_accounts"),
-            {
-                "username": "multi-dorm-tutor",
-                "first_name": "Abena",
-                "last_name": "Owusu",
-                "email": "",
-                "phone_number": "",
-                "role": StaffRole.HOUSE_TUTOR,
-                "roll_call_dormitories": [
-                    str(self.boy_one.dormitory_id),
-                    str(self.second_boys_block.pk),
-                ],
-                "password": "temporary-test-password",
-                "is_active": "on",
-            },
+            f"{assignments_url}?edit={tutor.pk}",
+            {"roll_call_dormitories": [str(self.second_boys_block.pk)]},
         )
-        self.assertRedirects(response, reverse("core:roll_call_staff_accounts"))
-        profile = UserProfile.objects.get(user__username="multi-dorm-tutor")
-        self.assertEqual(profile.role, StaffRole.HOUSE_TUTOR)
+        self.assertRedirects(response, assignments_url)
+        tutor.profile.refresh_from_db()
         self.assertSetEqual(
-            set(profile.roll_call_dormitories.values_list("pk", flat=True)),
-            {self.boy_one.dormitory_id, self.second_boys_block.pk},
-        )
-
-        escalation = self.client.post(
-            reverse("core:roll_call_staff_accounts"),
-            {
-                "username": "escalated-admin",
-                "first_name": "Test",
-                "last_name": "Admin",
-                "email": "",
-                "phone_number": "",
-                "role": StaffRole.ADMIN,
-                "password": "temporary-test-password",
-                "is_active": "on",
-            },
-        )
-        self.assertEqual(escalation.status_code, 200)
-        from django.contrib.auth import get_user_model
-
-        self.assertFalse(
-            get_user_model().objects.filter(username="escalated-admin").exists()
+            set(tutor.profile.roll_call_dormitories.values_list("pk", flat=True)),
+            {self.second_boys_block.pk},
         )

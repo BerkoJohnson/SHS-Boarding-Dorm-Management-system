@@ -185,6 +185,7 @@ class DomesticAndSeniorHousemasterSeparationTests(TestCase):
         self.assertContains(shm_resp, "Dormitory &amp; House Operations")
         self.assertContains(shm_resp, "Roll Call Muster")
         self.assertNotContains(shm_resp, "Register Student")
+        self.assertNotContains(shm_resp, "Dormitory Staff Accounts")
         self.assertEqual(shm_resp.context["today_roll_calls_completed"], 1)
 
     def test_student_registry_add_blocked_update_allowed_for_domestic_head_and_shm(self):
@@ -334,7 +335,7 @@ class DomesticAndSeniorHousemasterSeparationTests(TestCase):
         for route_name in (
             "core:roll_call_sessions",
             "core:roll_call_corrections",
-            "core:roll_call_staff_accounts",
+            "core:roll_call_staff_assignments",
             "core:late_return_incidents",
             "core:dispute_cases",
             "core:house_student_roster",
@@ -346,6 +347,21 @@ class DomesticAndSeniorHousemasterSeparationTests(TestCase):
                     200,
                     msg=f"{user.username} should access {route_name}",
                 )
+
+        self.client.force_login(self.housemaster_user)
+        assignments_page = self.client.get(
+            reverse("core:roll_call_staff_assignments")
+        )
+        self.assertEqual(assignments_page.status_code, 200)
+
+        self.client.force_login(self.admin_user)
+        configuration_page = self.client.get(reverse("core:configuration"))
+        self.assertContains(
+            configuration_page, reverse("core:roll_call_staff_assignments")
+        )
+        self.assertContains(configuration_page, "Roll-call access")
+        roll_call_page = self.client.get(reverse("core:roll_call_sessions"))
+        self.assertNotContains(roll_call_page, "Staff Accounts")
 
     def test_four_tier_report_matrix_and_student_scope_locking(self):
         # Domestic Head gets welfare & governance reports, denied staff hygiene & SMS
@@ -701,17 +717,8 @@ class DomesticAndSeniorHousemasterSeparationTests(TestCase):
 
         self.client.force_login(self.domestic_head_user)
         rc_post = self.client.post(
-            f"{reverse('core:roll_call_staff_accounts')}?edit={self.housemaster_user.pk}",
-            data={
-                "username": self.housemaster_user.username,
-                "first_name": "Updated",
-                "last_name": "Master",
-                "email": "hm@example.com",
-                "phone_number": "+233240000001",
-                "role": StaffRole.HOUSEMASTER,
-                "house": str(self.house.pk),
-                "roll_call_dormitories": [str(self.dorm.pk)],
-            },
+            f"{reverse('core:roll_call_staff_assignments')}?edit={self.housemaster_user.pk}",
+            data={"roll_call_dormitories": [str(self.dorm.pk)]},
         )
         self.assertEqual(rc_post.status_code, 302)
         self.housemaster_user.profile.refresh_from_db()

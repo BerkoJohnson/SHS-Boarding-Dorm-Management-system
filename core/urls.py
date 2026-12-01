@@ -389,9 +389,9 @@ urlpatterns = [
     path("reports/config-audit/", views.config_audit_view, name="config_audit"),
     path("configuration/", views.configuration_hub_view, name="configuration"),
     path(
-        "configuration/roll-call-staff/",
-        views.roll_call_staff_accounts_view,
-        name="roll_call_staff_accounts",
+        "configuration/people/roll-call-access/",
+        views.roll_call_staff_assignments_view,
+        name="roll_call_staff_assignments",
     ),
     path(
         "configuration/staff/<int:user_id>/send-password-reset/",

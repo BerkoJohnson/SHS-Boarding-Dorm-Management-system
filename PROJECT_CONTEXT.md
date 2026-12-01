@@ -13,6 +13,11 @@ Do not use this as a second task plan or copy unrelated task details into it.
 - Student autocomplete matches each token in a multi-word name query against the full name, while retaining admission/index-number matching and existing house/boarding scope filters.
 - **Verification:** Two focused `ExeatCreateViewTests` passed with isolated `shs_scratch7_settings`; `manage.py check` passed; `npm run build` completed (Browserslist data update notice only); `npm run test:js` passed (50 tests); `git diff --check` passed.
 
+## Roll-call Staff Assignment under People (2026-12-01)
+- Create and edit staff accounts through Configuration → People; its general staff form already owns role and roll-call dormitory settings. The separate `/configuration/people/roll-call-access/` page only assigns dormitories to existing Housemaster/House Tutor accounts and cannot create accounts or change credentials/roles.
+- Housemasters can assign accounts and dormitories only within their assigned house. Admin, Domestic Head, and Senior Housemaster can assign school-wide. Links are in the People panel/sidebar, not the Roll Call Sessions page or Senior Housemaster dashboard.
+- **Verification:** `core.test_roll_call_dormitory_scope` and `core.test_domestic_and_senior_housemaster_separation` passed (9 tests) with isolated `shs_scratch7_settings`; `manage.py check` passed; `npm run build` completed (Browserslist data update notice only); `npm run test:js` passed (50 tests); `git diff --check` passed.
+
 ## Global Search Multi-Word Student Names (2026-12-01)
 - Global search matches all whitespace-separated query tokens against student full names, in any order, in direct student results and linked Exeat/conduct results. Admission/index queries and other result-field matching remain unchanged.
 - **Verification:** Five focused `GlobalSearchTests` passed with isolated `shs_scratch7_settings`; `manage.py check` and `git diff --check` passed. The full `GlobalSearchTests` class has one unrelated failure: its admin quick-action test expects “Django Administration” while the rendered label is “Platform Administration”.
