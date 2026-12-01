@@ -232,7 +232,7 @@
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <div class="text-slate-400 font-bold uppercase tracking-wider text-[10px]">Leave Type</div>
+              <div class="text-slate-400 font-bold uppercase tracking-wider text-[10px]">Leave Category</div>
               <div class="mt-0.5 font-bold text-slate-800 dark:text-slate-100 inline-flex items-center gap-1.5">
                 {% if exeat.exeat_type == 'Medical' %}
                 <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
@@ -243,7 +243,7 @@
                 {% else %}
                 <span class="w-1.5 h-1.5 rounded-full bg-sky-500"></span>
                 {% endif %}
-                {{ exeat.get_exeat_type_display }}
+                {{ exeat.category.name|default:exeat.get_exeat_type_display }}
               </div>
             </div>
             <div>

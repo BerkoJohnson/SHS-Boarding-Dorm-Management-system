@@ -6,7 +6,12 @@ commands. Before exploring a related task, check this file and `git status`; rer
 only where the code changed, an anchor is stale, or the task needs new evidence.
 Do not use this as a second task plan or copy unrelated task details into it.
 
-**Last updated:** 2026-11-30
+**Last updated:** 2026-12-01
+
+## Live Exeat QA Follow-up — Category Labels and Student Search (2026-12-01)
+- Exeat register, approval cards, and detail pages display the configured category name, falling back to the legacy exeat type only when no category is assigned. Register and approval querysets eager-load categories.
+- Student autocomplete matches each token in a multi-word name query against the full name, while retaining admission/index-number matching and existing house/boarding scope filters.
+- **Verification:** Two focused `ExeatCreateViewTests` passed with isolated `shs_scratch7_settings`; `manage.py check` passed; `npm run build` completed (Browserslist data update notice only); `npm run test:js` passed (50 tests); `git diff --check` passed.
 
 ## Admin Browser QA Follow-up — Housing Placement and Registry Filters (2026-11-30)
 - Dashboard capacity occupancy counts active boarders assigned to a matching dormitory; completed bed placement separately requires matching dormitory, room, and bed assignments. House cards expose both dorm-assigned boarders and room/bed placement gaps.

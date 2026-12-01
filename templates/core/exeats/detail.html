@@ -410,8 +410,8 @@
                     <dd class="mt-0.5 font-semibold text-slate-900">{{ exeat.destination }}</dd>
                 </div>
                 <div class="rounded-lg border border-slate-200 px-3 py-2">
-                    <dt class="text-[10px] font-semibold uppercase text-slate-500">Leave type</dt>
-                    <dd class="mt-0.5 font-semibold text-slate-900">{{ exeat.get_exeat_type_display }}</dd>
+                    <dt class="text-[10px] font-semibold uppercase text-slate-500">Leave category</dt>
+                    <dd class="mt-0.5 font-semibold text-slate-900">{{ exeat.category.name|default:exeat.get_exeat_type_display }}</dd>
                 </div>
                 <div class="sm:col-span-2">
                     <dt class="text-[10px] font-semibold uppercase text-slate-500">Reason</dt>

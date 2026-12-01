@@ -1,3 +1,4 @@
+import re
 from unittest.mock import patch
 
 from django.test import TestCase, override_settings
@@ -12,6 +13,7 @@ from core.models import (
     DormitoryRoom,
     DormitoryCapacityException,
     Exeat,
+    ExeatCategory,
     ExeatMovement,
     ExeatReconciliation,
     DisciplinaryRecord,
@@ -542,6 +544,25 @@ class ExeatCreateViewTests(TestCase):
         self.assertIn(b'Kofi Badu', response.content)
         self.assertIn(b'Boarder', response.content)
 
+    def test_student_search_matches_nonadjacent_name_tokens(self):
+        Student.objects.create(
+            admission_no='SHS-2026-003',
+            index_number='10293849',
+            full_name='Franklin Boateng Berko',
+            gender=Student.Gender.MALE,
+            programme=self.programme,
+            house=self.house,
+            dormitory=self.dormitory,
+            residency=Student.ResidencyStatus.BOARDING,
+        )
+
+        response = self.client.get(
+            '/exeats/search-students/', {'q': 'Franklin Berko'}
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'Franklin Boateng Berko')
+
     def test_student_search_excludes_day_students(self):
         response = self.client.get('/exeats/search-students/?q=SHS-2026')
 
@@ -663,6 +684,54 @@ class ExeatCreateViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'Academic policy')
         self.assertContains(response, 'Medical confirmation')
+
+    def test_exeat_category_is_displayed_in_register_approvals_and_detail(self):
+        profile = get_user_profile(self.user)
+        profile.role = StaffRole.HOUSEMASTER
+        profile.save(update_fields=['role'])
+        category = ExeatCategory.objects.create(
+            code='other-authorized',
+            name='Other Authorized',
+        )
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.boarder,
+            exeat_type=Exeat.ExeatType.MEDICAL,
+            category=category,
+            expected_departure=now + timezone.timedelta(hours=1),
+            expected_return=now + timezone.timedelta(hours=3),
+            destination='QA test destination',
+            reason='QA-only test request.',
+            status=Exeat.Status.PENDING,
+        )
+
+        register_response = self.client.get('/exeats/')
+        approvals_response = self.client.get('/exeats/pending-approvals/')
+        detail_response = self.client.get(f'/exeats/{exeat.pk}/')
+
+        self.assertEqual(register_response.status_code, 200)
+        register_html = register_response.content.decode()
+        self.assertRegex(
+            register_html,
+            rf"(?s)<tr[^>]*>.*?{re.escape(exeat.exeat_number)}.*?"
+            r"<td[^>]*>\s*Other Authorized\s*</td>.*?</tr>",
+        )
+        self.assertEqual(approvals_response.status_code, 200)
+        approvals_html = approvals_response.content.decode()
+        pass_number_index = approvals_html.index(exeat.exeat_number)
+        card_start = approvals_html.rfind('<div x-data=', 0, pass_number_index)
+        next_card_start = approvals_html.find('<div x-data=', pass_number_index)
+        approval_card = approvals_html[
+            card_start:next_card_start if next_card_start != -1 else None
+        ]
+        self.assertIn('Leave Category', approval_card)
+        self.assertIn('Other Authorized', approval_card)
+        self.assertNotIn('Medical Exeat', approval_card)
+        self.assertEqual(detail_response.status_code, 200)
+        self.assertRegex(
+            detail_response.content.decode(),
+            r"(?s)Leave category</dt>\s*<dd[^>]*>\s*Other Authorized\s*</dd>",
+        )
 
     def test_rejected_exeat_detail_renders_rejection_reason(self):
         now = timezone.now()

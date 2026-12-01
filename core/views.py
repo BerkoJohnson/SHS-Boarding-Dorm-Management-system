@@ -1168,6 +1168,7 @@ def exeat_list_view(request):
             "student__dormitory",
             "student__class_group",
             "academic_term",
+            "category",
             "movement",
             "reconciliation",
             "approved_by",
@@ -1207,6 +1208,7 @@ def exeat_list_view(request):
                 "student__house",
                 "student__dormitory",
                 "student__class_group",
+                "category",
                 "academic_term",
                 "movement",
                 "reconciliation",
@@ -1501,6 +1503,7 @@ def exeat_approvals_hub_view(request):
         "student__guardian",
         "student__secondary_guardian",
         "academic_term",
+        "category",
         "created_by",
     )
     if house_scope is not None:
@@ -4914,6 +4917,10 @@ def student_search_view(request):
 
     students = []
     if len(query) >= 2:
+        name_query = Q()
+        for term in query.split():
+            name_query &= Q(full_name__icontains=term)
+
         students_qs = (
             Student.objects.exclude(status=Student.EnrollmentStatus.COMPLETED)
             .select_related(
@@ -4927,7 +4934,7 @@ def student_search_view(request):
             )
             .prefetch_related("house__housemasters")
             .filter(
-                Q(full_name__icontains=query)
+                name_query
                 | Q(admission_no__icontains=query)
                 | Q(index_number__icontains=query)
             )

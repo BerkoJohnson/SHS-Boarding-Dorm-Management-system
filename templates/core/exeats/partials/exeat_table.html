@@ -17,7 +17,7 @@
 
                 <th scope="col" class="whitespace-nowrap px-4 py-3 font-semibold">Pass</th>
                 <th scope="col" class="whitespace-nowrap px-4 py-3 font-semibold">Student</th>
-                <th scope="col" class="whitespace-nowrap px-4 py-3 font-semibold">Type</th>
+                <th scope="col" class="whitespace-nowrap px-4 py-3 font-semibold">Category</th>
                 <th scope="col" class="whitespace-nowrap px-4 py-3 font-semibold">Departure</th>
                 <th scope="col" class="whitespace-nowrap px-4 py-3 font-semibold">Return</th>
                 <th scope="col" class="whitespace-nowrap px-4 py-3 font-semibold">State</th>
@@ -64,7 +64,7 @@
 
 
                 <td class="whitespace-nowrap px-4 py-3 text-sm text-slate-700 dark:text-slate-200">
-                    {{ exeat.get_exeat_type_display }}
+                    {{ exeat.category.name|default:exeat.get_exeat_type_display }}
                 </td>
 
 
