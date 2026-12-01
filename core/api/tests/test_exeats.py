@@ -23,11 +23,13 @@ from core.models import (
     ExeatReconciliation,
     ExeatReview,
     Guardian,
+    RollCallEntry,
     SMSConfiguration,
     StaffRole,
     WhatsAppConfiguration,
     WhatsAppDelivery,
 )
+from core.services.roll_call import create_roll_call_session
 
 
 class ExeatLifecycleTests(TestCase):
@@ -755,3 +757,31 @@ class GateMovementApiTests(TestCase):
         )
         self.assertEqual(replay.status_code, 200)
         self.assertEqual(replay["Idempotent-Replayed"], "true")
+
+    @override_settings(EXEAT_ALLOWED_START_HOUR=0, EXEAT_ALLOWED_END_HOUR=24)
+    def test_api_gate_depart_and_return_reconcile_open_roll_call(self):
+        session = create_roll_call_session(
+            house=self.house,
+            dormitory=self.student.dormitory,
+            conducted_by=self.hm.housemaster,
+            created_by=self.hm,
+        )
+        entry = session.entries.get(student=self.student)
+        self.assertEqual(entry.status, RollCallEntry.Status.UNMARKED)
+
+        depart = self._post(
+            "gate", "/api/v1/gate/depart/", {"exeat_id": str(self.exeat.pk)}
+        )
+        self.assertEqual(depart.status_code, 200, depart.content)
+        self.assertEqual(depart.json()["data"]["roll_call_reconciled"], 1)
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, RollCallEntry.Status.ON_EXEAT)
+        self.assertEqual(entry.status_source, RollCallEntry.StatusSource.GATE)
+
+        returned = self._post(
+            "gate", "/api/v1/gate/return/", {"exeat_id": str(self.exeat.pk)}
+        )
+        self.assertEqual(returned.status_code, 200, returned.content)
+        entry.refresh_from_db()
+        self.assertEqual(entry.status, RollCallEntry.Status.UNMARKED)
+        self.assertEqual(entry.status_source, RollCallEntry.StatusSource.STAFF)

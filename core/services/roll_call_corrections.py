@@ -73,6 +73,13 @@ def _notify_approvers(correction):
     )
 
 
+def _sync_expired_session(session):
+    """Persist EXPIRED status if an IN_PROGRESS session has passed its timeout."""
+    if session.status == RollCallSession.Status.IN_PROGRESS and session.is_expired:
+        session.status = RollCallSession.Status.EXPIRED
+        session.save(update_fields=["status", "updated_at"])
+
+
 @transaction.atomic
 def request_roll_call_correction(
     entry,
@@ -105,6 +112,7 @@ def request_roll_call_correction(
     session = RollCallSession.objects.select_for_update().get(
         pk=locked_entry.session_id
     )
+    _sync_expired_session(session)
     if session.status not in (
         RollCallSession.Status.COMPLETED,
         RollCallSession.Status.EXPIRED,
@@ -217,6 +225,7 @@ def review_roll_call_correction(correction, *, reviewer, approve, review_note=""
     session = RollCallSession.objects.select_for_update().get(
         pk=locked.entry.session_id
     )
+    _sync_expired_session(session)
     if session.status not in (
         RollCallSession.Status.COMPLETED,
         RollCallSession.Status.EXPIRED,

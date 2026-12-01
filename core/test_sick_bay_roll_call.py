@@ -217,3 +217,51 @@ class SickBayRollCallTests(TestCase):
         self.assertContains(duplicate, "data-modal-auto-open")
         self.assertEqual(duplicate.context["selected_student"], self.student)
         self.assertContains(duplicate, "This student already has an open sick-bay visit.")
+
+    def test_sick_bay_checkout_resets_auto_infirmary_but_preserves_staff_mark(self):
+        session = self.start_roll_call()
+        self.client.force_login(self.medical)
+        self.client.post(
+            reverse("core:sick_bay_visits"),
+            {"student": str(self.student.pk), "notes": "Fever"},
+        )
+        visit = SickBayVisit.objects.get(student=self.student)
+        auto_entry = session.entries.get(student=self.student)
+        self.assertEqual(auto_entry.status, RollCallEntry.Status.INFIRMARY)
+        self.assertEqual(auto_entry.status_source, RollCallEntry.StatusSource.SICK_BAY)
+
+        manual_entry = session.entries.get(student=self.other_student)
+        update_entry_status(
+            manual_entry,
+            RollCallEntry.Status.INFIRMARY,
+            remarks="Housemaster confirmed infirmary",
+            updated_by=self.housemaster,
+        )
+        SickBayVisit.objects.create(
+            student=self.other_student,
+            checked_in_by=self.medical,
+        )
+        other_visit = SickBayVisit.objects.get(student=self.other_student)
+
+        self.client.post(reverse("core:sick_bay_visit_checkout", args=[visit.pk]))
+        self.client.post(reverse("core:sick_bay_visit_checkout", args=[other_visit.pk]))
+
+        auto_entry.refresh_from_db()
+        manual_entry.refresh_from_db()
+        self.assertEqual(auto_entry.status, RollCallEntry.Status.UNMARKED)
+        self.assertEqual(auto_entry.status_source, RollCallEntry.StatusSource.STAFF)
+        self.assertEqual(manual_entry.status, RollCallEntry.Status.INFIRMARY)
+        self.assertEqual(manual_entry.status_source, RollCallEntry.StatusSource.STAFF)
+
+    def test_expired_unswept_roll_call_is_skipped_by_sick_bay_reconciliation(self):
+        session = self.start_roll_call()
+        RollCallSession.objects.filter(pk=session.pk).update(
+            created_at=timezone.now() - timedelta(hours=2)
+        )
+        self.client.force_login(self.medical)
+        self.client.post(
+            reverse("core:sick_bay_visits"),
+            {"student": str(self.student.pk), "notes": "Resting"},
+        )
+        entry = session.entries.get(student=self.student)
+        self.assertEqual(entry.status, RollCallEntry.Status.UNMARKED)

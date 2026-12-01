@@ -39,7 +39,7 @@
 
   <!-- Interactive Attendance Marking Actions -->
   <div class="col-span-12 {% if entry.status != 'Absent' %}sm:col-span-5{% endif %} min-w-0 w-full">
-    {% if entry.session.status == 'In Progress' %}
+    {% if entry.session.status == 'In Progress' and not entry.session.is_expired %}
       <form method="post"
             action="{% url 'core:roll_call_update_entry' entry.id %}"
             hx-post="{% url 'core:roll_call_update_entry' entry.id %}"
@@ -126,7 +126,7 @@
           Locked
         </span>
 
-        {% if entry.session.status == 'Completed' or entry.session.status == 'Expired' %}
+        {% if entry.session.status == 'Completed' or entry.session.status == 'Expired' or entry.session.is_expired %}
         <a href="{% url 'core:roll_call_correction_request' entry.pk %}"
            class="rounded border border-slate-300 bg-white px-2 py-1 text-[10px] font-semibold text-slate-700 hover:bg-slate-100">
           Request correction

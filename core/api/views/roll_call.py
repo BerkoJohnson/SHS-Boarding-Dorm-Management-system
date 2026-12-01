@@ -46,6 +46,7 @@ from core.services.roll_call import (
     validate_roll_call_start_time,
     mark_all_present,
     resolve_absence_follow_up,
+    resolve_roll_call_conductor,
     update_entry_status,
     void_roll_call_session,
 )
@@ -306,10 +307,7 @@ def _start_session(request):
     notes = str(payload.get("notes") or "").strip()
     house = dormitory.house
 
-    conducted_by = None
-    housemaster = getattr(user, "housemaster", None)
-    if housemaster is not None and housemaster.house_id == house.pk:
-        conducted_by = housemaster
+    conducted_by = resolve_roll_call_conductor(user, house)
 
     try:
         validate_roll_call_start_time(session_type)

@@ -528,3 +528,8 @@ class RollCallApiTests(TestCase):
         self.assertEqual(len(data["entries"]), 2)
         self.assertIn("gate_conflict", data["entries"][0])
         self.assertEqual(data["counts"]["total_students"], 2)
+
+    def test_senior_housemaster_sets_conducted_by_on_api_start(self):
+        session = self._start("senior")
+        created = RollCallSession.objects.get(pk=session["id"])
+        self.assertEqual(created.conducted_by, self.senior.housemaster)

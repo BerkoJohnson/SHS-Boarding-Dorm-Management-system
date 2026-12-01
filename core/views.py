@@ -226,8 +226,10 @@ from .services.roll_call import (
     complete_roll_call_session,
     mark_all_present,
     resolve_absence_follow_up,
+    resolve_roll_call_conductor,
     void_roll_call_session,
     reconcile_sick_bay_visit_with_roll_calls,
+    reconcile_sick_bay_checkout_with_roll_calls,
 )
 from .services.guardian_decisions import (
     GUARDIAN_REJECTION_WARNING,
@@ -5620,7 +5622,7 @@ def exeat_action_view(request, pk, action):
                     messages.error(request, gate_night_window_message())
                 else:
                     try:
-                        _, recorded, _ = record_gate_departure(
+                        _, recorded, reconciled_count = record_gate_departure(
                             exeat,
                             actor=request.user,
                             recorded_by=user_name,
@@ -5633,10 +5635,15 @@ def exeat_action_view(request, pk, action):
                             enqueue_exeat_event_sms(
                                 exeat, SMSDelivery.EventType.DEPARTURE
                             )
-                            messages.success(
-                                request,
-                                f"Gate departure recorded for {exeat.student.full_name}.",
+                            message = (
+                                f"Gate departure recorded for {exeat.student.full_name}."
                             )
+                            if reconciled_count:
+                                message += (
+                                    f" {reconciled_count} unmarked roll-call entry/entries "
+                                    "were automatically marked On Exeat."
+                                )
+                            messages.success(request, message)
                         else:
                             messages.error(
                                 request,
@@ -6546,6 +6553,7 @@ def sick_bay_visit_checkout_view(request, visit_pk):
         visit.save(
             update_fields=["checked_out_at", "checked_out_by", "updated_at"]
         )
+        reconcile_sick_bay_checkout_with_roll_calls(visit)
 
     messages.success(
         request,
@@ -7002,9 +7010,7 @@ def roll_call_create_session_view(request):
         house = dormitory.house
 
         # Determine conducting staff
-        conducted_by = None
-        if hasattr(request.user, "housemaster") and request.user.housemaster:
-            conducted_by = request.user.housemaster
+        conducted_by = resolve_roll_call_conductor(request.user, house)
 
         try:
             session = create_roll_call_session(
@@ -10764,9 +10770,13 @@ def roll_call_correction_request_view(request, entry_pk):
         ),
         pk=entry_pk,
     )
-    if entry.session.status not in (
-        RollCallSession.Status.COMPLETED,
-        RollCallSession.Status.EXPIRED,
+    if (
+        entry.session.status
+        not in (
+            RollCallSession.Status.COMPLETED,
+            RollCallSession.Status.EXPIRED,
+        )
+        and not entry.session.is_expired
     ):
         messages.error(
             request,

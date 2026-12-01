@@ -134,7 +134,7 @@ def record_gate_departure(
     actor,
     recorded_by,
     at=None,
-    reconcile_roll_calls=False,
+    reconcile_roll_calls=True,
 ):
     """Record one departure without allowing a concurrent request to replace it."""
     at = at or timezone.now()
@@ -212,6 +212,13 @@ def reconcile_exeat(
     from core.services.sms import enqueue_exeat_event_sms
 
     if outcome == ExeatReconciliation.Outcome.STUDENT_OUT:
+        from core.services.roll_call import reconcile_gate_departure_with_roll_calls
+
+        reconcile_gate_departure_with_roll_calls(
+            locked_exeat,
+            departed_at=reconciliation.actual_departure or timezone.now(),
+            source_label="Exeat reconciliation (Student Out)",
+        )
         open_late_return_incident(
             locked_exeat, detected_at=timezone.now(), source="reconciliation"
         )
@@ -260,6 +267,9 @@ def record_gate_return(exeat, *, actor, recorded_by, at=None):
         reconciliation.outcome = ExeatReconciliation.Outcome.RETURNED
         reconciliation.return_recorded_by = actor
         reconciliation.save()
+        from core.services.roll_call import reconcile_exeat_return_with_roll_calls
+
+        reconcile_exeat_return_with_roll_calls(locked_exeat, returned_at=at)
         return reconciliation, True
 
     movement = (
@@ -276,4 +286,7 @@ def record_gate_return(exeat, *, actor, recorded_by, at=None):
     movement.return_recorded_by = recorded_by
     movement.return_recorded_by_user = actor
     movement.save()
+    from core.services.roll_call import reconcile_exeat_return_with_roll_calls
+
+    reconcile_exeat_return_with_roll_calls(locked_exeat, returned_at=at)
     return movement, True

@@ -136,15 +136,15 @@
                   class="rounded px-1.5 py-0.5 text-[9px] font-semibold bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300">
                   {{ session.dormitory.name|default:"Legacy session" }}
                 </span>
-                {% if session.status == 'In Progress' %}
-                <span
-                  class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                  Active
-                </span>
-                {% elif session.status == 'Expired' %}
+                {% if session.status == 'Expired' or session.is_expired %}
                 <span
                   class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
                   Expired
+                </span>
+                {% elif session.status == 'In Progress' %}
+                <span
+                  class="px-1.5 py-0.5 text-[9px] font-bold rounded bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
+                  Active
                 </span>
                 {% else %}
                 <span
@@ -249,7 +249,8 @@
               <div class="p-3.5 bg-[#0f172a]/50 rounded-xl border border-slate-800 text-slate-300 text-xs">
                 Students start as <strong class="text-white">Unmarked</strong> and must be verified before finalizing.
                 Students currently out on active gate exeats will automatically be marked as <strong
-                  class="text-sky-300">On Exeat</strong>.
+                  class="text-sky-300">On Exeat</strong>, and students with open sick-bay visits will automatically be
+                marked as <strong class="text-sky-300">Infirmary</strong>.
               </div>
             </div>
           </div>

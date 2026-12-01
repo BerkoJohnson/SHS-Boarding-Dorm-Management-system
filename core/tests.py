@@ -3454,7 +3454,7 @@ class RollCallAndGateTests(TestCase):
             follow=True
         )
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'Mark Unmarked Present')
+        self.assertContains(resp, 'Mark Eligible Present')
 
         entry1.refresh_from_db()
         entry2.refresh_from_db()
@@ -3654,6 +3654,137 @@ class RollCallAndGateTests(TestCase):
         self.client.post(f'/operations/gate/{exeats[1].id}/return/', follow=True)
         unmarked_entry.refresh_from_db()
         self.assertEqual(unmarked_entry.status, RollCallEntry.Status.ON_EXEAT)
+
+    def test_resolve_absence_follow_up_blocks_present_while_out_on_exeat_or_sick_bay(self):
+        session = create_roll_call_session(
+            house=self.house,
+            conducted_by=self.hm,
+            dormitory=self.dorm,
+        )
+        entry = session.entries.get(student=self.boarder1)
+        update_entry_status(
+            entry,
+            RollCallEntry.Status.ABSENT,
+            updated_by=self.user_hm,
+        )
+        follow_up = entry.absence_follow_ups.get()
+
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.boarder1,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.TOWN,
+            expected_departure=now - timezone.timedelta(minutes=5),
+            expected_return=now + timezone.timedelta(hours=2),
+            destination='Town',
+            reason='Authorized visit',
+            status=Exeat.Status.APPROVED,
+            approved_by=self.hm,
+        )
+        ExeatMovement.objects.create(
+            exeat=exeat,
+            actual_departure=now - timezone.timedelta(minutes=1),
+        )
+
+        with self.assertRaisesMessage(ValueError, 'unreturned gate exeat'):
+            resolve_absence_follow_up(
+                follow_up,
+                RollCallAbsenceFollowUp.Status.CORRECTED,
+                self.user_hm,
+                'Trying to mark present while still out.',
+                RollCallEntry.Status.PRESENT,
+            )
+
+    def test_expired_unswept_session_renders_locked_and_allows_correction_request(self):
+        session = create_roll_call_session(
+            house=self.house,
+            conducted_by=self.hm,
+            dormitory=self.dorm,
+        )
+        entry = session.entries.get(student=self.boarder1)
+        update_entry_status(
+            entry,
+            RollCallEntry.Status.ABSENT,
+            updated_by=self.user_hm,
+        )
+        RollCallSession.objects.filter(pk=session.pk).update(
+            created_at=timezone.now() - timezone.timedelta(hours=2)
+        )
+
+        self.client.force_login(self.user_hm)
+        page = self.client.get(f'/operations/roll-call/?session_id={session.pk}')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Expired')
+        self.assertContains(page, 'Request correction')
+        self.assertNotContains(page, 'aria-label="Mark Present"')
+
+        correction_page = self.client.get(
+            f'/operations/roll-call/entry/{entry.pk}/correction/'
+        )
+        self.assertEqual(correction_page.status_code, 200)
+
+        submitted = self.client.post(
+            f'/operations/roll-call/entry/{entry.pk}/correction/',
+            {
+                'requested_status': RollCallEntry.Status.ON_EXEAT,
+                'requested_remarks': 'Approved exeat verified',
+                'reason': 'Student departed before muster.',
+                'evidence': 'Gate register #102',
+            },
+        )
+        self.assertEqual(submitted.status_code, 302)
+        session.refresh_from_db()
+        self.assertEqual(session.status, RollCallSession.Status.EXPIRED)
+
+    @override_settings(EXEAT_ALLOWED_START_HOUR=0, EXEAT_ALLOWED_END_HOUR=24)
+    def test_exeat_detail_departure_and_mid_session_return_sync_open_roll_call(self):
+        session = create_roll_call_session(
+            house=self.house,
+            conducted_by=self.hm,
+            dormitory=self.dorm,
+        )
+        entry = session.entries.get(student=self.boarder1)
+        now = timezone.now()
+        exeat = Exeat.objects.create(
+            student=self.boarder1,
+            academic_term=self.term,
+            exeat_type=Exeat.ExeatType.TOWN,
+            expected_departure=now - timezone.timedelta(minutes=5),
+            expected_return=now + timezone.timedelta(hours=2),
+            destination='Town',
+            reason='Authorized visit',
+            status=Exeat.Status.APPROVED,
+            approved_by=self.hm,
+        )
+
+        admin_user = User.objects.create_user(
+            username='exeat_action_admin', password='password123'
+        )
+        admin_profile = get_user_profile(admin_user)
+        admin_profile.role = StaffRole.ADMIN
+        admin_profile.save(update_fields=['role'])
+
+        self.client.force_login(admin_user)
+        with timezone.override('Asia/Tokyo'):
+            depart_resp = self.client.post(
+                f'/exeats/{exeat.pk}/action/departure/',
+                follow=True,
+            )
+            self.assertEqual(depart_resp.status_code, 200)
+            entry.refresh_from_db()
+            self.assertEqual(entry.status, RollCallEntry.Status.ON_EXEAT)
+            self.assertEqual(entry.status_source, RollCallEntry.StatusSource.GATE)
+            self.assertIn('JST', entry.remarks or '')
+            self.assertNotIn('UTC', entry.remarks or '')
+
+            return_resp = self.client.post(
+                f'/exeats/{exeat.pk}/action/return/',
+                follow=True,
+            )
+            self.assertEqual(return_resp.status_code, 200)
+            entry.refresh_from_db()
+            self.assertEqual(entry.status, RollCallEntry.Status.UNMARKED)
+            self.assertEqual(entry.status_source, RollCallEntry.StatusSource.STAFF)
 
     def test_gate_verify_pass_lookup(self):
         """Gate terminal barcode/pass lookup locates approved exeat."""
