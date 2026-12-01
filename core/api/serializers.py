@@ -6,6 +6,7 @@ column to a model must never silently expose it through the API.
 from __future__ import annotations
 
 from django.urls import reverse
+from django.utils import timezone
 
 from core.api.auth import capabilities
 from core.api.base import iso
@@ -286,6 +287,31 @@ def exeat_detail(exeat):
         }
     )
     return payload
+
+
+def exeat_gate_summary(exeat):
+    """Gate-minimal Exeat payload without confidential family or policy text."""
+    movement = getattr(exeat, "movement", None)
+    return {
+        "id": str(exeat.pk),
+        "exeat_number": exeat.exeat_number,
+        "status": exeat.status,
+        "status_display": exeat.get_status_display(),
+        "exeat_type": exeat.exeat_type,
+        "exeat_type_display": exeat.get_exeat_type_display(),
+        "category_name": exeat.category.name if getattr(exeat, "category_id", None) else "",
+        "destination": exeat.destination,
+        "expected_departure": iso(exeat.expected_departure),
+        "expected_return": iso(exeat.expected_return),
+        "actual_departure": iso(getattr(movement, "actual_departure", None)),
+        "actual_return": iso(getattr(movement, "actual_return", None)),
+        "is_active": exeat.is_active,
+        "is_overdue": bool(
+            exeat.status == exeat.Status.APPROVED
+            and exeat.expected_return
+            and timezone.now() > exeat.expected_return
+        ),
+    }
 
 
 def confirmation_history(exeat):

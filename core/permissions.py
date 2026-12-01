@@ -9,7 +9,9 @@ from functools import wraps
 from django.core.exceptions import PermissionDenied
 from django.contrib import messages
 from django.db.models import Q
+from django.http import HttpResponse
 from django.shortcuts import redirect
+from django.urls import reverse
 from tenancy.entitlements import feature_enabled
 from core.models import (
     Dormitory,
@@ -477,15 +479,20 @@ def role_required(*allowed_roles):
             if request.user.is_superuser:
                 return view_func(request, *args, **kwargs)
 
-            profile = get_user_profile(request.user)
-            if profile and profile.has_role(*allowed_roles):
+            if has_entitled_role(request.user, *allowed_roles):
                 return view_func(request, *args, **kwargs)
 
             messages.error(
                 request,
                 "Access denied: You do not have permission to access this area."
             )
-            return redirect('core:dashboard')
+            dashboard_url = reverse("core:dashboard")
+            if (
+                request.headers.get("HX-Request") == "true"
+                and request.headers.get("HX-Boosted") != "true"
+            ):
+                return HttpResponse(status=204, headers={"HX-Redirect": dashboard_url})
+            return redirect(dashboard_url)
         return _wrapped_view
     return decorator
 

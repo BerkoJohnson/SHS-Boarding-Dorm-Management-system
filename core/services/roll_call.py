@@ -21,6 +21,7 @@ from core.models import (
     ROLL_CALL_SESSION_TIMEOUT,
     RollCallSession,
     RollCallEntry,
+    RollCallCorrection,
     RollCallAbsenceFollowUp,
     Exeat,
     ExeatMovement,
@@ -619,14 +620,41 @@ def mark_all_present(session: RollCallSession, corrected_by) -> int:
             for entry in eligible_entries
             if entry.student_id not in protected_student_ids
         ]
-        for entry in eligible_entries:
-            update_entry_status(
-                entry,
-                RollCallEntry.Status.PRESENT,
-                remarks=entry.remarks,
-                updated_by=corrected_by,
-            )
-        return len(eligible_entries)
+        if not eligible_entries:
+            return 0
+
+        eligible_ids = [entry.pk for entry in eligible_entries]
+        now = timezone.now()
+        RollCallEntry.objects.filter(pk__in=eligible_ids).update(
+            status=RollCallEntry.Status.PRESENT,
+            status_source=RollCallEntry.StatusSource.STAFF,
+            updated_at=now,
+        )
+        RollCallAbsenceFollowUp.objects.filter(
+            entry_id__in=eligible_ids,
+            status=RollCallAbsenceFollowUp.Status.PENDING,
+        ).update(
+            status=RollCallAbsenceFollowUp.Status.CORRECTED,
+            resolved_by=corrected_by,
+            resolved_by_name_snapshot=(
+                corrected_by.get_full_name() or corrected_by.get_username()
+                if corrected_by is not None
+                else ""
+            ),
+            resolved_at=now,
+            resolution_note="Marked present during bulk muster completion.",
+            updated_at=now,
+        )
+        DisciplinaryRecord.objects.filter(
+            roll_call_entry_id__in=eligible_ids,
+            corrected_at__isnull=True,
+        ).update(
+            corrected_by=corrected_by,
+            corrected_at=now,
+            correction_note="Roll-call entry corrected to Present in bulk muster.",
+            updated_at=now,
+        )
+        return len(eligible_ids)
 
 
 def convert_absence_to_disciplinary_record(
@@ -760,16 +788,22 @@ def resolve_absence_follow_up(
         # audited post-closure correction workflow is required before reopening
         # either state (F-12 in the audit report).
         _reject_voided(locked_session)
-        if locked_session.status == RollCallSession.Status.COMPLETED:
-            raise ValueError(
-                "Cannot resolve an absence on a completed roll call session; "
-                "records are locked for audit integrity."
-            )
-        if locked_session.is_expired:
-            raise ValueError(
-                "Cannot resolve an absence on an expired roll call session; "
-                "attendance records are locked for audit integrity."
-            )
+        has_approved_absent_correction = RollCallCorrection.objects.filter(
+            entry=follow_up.entry,
+            status=RollCallCorrection.Status.APPROVED,
+            requested_status=RollCallEntry.Status.ABSENT,
+        ).exists()
+        if not has_approved_absent_correction:
+            if locked_session.status == RollCallSession.Status.COMPLETED:
+                raise ValueError(
+                    "Cannot resolve an absence on a completed roll call session; "
+                    "records are locked for audit integrity."
+                )
+            if locked_session.is_expired:
+                raise ValueError(
+                    "Cannot resolve an absence on an expired roll call session; "
+                    "attendance records are locked for audit integrity."
+                )
         locked_follow_up = (
             RollCallAbsenceFollowUp.objects.select_for_update()
             .select_related("entry__session", "entry__student")

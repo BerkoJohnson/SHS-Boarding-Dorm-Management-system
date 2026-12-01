@@ -56,7 +56,12 @@ READINESS_PATHS = frozenset({"/healthz", "/healthz/"})
 # routes keep their existing HTML 404 behaviour.
 API_PATH_PREFIX = "/api/"
 PUBLIC_API_PATHS = frozenset(
-    {"/api/v1/public/schools", "/api/v1/public/schools/"}
+    {
+        "/api/v1/public/schools",
+        "/api/v1/public/schools/",
+        "/api/v1/telemetry/client-error",
+        "/api/v1/telemetry/client-error/",
+    }
 )
 
 

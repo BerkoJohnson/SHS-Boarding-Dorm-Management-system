@@ -33,7 +33,11 @@ _ROLL_CALL_TYPE_LABELS = {
     "Morning": "Morning Roll Call & Inspection",
     "Special": "Emergency / Special Muster",
 }
-_ROLL_CALL_STATUS_LABELS = {"In Progress": "In Progress", "Completed": "Completed"}
+_ROLL_CALL_STATUS_LABELS = {
+    "In Progress": "In Progress",
+    "Completed": "Completed",
+    "Expired": "Expired (Unfinished)",
+}
 _EXEAT_STATUS_LABELS = {
     "Pending": "Pending Approval",
     "Approved": "Approved (Pass Issued)",
@@ -989,7 +993,11 @@ def get_detailed_report(
                 "pending_count",
             )
         )
-        incomplete_sessions = sum(1 for row in rows if row[4] == "In Progress")
+        incomplete_sessions = sum(
+            1
+            for row in rows
+            if row[4] in {"In Progress", "Expired (Unfinished)"}
+        )
         total_absent_marks = sum(row[7] for row in rows)
         return {
             "title": "Roll-call Attendance & Follow-up",

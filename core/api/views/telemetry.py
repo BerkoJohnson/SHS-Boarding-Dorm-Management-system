@@ -45,11 +45,10 @@ def _dispatch_admin_email(subject: str, body: str) -> None:
 
 
 def _get_client_ip(request: HttpRequest) -> str:
-    """Extract client IP address respecting reverse proxies."""
-    x_forwarded_for = request.META.get("HTTP_X_FORWARDED_FOR")
-    if x_forwarded_for:
-        return x_forwarded_for.split(",")[0].strip()
-    return request.META.get("REMOTE_ADDR", "unknown")
+    """Extract client IP using trusted right-side proxy hop counting."""
+    from core.throttling import client_ip
+
+    return client_ip(request)
 
 
 @csrf_exempt

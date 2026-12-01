@@ -237,7 +237,10 @@ def export_report_response(
         writer.writerow([_safe_csv_value(report.get("title") or "Report")])
         writer.writerow(["Generated", generated_at.strftime("%Y-%m-%d %H:%M")])
         for key, value in filters.items():
-            writer.writerow([_safe_csv_value(key.replace("_", " ").title()), value])
+            writer.writerow([
+                _safe_csv_value(key.replace("_", " ").title()),
+                _safe_csv_value(value),
+            ])
         writer.writerow([])
         for title, headers, rows in sections:
             writer.writerow([_safe_csv_value(title)])
@@ -260,8 +263,12 @@ def export_report_response(
         sheet["B2"] = generated_at.strftime("%Y-%m-%d %H:%M")
         row_number = 3
         for key, value in filters.items():
-            sheet.cell(row=row_number, column=1, value=key.replace("_", " ").title())
-            sheet.cell(row=row_number, column=2, value=value)
+            sheet.cell(
+                row=row_number,
+                column=1,
+                value=_xlsx_value(key.replace("_", " ").title()),
+            )
+            sheet.cell(row=row_number, column=2, value=_xlsx_value(value))
             row_number += 1
         row_number += 1
 

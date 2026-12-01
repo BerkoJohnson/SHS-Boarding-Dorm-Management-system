@@ -261,17 +261,26 @@ def review_roll_call_correction(correction, *, reviewer, approve, review_note=""
         RollCallEntry.Status.INFIRMARY,
         RollCallEntry.Status.OFFICIAL_ACTIVITY,
     )
-    resolve_pending_absence_follow_ups(
-        entry,
-        (
-            RollCallAbsenceFollowUp.Status.EXCUSED
-            if is_excused
-            else RollCallAbsenceFollowUp.Status.CORRECTED
-        ),
-        reviewer,
-        locked.review_note or locked.reason,
-        locked.requested_status,
-    )
+    if locked.requested_status == RollCallEntry.Status.ABSENT:
+        if locked.previous_status != RollCallEntry.Status.ABSENT:
+            RollCallAbsenceFollowUp.objects.get_or_create(
+                entry=entry,
+                defaults={
+                    "status": RollCallAbsenceFollowUp.Status.PENDING,
+                },
+            )
+    else:
+        resolve_pending_absence_follow_ups(
+            entry,
+            (
+                RollCallAbsenceFollowUp.Status.EXCUSED
+                if is_excused
+                else RollCallAbsenceFollowUp.Status.CORRECTED
+            ),
+            reviewer,
+            locked.review_note or locked.reason,
+            locked.requested_status,
+        )
     if locked.previous_status == RollCallEntry.Status.ABSENT and (
         locked.requested_status != RollCallEntry.Status.ABSENT
     ):

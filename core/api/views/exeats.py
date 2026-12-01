@@ -87,6 +87,7 @@ EXEAT_QUERYSET = (
     "student__dormitory",
     "student__class_group",
     "student__guardian",
+    "category",
     "academic_term",
     "approved_by",
     "approved_by_user",
@@ -426,7 +427,10 @@ def exeat_review_queue(request):
         "due_at" if status_filter == "pending" else "-created_at"
     )
     items, pagination = paginate(request, queryset, _review_api_payload)
-    pending = ExeatReview.objects.filter(status=ExeatReview.Status.PENDING)
+    pending = ExeatReview.objects.filter(
+        status=ExeatReview.Status.PENDING,
+        due_at__lte=timezone.now(),
+    )
     return success(
         request,
         {

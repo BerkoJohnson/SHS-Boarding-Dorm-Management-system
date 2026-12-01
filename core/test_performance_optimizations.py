@@ -721,7 +721,9 @@ class StudentPhotoOptimizationTests(TestCase):
         response = self.client.get(reverse("core:pwa_service_worker"))
         self.assertEqual(response.status_code, 200)
         body = response.content.decode("utf-8")
-        self.assertIn("shs-boarding-pwa-v2", body)
+        self.assertIn("shs-boarding-static-v3", body)
+        self.assertIn("url.pathname.startsWith('/static/')", body)
+        self.assertNotIn("OFFLINE_PRINT_PATHS", body)
         self.assertIn("PRECACHE_ASSETS", body)
         self.assertIn("output.css", body)
         self.assertIn("htmx.min.js", body)
@@ -1181,7 +1183,7 @@ class Batch6ViewOptimizationTests(TestCase):
         with self.assertNumQueries(0):
             res = self.client.get(reverse("core:pwa_manifest"))
         self.assertEqual(res.status_code, 200)
-        self.assertEqual(res["Cache-Control"], "public, max-age=3600")
+        self.assertEqual(res["Cache-Control"], "private, max-age=3600")
         self.assertEqual(res.json()["short_name"], "B6H")
 
     def test_exeat_detail_skips_redundant_update_when_policy_unchanged(self):

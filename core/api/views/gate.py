@@ -17,6 +17,7 @@ from core.api.base import (
 )
 from core.api.serializers import (
     exeat_detail,
+    exeat_gate_summary,
     exeat_summary,
     gate_duty_payload,
     movement_payload,
@@ -34,7 +35,11 @@ from core.models import (
     Student,
 )
 from core.permissions import GATE_ROLES, can_log_gate_check, get_gate_house_scope
-from core.services.gate_movements import record_gate_departure, record_gate_return
+from core.services.gate_movements import (
+    log_gate_scan,
+    record_gate_departure,
+    record_gate_return,
+)
 from core.services.late_returns import open_late_return_incident
 from core.services.operational import active_gate_assignment
 from core.services.sms import enqueue_exeat_event_sms
@@ -444,10 +449,34 @@ def verify(request):
             status=400,
         )
 
+    house_scope = get_gate_house_scope(request.api_user)
+    student_qs = Student.objects.select_related(
+        "programme",
+        "house",
+        "dormitory",
+        "class_group",
+    )
+    exeat_qs = _exeat_queryset()
+    if house_scope is not None:
+        student_qs = student_qs.filter(house=house_scope)
+        exeat_qs = exeat_qs.filter(student__house=house_scope)
+
+    def gate_exeat_payload(exeat):
+        if exeat is None:
+            return None
+        profile = getattr(request.api_user, "profile", None)
+        if (
+            not request.api_user.is_superuser
+            and profile is not None
+            and profile.role == StaffRole.GATE_OFFICER
+        ):
+            return exeat_gate_summary(exeat)
+        return exeat_detail(exeat)
+
     # 1. Student ID QR (a UUID, optionally embedded in a public verification URL).
     token = _uuid_from_code(code)
     if token is not None:
-        student = Student.objects.filter(public_token=token).first()
+        student = student_qs.filter(public_token=token).first()
         if student is not None:
             if student.public_token_expired:
                 raise APIError(
@@ -457,17 +486,24 @@ def verify(request):
                 )
             exeat = _active_exeat(student)
             recent = list(
-                _exeat_queryset().filter(student=student).order_by("-created_at")[:5]
+                exeat_qs.filter(student=student).order_by("-created_at")[:5]
             )
             can_depart, can_return, warnings = _gate_flags(exeat)
+            log_gate_scan(
+                raw_query=code,
+                officer=request.api_user,
+                student=student,
+                exeat=exeat,
+                scan_result=None,
+            )
             _audit_scan(request, student, match_type="student_qr", source="api_gate_verify")
             return success(
                 request,
                 {
                     "match": "student",
                     "student": student_summary(request, student),
-                    "exeat": exeat_detail(exeat) if exeat else None,
-                    "exeats": [exeat_summary(row) for row in recent],
+                    "exeat": gate_exeat_payload(exeat),
+                    "exeats": [gate_exeat_payload(row) for row in recent],
                     "movement_state": _movement_state(exeat),
                     "can_depart": can_depart,
                     "can_return": can_return,
@@ -477,19 +513,31 @@ def verify(request):
 
     # 2. Exact pass number, regardless of status, so the officer can see why a
     #    pending or cancelled pass cannot be used.
-    exeat = _exeat_queryset().filter(exeat_number__iexact=code).first()
+    exeat = exeat_qs.filter(exeat_number__iexact=code).first()
     if exeat is not None:
+        log_gate_scan(
+            raw_query=code,
+            officer=request.api_user,
+            student=exeat.student,
+            exeat=exeat,
+            scan_result=None,
+        )
         return success(request, _payload_for_exeat(request, exeat, "exeat_number"))
 
     # 3. Admission or index number.
-    student = (
-        Student.objects.select_related("programme", "house", "dormitory", "class_group")
-        .filter(Q(admission_no__iexact=code) | Q(index_number__iexact=code))
-        .first()
-    )
+    student = student_qs.filter(
+        Q(admission_no__iexact=code) | Q(index_number__iexact=code)
+    ).first()
     if student is not None:
         exeat = _active_exeat(student)
         can_depart, can_return, warnings = _gate_flags(exeat)
+        log_gate_scan(
+            raw_query=code,
+            officer=request.api_user,
+            student=student,
+            exeat=exeat,
+            scan_result=None,
+        )
         _audit_scan(
             request, student, match_type="admission_number", source="api_gate_verify"
         )
@@ -498,7 +546,7 @@ def verify(request):
             {
                 "match": "student",
                 "student": student_summary(request, student),
-                "exeat": exeat_detail(exeat) if exeat else None,
+                "exeat": gate_exeat_payload(exeat),
                 "exeats": [],
                 "movement_state": _movement_state(exeat),
                 "can_depart": can_depart,
@@ -511,7 +559,7 @@ def verify(request):
     #    a pass on the officer's behalf.
     now = timezone.now()
     candidates = list(
-        _exeat_queryset()
+        exeat_qs
         .filter(
             exeat_number__icontains=code,
             status=Exeat.Status.APPROVED,

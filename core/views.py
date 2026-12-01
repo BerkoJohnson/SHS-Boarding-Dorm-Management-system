@@ -4690,6 +4690,21 @@ def conduct_export_view(request):
             _sanitize_csv_cell(r.correction_note or ""),
         ])
 
+    DataExportLog.objects.create(
+        actor=request.user,
+        report_name="Conduct records",
+        file_format="csv",
+        filters={
+            str(key): str(value)
+            for key, value in (
+                filter_meta.items()
+                if isinstance(filter_meta, dict)
+                else []
+            )
+            if value
+        },
+        row_count=len(records),
+    )
     AuditEvent.objects.create(
         actor=request.user,
         action=AuditEvent.Action.EXPORT,
@@ -5905,8 +5920,6 @@ def global_search_view(request):
                 house_scope = assigned_dormitory.house
     teacher_results = []
 
-    # All authenticated users can find basic student details. House-scoped staff
-    # remain restricted to their house; other operational roles see no private details.
     student_name_query = Q()
     exeat_student_name_query = Q()
     conduct_student_name_query = Q()
@@ -5915,36 +5928,48 @@ def global_search_view(request):
         exeat_student_name_query &= Q(student__full_name__icontains=term)
         conduct_student_name_query &= Q(student__full_name__icontains=term)
 
-    student_results = Student.objects.filter(
-        student_name_query
-        | Q(admission_no__icontains=query)
-        | Q(index_number__icontains=query)
-    ).select_related(
-        "house", "dormitory", "programme", "class_group"
-    ).order_by("full_name", "pk")
-    if (
-        not request.user.is_superuser
-        and not is_admin_search
+    base_student_results = (
+        Student.objects.filter(
+            student_name_query
+            | Q(admission_no__icontains=query)
+            | Q(index_number__icontains=query)
+        )
+        .select_related("house", "dormitory", "programme", "class_group")
+        .order_by("full_name", "pk")
+    )
+
+    is_classroom_searcher = bool(
+        not is_admin_search
         and house_scope is None
         and (
             role in (StaffRole.TEACHER, StaffRole.FORM_MASTER, StaffRole.HOD)
             or in_classroom_workspace
         )
-    ):
-        if can_submit_classroom_conduct(request.user):
-            teacher_matches = lookup_teacher_students(
-                request.user,
-                query,
-                include_passes=False,
-                limit=5,
-            )
-            student_results = student_results.filter(
-                pk__in=[student["id"] for student in teacher_matches]
-            )
-        else:
-            student_results = student_results.none()
-    if house_scope is not None:
-        student_results = student_results.filter(house_id=house_scope.pk)
+        and can_submit_classroom_conduct(request.user)
+    )
+
+    if is_admin_search:
+        student_results = base_student_results
+    elif house_scope is not None:
+        student_results = filter_queryset_by_roll_call_dormitory(
+            request.user,
+            base_student_results.filter(house_id=house_scope.pk),
+            "dormitory_id",
+        )
+    elif role == StaffRole.GATE_OFFICER and feature_enabled("exeat_gate"):
+        student_results = base_student_results.filter(
+            status=Student.EnrollmentStatus.ENROLLED
+        )
+    elif is_classroom_searcher:
+        teacher_results = lookup_teacher_students(
+            request.user,
+            query,
+            include_passes=feature_enabled("exeat_gate"),
+            limit=5,
+        )
+        student_results = Student.objects.none()
+    else:
+        student_results = Student.objects.none()
     students = list(student_results[:5])
 
     # 2. Search Exeat Passes (School-wide boarding leadership only)
@@ -6211,7 +6236,7 @@ def global_search_view(request):
     if is_super:
         system_quick_actions.append(
             {
-                "title": "Platform Administration",
+                "title": "Django Administration",
                 "description": "Access core administrative models, users, and system permissions",
                 "url": reverse("admin:index"),
                 "badge": "Admin",
@@ -9311,10 +9336,13 @@ def roll_call_staff_assignments_view(request):
     if house_scope is not None:
         staff_accounts = staff_accounts.filter(housemaster__house_id=house_scope.pk)
 
-    edit_id = request.GET.get("edit")
-    editing_user = (
-        get_object_or_404(staff_accounts, pk=edit_id) if edit_id else None
-    )
+    edit_id = (request.GET.get("edit") or "").strip()
+    if edit_id:
+        if not edit_id.isdigit():
+            raise Http404("Select an existing house staff account to update.")
+        editing_user = get_object_or_404(staff_accounts, pk=int(edit_id))
+    else:
+        editing_user = None
     if request.method == "POST" and editing_user is None:
         raise Http404("Select an existing house staff account to update.")
 

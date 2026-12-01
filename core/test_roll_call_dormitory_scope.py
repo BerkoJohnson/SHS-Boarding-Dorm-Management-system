@@ -162,6 +162,11 @@ class RollCallDormitoryScopeTests(TestCase):
         self.assertNotContains(page, "Kofi Other")
         self.assertNotContains(page, "Create staff account")
         self.assertNotContains(page, "Password")
+        malformed = self.client.get(
+            assignments_url,
+            {"edit": "not-a-user-id"},
+        )
+        self.assertEqual(malformed.status_code, 404)
 
         create_attempt = self.client.post(
             assignments_url,

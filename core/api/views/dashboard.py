@@ -88,10 +88,22 @@ def dashboard(request):
             actual_departure__isnull=False,
             actual_return__isnull=True,
         )
+        from core.models import ExeatReconciliation
+
+        reconciled_out = ExeatReconciliation.objects.filter(
+            exeat__in=exeats,
+            outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+            actual_return__isnull=True,
+        )
+        on_pass_count = out_on_pass.count() + reconciled_out.count()
+        overdue_count = (
+            out_on_pass.filter(exeat__expected_return__lt=now).count()
+            + reconciled_out.filter(exeat__expected_return__lt=now).count()
+        )
         data["exeats"] = {
             "active": exeats.filter(is_active=True).count(),
-            "on_pass": out_on_pass.count(),
-            "overdue": out_on_pass.filter(exeat__expected_return__lt=now).count(),
+            "on_pass": on_pass_count,
+            "overdue": overdue_count,
             "today_departures": exeats.filter(
                 expected_departure__date=today
             ).count(),
@@ -101,17 +113,23 @@ def dashboard(request):
             ).count(),
         }
         if has_entitled_role(user, *EXEAT_APPROVAL_ROLES):
-            pending = get_approvable_pending_for_user(user)
+            pending = get_approvable_pending_for_user(user).select_related(
+                "student",
+                "student__house",
+                "student__dormitory",
+                "student__class_group",
+                "category",
+                "movement",
+                "reconciliation",
+            )
             data["exeats"]["pending_approvals"] = pending.count()
             data["exeats"]["latest_pending"] = [
                 exeat_summary(row) for row in pending[:5]
             ]
         if has_entitled_role(user, *GATE_ROLES):
             data["gate"] = {
-                "on_pass": out_on_pass.count(),
-                "overdue": out_on_pass.filter(
-                    exeat__expected_return__lt=now
-                ).count(),
+                "on_pass": on_pass_count,
+                "overdue": overdue_count,
             }
 
     if (is_school_wide or house is not None) and has_entitled_role(
@@ -141,7 +159,14 @@ def dashboard(request):
         sessions = RollCallSession.objects.exclude(
             status=RollCallSession.Status.VOIDED
         )
-        if house is not None:
+        from core.permissions import filter_queryset_by_roll_call_dormitory
+
+        sessions = filter_queryset_by_roll_call_dormitory(
+            user,
+            sessions,
+            "dormitory_id",
+        )
+        if house is not None and not is_school_wide_boarding:
             sessions = sessions.filter(house=house)
         in_progress = sessions.filter(status=RollCallSession.Status.IN_PROGRESS)
         latest = sessions.order_by("-date", "-created_at").first()

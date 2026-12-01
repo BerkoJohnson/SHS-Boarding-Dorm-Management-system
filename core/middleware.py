@@ -1,5 +1,7 @@
 from django.contrib import messages
+from django.http import HttpResponse
 from django.shortcuts import redirect
+from django.urls import reverse
 
 from core.permissions import get_available_workspaces, get_workspaces_for_route
 
@@ -50,4 +52,10 @@ class ActiveWorkspaceMiddleware:
             request,
             f"Switch to the {required_label} workspace before opening this page.",
         )
-        return redirect("core:dashboard")
+        dashboard_url = reverse("core:dashboard")
+        if (
+            request.headers.get("HX-Request") == "true"
+            and request.headers.get("HX-Boosted") != "true"
+        ):
+            return HttpResponse(status=204, headers={"HX-Redirect": dashboard_url})
+        return redirect(dashboard_url)

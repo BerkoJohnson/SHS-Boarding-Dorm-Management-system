@@ -207,7 +207,7 @@
                   <span>{{ student.house.name|default:"No House" }}</span>
                   {% if student.dormitory %} · <span>{{ student.dormitory.name }}</span>{% endif %}
                   {% if student.class_group %} · <span>{{ student.class_group.name }}</span>{% endif %}
-                  {% if student.programme %} · <span class="text-slate-400">{{ student.programme.short_name|default:student.programme.name }}</span>{% endif %}
+                  {% if student.programme %} · <span class="text-slate-400">{{ student.programme.code|default:student.programme.name }}</span>{% endif %}
                 {% elif student.class_group %}
                   <span>{{ student.class_group.name }}</span>
                 {% endif %}

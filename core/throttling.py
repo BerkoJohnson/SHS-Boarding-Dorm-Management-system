@@ -32,10 +32,10 @@ def client_ip(request):
     from django.conf import settings
 
     forwarded = request.META.get("HTTP_X_FORWARDED_FOR", "")
-    if forwarded:
+    trusted = max(0, int(getattr(settings, "TRUSTED_PROXY_COUNT", 1)))
+    if trusted > 0 and forwarded:
         hops = [part.strip() for part in forwarded.split(",") if part.strip()]
         if hops:
-            trusted = max(1, int(getattr(settings, "TRUSTED_PROXY_COUNT", 1)))
             index = max(0, len(hops) - trusted)
             return hops[index]
     return request.META.get("REMOTE_ADDR", "") or "unknown"

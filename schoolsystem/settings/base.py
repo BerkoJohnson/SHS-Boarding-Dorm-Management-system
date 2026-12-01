@@ -284,7 +284,7 @@ PUBLIC_REPORT_RATE_WINDOW = env_int("PUBLIC_REPORT_RATE_WINDOW", 3600)
 # Number of trusted reverse-proxy hops in front of the app. Used to select the
 # real client address from X-Forwarded-For when building rate-limit keys
 # (Render terminates TLS and adds one hop, so the default of 1 is correct).
-TRUSTED_PROXY_COUNT = max(1, env_int("TRUSTED_PROXY_COUNT", 1))
+TRUSTED_PROXY_COUNT = max(0, env_int("TRUSTED_PROXY_COUNT", 1))
 
 # Lifetime of a public student-ID QR token, in days.
 STUDENT_ID_PUBLIC_TOKEN_TTL_DAYS = env_int(
