@@ -379,8 +379,47 @@ def filter_queryset_by_roll_call_dormitory(
     )
 
 
+def _teacher_class_ids_for_profile(profile):
+    """Return active ClassGroup IDs taught or form-mastered by this staff profile."""
+    from core.models import AcademicYear, ClassGroup, FormMasterAssignment, TeacherClassification
+
+    current_year = AcademicYear.objects.filter(is_current=True).first()
+    tc_qs = TeacherClassification.objects.filter(teacher=profile)
+    fm_qs = FormMasterAssignment.objects.filter(teacher=profile, is_active=True)
+    if current_year is not None:
+        tc_qs = tc_qs.filter(academic_year=current_year)
+        fm_qs = fm_qs.filter(academic_year=current_year)
+
+    class_ids = set(tc_qs.values_list("class_group_id", flat=True))
+    class_ids.update(fm_qs.values_list("class_group_id", flat=True))
+    if profile.user_id:
+        class_ids.update(
+            ClassGroup.objects.filter(form_master=profile).values_list("pk", flat=True)
+        )
+    return class_ids
+
+
+def can_teacher_confirm_exeat(user, exeat) -> bool:
+    """Return True if `user` may act on a teacher confirmation for this Exeat."""
+    profile = get_user_profile(user)
+    if profile is None:
+        return False
+    if (
+        user.is_superuser
+        or profile.is_admin
+        or profile.is_domestic_head
+        or profile.is_senior_housemaster
+    ):
+        return True
+    if not (profile.is_teaching_staff or profile.has_role(StaffRole.FORM_MASTER)):
+        return False
+    if not exeat.student or not exeat.student.class_group_id:
+        return False
+    return exeat.student.class_group_id in _teacher_class_ids_for_profile(profile)
+
+
 def filter_exeats_for_user(user, queryset):
-    """Apply the correct exeat scope, including the medical-only role."""
+    """Apply the correct exeat scope, including class-scoped teachers/form masters."""
     profile = get_user_profile(user)
     if (
         profile
@@ -392,17 +431,22 @@ def filter_exeats_for_user(user, queryset):
             StaffRole.MEDICAL,
         )
     ):
-        if profile.role == StaffRole.FORM_MASTER:
-            return queryset.filter(created_by=user)
-        if profile.is_teaching_staff:
-            return queryset.filter(
-                Q(created_by=user)
-                | Q(confirmations__confirmation_type="teacher")
-            ).distinct()
+        is_form_master = profile.has_role(StaffRole.FORM_MASTER)
+        if profile.is_teaching_staff or is_form_master:
+            assigned_class_ids = _teacher_class_ids_for_profile(profile)
+            condition = Q(created_by=user)
+            if assigned_class_ids:
+                if profile.is_teaching_staff:
+                    condition |= Q(
+                        confirmations__confirmation_type="teacher",
+                        student__class_group_id__in=assigned_class_ids,
+                    )
+                if is_form_master:
+                    condition |= Q(student__class_group_id__in=assigned_class_ids)
+            return queryset.filter(condition).distinct()
         if profile.role in (
             StaffRole.ACADEMIC_HEAD,
             StaffRole.HOD,
-            StaffRole.FORM_MASTER,
             StaffRole.COUNSELLOR,
         ):
             return queryset.none()

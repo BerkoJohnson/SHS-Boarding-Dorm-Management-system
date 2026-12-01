@@ -18,6 +18,7 @@ from django_pgschemas.schema import get_current_schema
 from core.models import (
     AuditEvent,
     Exeat,
+    ExeatReconciliation,
     GroupSMSCampaign,
     Guardian,
     HouseMaster,
@@ -812,7 +813,7 @@ def _build_student_status_reply(students: list[Student]) -> str:
             student_id__in=student_ids,
             status__in=(Exeat.Status.PENDING, Exeat.Status.APPROVED),
         )
-        .select_related("movement")
+        .select_related("movement", "reconciliation")
         .order_by("-created_at")
     ):
         recent_exeats_by_student.setdefault(exeat.student_id, []).append(exeat)
@@ -824,31 +825,38 @@ def _build_student_status_reply(students: list[Student]) -> str:
         ).values_list("student_id", flat=True)
     )
 
+    def _is_currently_departed(item: Exeat) -> bool:
+        if item.status != Exeat.Status.APPROVED:
+            return False
+        movement = getattr(item, "movement", None)
+        if movement is not None and movement.actual_departure is not None:
+            return movement.actual_return is None
+        reconciliation = getattr(item, "reconciliation", None)
+        if (
+            reconciliation is not None
+            and reconciliation.outcome == ExeatReconciliation.Outcome.STUDENT_OUT
+        ):
+            return reconciliation.actual_return is None
+        return False
+
+    def _is_awaiting_departure(item: Exeat) -> bool:
+        if item.status != Exeat.Status.APPROVED:
+            return False
+        if getattr(item, "reconciliation", None) is not None:
+            return False
+        movement = getattr(item, "movement", None)
+        return movement is None or movement.actual_departure is None
+
     lines = ["*Student Campus & Exeat Status*"]
     for student in students:
         house_label = student.house.name if student.house_id else student.get_residency_display()
         exeats = recent_exeats_by_student.get(student.pk, [])
         departed_exeat = next(
-            (
-                item
-                for item in exeats
-                if item.status == Exeat.Status.APPROVED
-                and getattr(item, "movement", None) is not None
-                and item.movement.actual_departure is not None
-                and item.movement.actual_return is None
-            ),
+            (item for item in exeats if _is_currently_departed(item)),
             None,
         )
         approved_waiting = next(
-            (
-                item
-                for item in exeats
-                if item.status == Exeat.Status.APPROVED
-                and (
-                    getattr(item, "movement", None) is None
-                    or item.movement.actual_departure is None
-                )
-            ),
+            (item for item in exeats if _is_awaiting_departure(item)),
             None,
         )
         pending_exeat = next(

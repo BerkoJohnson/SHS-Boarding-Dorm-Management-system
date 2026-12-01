@@ -89,6 +89,7 @@ class PilotFeaturesAndFixesTests(TestCase):
             guardian=self.guardian,
             residency=Student.ResidencyStatus.BOARDING,
         )
+        self.housemaster_user.profile.roll_call_dormitories.add(self.student.dormitory)
 
         self.client = Client()
 

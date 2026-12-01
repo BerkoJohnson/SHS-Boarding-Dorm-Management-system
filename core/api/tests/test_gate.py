@@ -19,6 +19,7 @@ from core.models import (
     AuditEvent,
     Exeat,
     ExeatMovement,
+    ExeatReconciliation,
     GateDutyAssignment,
     StaffRole,
 )
@@ -186,6 +187,23 @@ class GateVerifyTests(TestCase):
             departure_recorded_by="Gate Officer",
         )
         response = self._post("gate", str(self.student.public_token))
+        self.assertEqual(response.status_code, 200)
+        data = response.json()["data"]
+        self.assertEqual(data["movement_state"], "out")
+        self.assertFalse(data["can_depart"])
+        self.assertTrue(data["can_return"])
+
+    def test_reconciled_student_out_can_return(self):
+        ExeatReconciliation.objects.create(
+            exeat=self.exeat,
+            outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+            actual_departure=timezone.now() - timedelta(minutes=20),
+            reason="Gate departure scan was missed",
+            reconciled_by=self.admin,
+        )
+
+        response = self._post("gate", str(self.student.public_token))
+
         self.assertEqual(response.status_code, 200)
         data = response.json()["data"]
         self.assertEqual(data["movement_state"], "out")

@@ -105,17 +105,18 @@ def _student_queryset():
     )
 
 
-def _scoped_student_base(user):
+def _scoped_student_base(user, queryset=None):
+    base_qs = Student.objects.all() if queryset is None else queryset
     return filter_queryset_by_house(
         user,
-        Student.objects.all(),
+        base_qs,
         "house_id",
         school_wide_roles=get_academic_school_wide_roles(),
     )
 
 
 def _scoped_students(user):
-    return _scoped_student_base(user).filter(pk__in=_student_queryset().values("pk"))
+    return _scoped_student_base(user, queryset=_student_queryset())
 
 
 def _apply_filters(request, queryset):

@@ -189,15 +189,21 @@ def _apply_filters(request, queryset):
         )
     elif bucket == "pending_confirmations":
         profile = get_user_profile(request.api_user)
-        if profile is None or not profile.is_teaching_staff:
+        if profile is None or not (
+            profile.is_teaching_staff or profile.has_role(StaffRole.FORM_MASTER)
+        ):
             raise APIError(
                 "invalid_filter",
-                "pending_confirmations is available to Teachers only.",
+                "pending_confirmations is available to Teachers and Form Masters only.",
             )
+        from core.permissions import _teacher_class_ids_for_profile
+
+        class_ids = _teacher_class_ids_for_profile(profile)
         queryset = queryset.filter(
             confirmations__confirmation_type="teacher",
             confirmations__status=ExeatConfirmation.Status.PENDING,
-        )
+            student__class_group_id__in=class_ids,
+        ).distinct()
     elif bucket == "active":
         queryset = queryset.filter(is_active=True)
     elif bucket == "overdue":

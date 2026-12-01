@@ -11557,6 +11557,8 @@ def exeat_reissue_guardian_link_view(request, pk):
 
 
 @login_required
+@tenant_feature_required("roll_call")
+@role_required(*ROLL_CALL_ROLES)
 def roll_call_print_sheet_view(request):
     """
     Renders an A4 print-optimized muster sheet for roll call inspection.
@@ -11569,14 +11571,23 @@ def roll_call_print_sheet_view(request):
 
     house_scope = get_house_scope(request.user)
     profile = get_user_profile(request.user)
-    is_admin = request.user.is_superuser or (
-        profile and (profile.is_admin or profile.is_senior_housemaster)
+    is_school_wide = request.user.is_superuser or (
+        profile
+        and (
+            profile.is_admin
+            or profile.is_domestic_head
+            or profile.is_senior_housemaster
+        )
     )
+
+    if not is_school_wide and house_scope is None:
+        messages.error(request, "No boarding house or dormitory is assigned to your account.")
+        return redirect("core:dashboard")
 
     target_house = None
     if house_id:
         target_house = get_object_or_404(House, pk=house_id)
-        if not is_admin and house_scope and target_house.pk != house_scope.pk:
+        if not is_school_wide and target_house.pk != house_scope.pk:
             messages.error(request, "You can only view muster sheets for your assigned house.")
             return redirect("core:dashboard")
     elif house_scope:
@@ -11597,19 +11608,21 @@ def roll_call_print_sheet_view(request):
         .select_related("dormitory", "room", "class_group")
         .order_by("dormitory__name", "room__name", "bed_number", "full_name")
     )
+    students = filter_queryset_by_roll_call_dormitory(
+        request.user, students, "dormitory_id"
+    )
+    students = list(students)
 
-    # Active exeats tonight
     active_exeat_student_ids = set(
         Exeat.objects.filter(
             is_active=True,
-            student__house=target_house,
+            student_id__in=[student.pk for student in students],
         ).values_list("student_id", flat=True)
     )
 
     for student in students:
         student.is_on_approved_exeat = student.pk in active_exeat_student_ids
 
-    # Group students by dormitory and room
     from collections import defaultdict
 
     dorm_groups = defaultdict(lambda: defaultdict(list))
@@ -11628,7 +11641,7 @@ def roll_call_print_sheet_view(request):
             "house": target_house,
             "dorm_groups": {dorm: dict(rooms) for dorm, rooms in dorm_groups.items()},
             "student_count": len(students),
-            "exeat_count": len(active_exeat_student_ids),
+            "exeat_count": sum(1 for s in students if s.is_on_approved_exeat),
             "session_type": session_type,
             "date_str": date_str,
             "generated_at": timezone.now(),

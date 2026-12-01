@@ -155,6 +155,24 @@ class UserProfileAdmin(admin.ModelAdmin):
         if change:
             previous_role = UserProfile.objects.get(pk=obj.pk).role
         super().save_model(request, obj, form, change)
+        from core.services.staff_account import sync_staff_account_lifecycle
+
+        existing_hm = getattr(obj.user, "housemaster", None)
+        sync_staff_account_lifecycle(
+            obj.user,
+            obj,
+            role=obj.role,
+            is_teacher=obj.is_teacher,
+            phone_number=obj.phone_number,
+            department=obj.department,
+            department_provided=True,
+            house=existing_hm.house if existing_hm else None,
+            house_provided=False,
+            dormitories=obj.roll_call_dormitories.all(),
+            dormitories_provided=False,
+            duties_submitted=(previous_role != obj.role),
+            actor=request.user,
+        )
         if previous_role != obj.role:
             previous_label = (
                 UserProfile(role=previous_role).get_role_display()

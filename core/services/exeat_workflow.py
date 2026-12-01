@@ -95,9 +95,11 @@ def decide_exeat_confirmation(exeat, *, confirmation_type, status, actor, notes=
         if profile is None:
             raise ValueError("This account is not authorized to give this confirmation.")
         if confirmation_type == "teacher":
-            if not profile.is_teaching_staff:
+            from core.permissions import can_teacher_confirm_exeat
+
+            if not can_teacher_confirm_exeat(actor, exeat):
                 raise ValueError(
-                    "This account is not authorized to give this confirmation."
+                    "You may only confirm passes for students in your assigned classes."
                 )
         else:
             role = getattr(profile, "role", "")

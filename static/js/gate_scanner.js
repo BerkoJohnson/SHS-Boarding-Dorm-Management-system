@@ -209,12 +209,18 @@ document.addEventListener("alpine:init", () => {
 
 // Kiosk Mode Auto-Refocus:
 // Whenever HTMX swaps the verification card result, refocus and select the scan input for immediate next barcode/QR gun scan.
-document.addEventListener("htmx:afterSwap", (evt) => {
-    if (evt.detail && evt.detail.target && evt.detail.target.id === "gate-verification-result") {
+function handleGateVerificationSwap(evt) {
+    const target = evt && evt.detail && (
+        evt.detail.target ||
+        (evt.detail.elt && document.getElementById("gate-verification-result"))
+    );
+    if (target && target.id === "gate-verification-result") {
         const input = document.getElementById("gate-scan-input");
         if (input) {
             input.focus();
             input.select();
         }
     }
-});
+}
+document.addEventListener("htmx:after:swap", handleGateVerificationSwap);
+document.addEventListener("htmx:afterSwap", handleGateVerificationSwap);

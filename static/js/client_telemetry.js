@@ -138,19 +138,29 @@
 
     // 3. HTMX Response Errors (5xx, network failures on dynamic swaps)
     if (typeof document !== 'undefined') {
-      document.addEventListener('htmx:responseError', function (evt) {
-        const xhr = evt.detail && evt.detail.xhr;
-        const path = evt.detail && evt.detail.pathInfo && evt.detail.pathInfo.requestPath;
-        const status = xhr ? xhr.status : 0;
+      const reportHtmxError = function (evt) {
+        const detail = (evt && evt.detail) || {};
+        const ctx = detail.ctx || {};
+        const xhr = detail.xhr || ctx.xhr || null;
+        const fetchResponse = detail.response || ctx.response || null;
+        const path =
+          (detail.pathInfo && detail.pathInfo.requestPath) ||
+          (ctx.request && ctx.request.action) ||
+          ctx.path ||
+          '';
+        const status = xhr ? xhr.status : (fetchResponse ? fetchResponse.status : 0);
+        const bodyPreview = xhr ? (xhr.responseText || '').slice(0, 1500) : '';
         sendTelemetry({
           message: 'HTMX Request Error: HTTP ' + status + ' on ' + (path || 'unknown'),
           source: path || 'htmx',
           lineno: 0,
           colno: 0,
-          stack: xhr ? (xhr.responseText || '').slice(0, 1500) : '',
+          stack: bodyPreview,
           url: window.location.href
         });
-      });
+      };
+      document.addEventListener('htmx:response:error', reportHtmxError);
+      document.addEventListener('htmx:responseError', reportHtmxError);
     }
   }
 

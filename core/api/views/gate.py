@@ -74,6 +74,18 @@ def _gate_flags(exeat):
     now = timezone.now()
     movement = getattr(exeat, "movement", None)
     reconciliation = _reconciliation(exeat)
+    reconciled_student_out = bool(
+        reconciliation
+        and reconciliation.outcome == ExeatReconciliation.Outcome.STUDENT_OUT
+        and reconciliation.actual_return is None
+    )
+    reconciled_returned = bool(
+        reconciliation
+        and (
+            reconciliation.outcome == ExeatReconciliation.Outcome.RETURNED
+            or reconciliation.actual_return is not None
+        )
+    )
     can_depart = bool(
         exeat
         and exeat.status == Exeat.Status.APPROVED
@@ -84,9 +96,14 @@ def _gate_flags(exeat):
     can_return = bool(
         exeat
         and exeat.status == Exeat.Status.APPROVED
-        and movement
-        and movement.actual_departure
-        and not movement.actual_return
+        and (
+            (
+                movement
+                and movement.actual_departure
+                and not movement.actual_return
+            )
+            or reconciled_student_out
+        )
     )
     warnings = []
     if exeat:
@@ -94,9 +111,13 @@ def _gate_flags(exeat):
             warnings.append(
                 f"This pass is {exeat.get_status_display().lower()} and cannot be used at the gate."
             )
-        if reconciliation:
+        if reconciliation and not reconciled_student_out:
             warnings.append("This pass has already been reconciled.")
-        if movement and movement.actual_return:
+        elif reconciled_student_out:
+            warnings.append(
+                "Departure was reconciled off-scan; record the student's return now."
+            )
+        if (movement and movement.actual_return) or reconciled_returned:
             warnings.append("The student has already returned from this pass.")
         if not reconciliation and now < exeat.expected_departure:
             warnings.append(
@@ -106,8 +127,11 @@ def _gate_flags(exeat):
                 )
                 + "."
             )
-        if exeat.expected_return and now > exeat.expected_return and not (
-            movement and movement.actual_return
+        if (
+            exeat.expected_return
+            and now > exeat.expected_return
+            and not (movement and movement.actual_return)
+            and not reconciled_returned
         ):
             warnings.append("This pass is overdue.")
     return can_depart, can_return, warnings
@@ -145,8 +169,19 @@ def _active_exeat(student):
         .filter(
             Q(expected_departure__lte=now, expected_return__gt=now)
             | Q(movement__actual_departure__isnull=False)
+            | Q(
+                reconciliation__outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+                reconciliation__actual_return__isnull=True,
+            )
         )
         .filter(Q(movement__isnull=True) | Q(movement__actual_return__isnull=True))
+        .filter(
+            Q(reconciliation__isnull=True)
+            | Q(
+                reconciliation__outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+                reconciliation__actual_return__isnull=True,
+            )
+        )
         .order_by("-expected_departure", "-created_at")
         .first()
     )
@@ -534,12 +569,31 @@ def _gate_exeat(payload):
     return exeat
 
 
+def _serialize_actor_name(value) -> str:
+    if not value:
+        return ""
+    if isinstance(value, str):
+        return value
+    return value.get_full_name() or value.get_username()
+
+
 def _movement_data(movement):
+    if isinstance(movement, ExeatReconciliation):
+        return {
+            "actual_departure": iso(movement.actual_departure),
+            "actual_return": iso(movement.actual_return),
+            "departure_recorded_by": _serialize_actor_name(movement.reconciled_by),
+            "return_recorded_by": _serialize_actor_name(movement.return_recorded_by),
+        }
     return {
         "actual_departure": iso(getattr(movement, "actual_departure", None)),
         "actual_return": iso(getattr(movement, "actual_return", None)),
-        "departure_recorded_by": getattr(movement, "departure_recorded_by", "") or "",
-        "return_recorded_by": getattr(movement, "return_recorded_by", "") or "",
+        "departure_recorded_by": _serialize_actor_name(
+            getattr(movement, "departure_recorded_by", "")
+        ),
+        "return_recorded_by": _serialize_actor_name(
+            getattr(movement, "return_recorded_by", "")
+        ),
     }
 
 

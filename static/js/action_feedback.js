@@ -65,10 +65,14 @@
   window.addEventListener("pageshow", () => {
     resetSubmitLock(document);
   });
-  document.addEventListener("htmx:afterRequest", () => {
-    resetSubmitLock(document);
-  });
-  document.addEventListener("htmx:responseError", () => {
-    resetSubmitLock(document);
+  [
+    "htmx:after:request",
+    "htmx:afterRequest",
+    "htmx:response:error",
+    "htmx:responseError",
+  ].forEach((eventName) => {
+    document.addEventListener(eventName, () => {
+      resetSubmitLock(document);
+    });
   });
 })();

@@ -28,12 +28,16 @@
   }
   window.addEventListener("pageshow", finishPageRestore);
 
-  document.addEventListener("htmx:beforeRequest", () => {
+  const handleBeforeRequest = () => {
     activeRequests += 1;
     updateIndicator();
-  });
-  document.addEventListener("htmx:afterRequest", () => {
+  };
+  const handleAfterRequest = () => {
     activeRequests = Math.max(0, activeRequests - 1);
     updateIndicator();
-  });
+  };
+  document.addEventListener("htmx:before:request", handleBeforeRequest);
+  document.addEventListener("htmx:beforeRequest", handleBeforeRequest);
+  document.addEventListener("htmx:after:request", handleAfterRequest);
+  document.addEventListener("htmx:afterRequest", handleAfterRequest);
 })();

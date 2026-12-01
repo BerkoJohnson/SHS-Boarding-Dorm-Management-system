@@ -965,12 +965,16 @@ class UserProfile(BaseModel):
         ):
             if self._has_active_form_master_assignment():
                 roles.add(StaffRole.FORM_MASTER)
-        if include_house:
+        if include_house and self.role in {
+            StaffRole.SENIOR_HOUSEMASTER,
+            StaffRole.HOUSEMASTER,
+            StaffRole.HOUSE_TUTOR,
+        }:
             housemaster = getattr(self.user, "housemaster", None)
             if housemaster is not None:
                 if housemaster.is_senior_housemaster:
                     roles.add(StaffRole.SENIOR_HOUSEMASTER)
-                elif StaffRole.HOUSE_TUTOR in roles:
+                elif self.role == StaffRole.HOUSE_TUTOR or StaffRole.HOUSE_TUTOR in roles:
                     roles.add(StaffRole.HOUSE_TUTOR)
                 else:
                     roles.add(StaffRole.HOUSEMASTER)

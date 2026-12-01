@@ -573,6 +573,8 @@ class DomesticAndSeniorHousemasterSeparationTests(TestCase):
         )
         dual_hm_teacher.profile.is_teacher = True
         dual_hm_teacher.profile.save(update_fields=["is_teacher"])
+        self.class_group.form_master = dual_hm_teacher.profile
+        self.class_group.save(update_fields=["form_master"])
         decide_exeat_confirmation(
             conf_exeat,
             actor=dual_hm_teacher,

@@ -18,6 +18,7 @@ from core.models import (
     Guardian,
     House,
     HouseMaster,
+    ExeatReconciliation,
     Programme,
     SMSConfiguration,
     StaffRole,
@@ -30,6 +31,7 @@ from core.models import (
     WhatsAppMessage,
 )
 from core.services.whatsapp import (
+    _build_student_status_reply,
     enqueue_exeat_event_whatsapp,
     enqueue_group_campaign_whatsapp,
     is_whatsapp_available_for_current_tenant,
@@ -766,6 +768,20 @@ class WhatsAppTwoWayHelpAndInboxTests(TestCase):
         self.assertIn(self.exeat.exeat_number, status_msg.body)
         self.assertIn("Mr. Boateng", hm_msg.body)
         self.assertIn("0249998888", hm_msg.body)
+
+    def test_reconciled_student_out_is_reported_as_out(self):
+        ExeatReconciliation.objects.create(
+            exeat=self.exeat,
+            outcome=ExeatReconciliation.Outcome.STUDENT_OUT,
+            actual_departure=timezone.now() - timezone.timedelta(minutes=20),
+            reason="Gate departure scan was missed",
+            reconciled_by=self.housemaster.user if self.housemaster.user_id else None,
+        )
+
+        body = _build_student_status_reply([self.student])
+
+        self.assertIn("Out on Exeat", body)
+        self.assertNotIn("On Campus (No active exeat)", body)
 
     @patch("core.services.whatsapp.requests.post")
     def test_unrecognized_caller_cannot_access_student_status(self, post):

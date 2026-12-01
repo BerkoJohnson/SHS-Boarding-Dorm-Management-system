@@ -17,6 +17,7 @@ from core.api.tests.factories import (
 )
 from core.models import (
     AuditEvent,
+    ClassGroup,
     Exeat,
     ExeatCategory,
     ExeatMovement,
@@ -37,8 +38,13 @@ class ExeatLifecycleTests(TestCase):
         cache.clear()
         create_school()
         self.house = create_house("Unity House")
+        self.class_group = ClassGroup.objects.create(name="1A")
         self.student = create_student(
-            "EX-001", full_name="Akosua Danso", house=self.house, gender="female"
+            "EX-001",
+            full_name="Akosua Danso",
+            house=self.house,
+            gender="female",
+            class_group=self.class_group,
         )
         self.admin = create_staff("admin", role=StaffRole.ADMIN)
         self.senior = create_staff("senior", role=StaffRole.SENIOR_HOUSEMASTER, senior=True)
@@ -50,6 +56,8 @@ class ExeatLifecycleTests(TestCase):
         )
         self.tutor = create_staff("tutor", role=StaffRole.HOUSE_TUTOR, house=self.house)
         self.teacher = create_staff("teacher", role=StaffRole.TEACHER)
+        self.class_group.form_master = self.teacher.profile
+        self.class_group.save(update_fields=["form_master"])
         self.gate = create_staff("gate", role=StaffRole.GATE_OFFICER)
 
     def _token(self, username):
@@ -114,7 +122,17 @@ class ExeatLifecycleTests(TestCase):
             guardian_consent_required=True,
         )
         data = self._create_exeat(category_id=str(category.pk))
-        unrelated = self._create_exeat()
+        unrelated_class = ClassGroup.objects.create(name="2B")
+        unrelated_student = create_student(
+            "EX-UNRELATED",
+            full_name="Unassigned Student",
+            house=self.house,
+            gender="female",
+            class_group=unrelated_class,
+        )
+        unrelated = self._create_exeat(
+            student_id=str(unrelated_student.pk),
+        )
 
         pending = self.client.get(
             "/api/v1/exeats/?bucket=pending_confirmations",

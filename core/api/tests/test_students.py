@@ -1085,3 +1085,37 @@ class StudentAccessTests(TestCase):
         rows = {row["admission_no"]: row for row in response.json()["data"]}
         self.assertTrue(rows["ADM-001"]["is_active_exeat"])
         self.assertFalse(rows["ADM-002"]["is_active_exeat"])
+
+    def test_has_active_exeat_filter_accepts_true_and_false(self):
+        token = self._token("admin")
+        exeat = Exeat.objects.create(
+            student=self.student_a1,
+            exeat_type=Exeat.ExeatType.TOWN,
+            expected_departure="2026-10-24T08:00:00Z",
+            expected_return="2026-10-24T17:00:00Z",
+            destination="Town",
+            reason="Family visit",
+        )
+        exeat.status = Exeat.Status.APPROVED
+        exeat.approved_by_user = self.admin
+        exeat.save()
+
+        with_active = self.client.get(
+            "/api/v1/students/?has_active_exeat=true",
+            **auth(token),
+        )
+        without_active = self.client.get(
+            "/api/v1/students/?has_active_exeat=false",
+            **auth(token),
+        )
+
+        self.assertEqual(with_active.status_code, 200)
+        self.assertEqual(without_active.status_code, 200)
+        active_numbers = {
+            row["admission_no"] for row in with_active.json()["data"]
+        }
+        inactive_numbers = {
+            row["admission_no"] for row in without_active.json()["data"]
+        }
+        self.assertIn("ADM-001", active_numbers)
+        self.assertNotIn("ADM-001", inactive_numbers)
