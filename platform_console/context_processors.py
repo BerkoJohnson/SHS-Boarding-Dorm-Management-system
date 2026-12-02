@@ -1,0 +1,106 @@
+from django.conf import settings
+
+from platform_console.decorators import PLATFORM_ROLES
+from tenancy.models import InvoiceStatus, TenantInvoice
+
+
+def platform_navigation(request):
+    if not getattr(request, "is_platform_console", False):
+        return {}
+
+    context = {
+        "platform_environment": (
+            "Development" if settings.DEBUG else "Production"
+        ),
+        "platform_navigation": [],
+        "platform_overdue_invoice_count": 0,
+    }
+    user = getattr(request, "user", None)
+    if not user or not user.is_authenticated:
+        return context
+
+    operator_roles = set(
+        user.groups.filter(name__in=PLATFORM_ROLES).values_list(
+            "name", flat=True
+        )
+    )
+    is_operator = user.is_superuser or bool(operator_roles)
+    if not is_operator:
+        return context
+
+    route_name = getattr(
+        getattr(request, "resolver_match", None), "url_name", None
+    )
+    context.update(
+        {
+            "platform_navigation": [
+                {
+                    "label": "Overview",
+                    "icon": "overview",
+                    "url": "platform_console:dashboard",
+                    "active": route_name == "dashboard",
+                },
+                {
+                    "label": "Schools",
+                    "icon": "schools",
+                    "url": None,
+                    "active": route_name in {"tenant_list", "tenant_detail"},
+                },
+                {
+                    "label": "Onboarding",
+                    "icon": "onboarding",
+                    "url": None,
+                    "active": route_name in {"onboarding", "onboarding_detail"},
+                },
+                {
+                    "label": "Billing",
+                    "icon": "billing",
+                    "url": None,
+                    "active": route_name in {"billing", "invoice_detail"},
+                },
+                {
+                    "label": "Support",
+                    "icon": "support",
+                    "url": None,
+                    "active": route_name in {"support", "support_detail"},
+                },
+                {
+                    "label": "Platform",
+                    "icon": "platform",
+                    "url": None,
+                    "active": route_name in {"platform_settings", "platform_audit"},
+                },
+            ],
+            "platform_overdue_invoice_count": TenantInvoice.objects.filter(
+                status=InvoiceStatus.OVERDUE
+            ).count(),
+        }
+    )
+
+    role_labels = {
+        "platform_owner": "Platform Owner",
+        "platform_billing": "Platform Billing",
+        "platform_support": "Platform Support",
+    }
+    operator_role = next(
+        (role for role in PLATFORM_ROLES if role in operator_roles), None
+    )
+    operator_name = user.get_full_name().strip() or user.get_username()
+    name_parts = operator_name.split()
+    initials = (
+        "".join(part[0] for part in name_parts[:2]).upper()
+        if name_parts
+        else user.get_username()[:2].upper()
+    )
+    context.update(
+        {
+            "platform_operator_name": operator_name,
+            "platform_operator_initials": initials or "OP",
+            "platform_operator_role": (
+                "Superuser"
+                if user.is_superuser
+                else role_labels.get(operator_role, "Platform Operator")
+            ),
+        }
+    )
+    return context
