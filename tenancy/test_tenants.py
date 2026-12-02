@@ -363,15 +363,31 @@ class VerifiedDomainRoutingTests(SimpleTestCase):
 
     @override_settings(ALLOWED_HOSTS=["*"], PLATFORM_ADMIN_DOMAIN="admin.platform.internal")
     @patch("tenancy.middleware.Domain")
-    def test_platform_admin_domain_does_not_disclose_tenant_count(self, domain_model):
-        domain_model.objects.select_related.return_value.filter.return_value.first.return_value = (
-            None
-        )
-        middleware = VerifiedDomainRoutingMiddleware(lambda req: "unexpected")
+    def test_platform_admin_domain_routes_to_console_without_tenant_resolution(
+        self, domain_model
+    ):
+        domain_model.objects.filter.return_value.exists.return_value = False
+        captured = {}
+
+        def get_response(request):
+            captured["urlconf"] = request.urlconf
+            captured["is_platform_console"] = request.is_platform_console
+            captured["has_tenant"] = hasattr(request, "tenant")
+            return "response"
+
+        middleware = VerifiedDomainRoutingMiddleware(get_response)
         request = RequestFactory().get("/", HTTP_HOST="admin.platform.internal")
-        with self.assertRaises(Http404):
-            middleware(request)
-        domain_model.objects.values.assert_not_called()
+        with patch("tenancy.middleware.set_urlconf"), patch(
+            "tenancy.middleware.activate_public"
+        ):
+            response = middleware(request)
+        self.assertEqual(response, "response")
+        self.assertEqual(captured["urlconf"], "schoolsystem.urls_platform")
+        self.assertTrue(captured["is_platform_console"])
+        self.assertFalse(captured["has_tenant"])
+        domain_model.objects.filter.assert_called_once_with(
+            domain="admin.platform.internal"
+        )
 
 
 class DynamicCsrfMiddlewareTests(SimpleTestCase):
@@ -416,6 +432,40 @@ class DynamicCsrfMiddlewareTests(SimpleTestCase):
         )
         request.tenant = SimpleNamespace(pk=1)
 
+        self.assertFalse(middleware._origin_verified(request))
+
+    @override_settings(
+        TENANCY_ENABLED=True,
+        PLATFORM_ADMIN_DOMAIN="admin.platform.internal",
+        ALLOWED_HOSTS=["*"],
+    )
+    def test_accepts_the_configured_platform_origin(self):
+        from tenancy.middleware import DynamicCsrfMiddleware
+
+        middleware = DynamicCsrfMiddleware(lambda req: None)
+        request = RequestFactory().post(
+            "/login/",
+            HTTP_HOST="admin.platform.internal",
+            HTTP_ORIGIN="https://admin.platform.internal",
+            secure=True,
+        )
+        self.assertTrue(middleware._origin_verified(request))
+
+    @override_settings(
+        TENANCY_ENABLED=True,
+        PLATFORM_ADMIN_DOMAIN="admin.platform.internal",
+        ALLOWED_HOSTS=["*"],
+    )
+    def test_platform_origin_is_not_trusted_on_a_tenant_host(self):
+        from tenancy.middleware import DynamicCsrfMiddleware
+
+        middleware = DynamicCsrfMiddleware(lambda req: None)
+        request = RequestFactory().post(
+            "/login/",
+            HTTP_HOST="school.example.org",
+            HTTP_ORIGIN="https://admin.platform.internal",
+            secure=True,
+        )
         self.assertFalse(middleware._origin_verified(request))
 
     @override_settings(TENANCY_ENABLED=True)

@@ -1,9 +1,11 @@
 """
-Tenant routing and CSRF middleware for the multi-tenancy system.
+Tenant and platform-host routing plus CSRF middleware for the multi-tenancy
+system.
 
 VerifiedDomainRoutingMiddleware resolves the current tenant from the
-request hostname.  DynamicCsrfMiddleware extends Django's CsrfViewMiddleware
-to trust verified tenant domains automatically.
+request hostname or routes the reserved Platform Console host.
+DynamicCsrfMiddleware extends Django's CsrfViewMiddleware to trust the
+configured platform origin and verified tenant domains.
 """
 
 import ipaddress
@@ -95,8 +97,8 @@ class VerifiedDomainRoutingMiddleware:
       without a ``Domain`` record.
     * Correctly parses IPv6 bracket notation (e.g. ``[::1]:8000``)
       instead of splitting on ``:`` and producing garbage.
-    * Optionally allows a ``PLATFORM_ADMIN_DOMAIN`` setting for
-      platform-level admin access.
+    * Allows a reserved ``PLATFORM_ADMIN_DOMAIN`` setting for the
+      public-schema Platform Console.
     """
 
     def __init__(self, get_response):
@@ -131,20 +133,38 @@ class VerifiedDomainRoutingMiddleware:
                 "No active school is configured for this hostname."
             ) from error
 
-        # A platform hostname is not an authorization boundary. Until a
-        # platform-admin authentication surface exists, treat it as unknown.
         platform_admin_domain = getattr(
             settings, "PLATFORM_ADMIN_DOMAIN", None
         )
-        if platform_admin_domain and host == platform_admin_domain:
+        normalized_platform_domain = (
+            platform_admin_domain.strip().lower().rstrip(".")
+            if platform_admin_domain
+            else None
+        )
+        if (
+            normalized_platform_domain == host
+            and host not in self._public_website_hosts()
+        ):
             if is_api:
                 return _api_error(
                     request,
                     code="tenant_not_found",
-                    message="No active school is configured for this hostname.",
+                    message="This hostname does not serve the school API.",
                     status=404,
                 )
-            raise Http404("No active school is configured for this hostname.")
+            if Domain.objects.filter(domain=host).exists():
+                raise Http404(
+                    "The platform hostname is reserved and cannot serve a school."
+                )
+            request.is_platform_console = True
+            request.urlconf = settings.PLATFORM_CONSOLE_URLCONF
+            set_urlconf(request.urlconf)
+            try:
+                response = self.get_response(request)
+            finally:
+                activate_public()
+                set_urlconf(None)
+            return response
 
         # Public marketing website host: serve the public URLconf from the
         # public schema. Marketing pages therefore cannot reach any school's
@@ -160,11 +180,9 @@ class VerifiedDomainRoutingMiddleware:
                     ),
                     status=404,
                 )
-            # The public schema has no session table, so drop any session
-            # cookie before AuthenticationMiddleware runs. This keeps the
-            # public site stateless, prevents a lookup against a table that
-            # does not exist, and guarantees it can never inherit a staff
-            # session from a shared hostname.
+            # Keep the marketing host stateless and isolated from operator
+            # sessions, even though the public schema has session tables for
+            # the separately routed Platform Console.
             request.COOKIES.pop(settings.SESSION_COOKIE_NAME, None)
             request.is_public_website = True
             request.urlconf = settings.PUBLIC_WEBSITE_URLCONF
@@ -336,6 +354,30 @@ class DynamicCsrfMiddleware(CsrfViewMiddleware):
         expected_scheme = "https" if request.is_secure() else "http"
         if parsed.scheme != expected_scheme:
             return False
+        if (
+            parsed.username
+            or parsed.password
+            or parsed.path
+            or parsed.query
+            or parsed.fragment
+        ):
+            return False
+
+        platform_domain = getattr(settings, "PLATFORM_ADMIN_DOMAIN", None)
+        if platform_domain:
+            normalized_platform_domain = (
+                platform_domain.strip().lower().rstrip(".")
+            )
+            request_host = VerifiedDomainRoutingMiddleware._extract_hostname(
+                request
+            )
+            if (
+                request_host == normalized_platform_domain
+                and parsed.hostname
+                and parsed.hostname.lower().rstrip(".")
+                == normalized_platform_domain
+            ):
+                return True
 
         tenant = getattr(request, "tenant", None)
         tenant_id = getattr(tenant, "pk", None)

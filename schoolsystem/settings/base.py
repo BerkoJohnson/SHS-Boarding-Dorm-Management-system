@@ -77,10 +77,16 @@ TENANT_APPS = [
     "core",
 ]
 PUBLIC_APPS = [
+    # Operator authentication is public-schema scoped; the marketing host drops
+    # session cookies and remains stateless.
+    "django.contrib.auth",
     "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
     "django_pgschemas",
     "django_celery_beat",
     "tenancy",
+    "platform_console",
     # The public marketing website for Eden Creative Systems. It lives in the
     # public schema so its enquiry table can never be read from, or written to,
     # a school's tenant schema.
@@ -115,6 +121,7 @@ else:
         "django.contrib.staticfiles",
         "django_htmx",
         "django_celery_beat",
+        "platform_console",
         "core",
         "tenancy",
         "website",
@@ -160,6 +167,7 @@ TEMPLATES = [
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.header_context",
                 "website.context_processors.public_site",
+                "platform_console.context_processors.platform_navigation",
             ],
         },
     },
@@ -775,6 +783,12 @@ PUBLIC_WEBSITE_ENABLED = os.getenv(
 # TENANTS['public']['URLCONF'] key because django-pgschemas rejects the latter.
 PUBLIC_WEBSITE_URLCONF = os.getenv(
     "PUBLIC_WEBSITE_URLCONF", "schoolsystem.urls_public"
+).strip()
+
+# Platform Console is selected only by VerifiedDomainRoutingMiddleware for
+# PLATFORM_ADMIN_DOMAIN. It remains separate from the public marketing URLconf.
+PLATFORM_CONSOLE_URLCONF = os.getenv(
+    "PLATFORM_CONSOLE_URLCONF", "schoolsystem.urls_platform"
 ).strip()
 
 # Canonical origin used for absolute URLs, the sitemap, and Open Graph tags.

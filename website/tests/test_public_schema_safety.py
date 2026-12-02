@@ -47,9 +47,11 @@ class MarkPublicWebsiteMiddleware:
     Production does both of these things in
     ``tenancy.middleware.VerifiedDomainRoutingMiddleware``: it marks the request
     so templates skip school-specific context, and it drops the session cookie
-    so the marketing site stays stateless. Tenancy is disabled in the test
-    settings, so the same two steps are applied here. The middleware's own
-    behaviour is covered by ``test_public_host_routing``.
+    so the marketing site stays stateless and cannot inherit a Platform Console
+    operator session. The public schema has session tables for that separately
+    routed console. Tenancy is disabled in the test settings, so the same two
+    steps are applied here. The middleware's own behaviour is covered by
+    ``test_public_host_routing``.
     """
 
     def __init__(self, get_response):
@@ -157,11 +159,11 @@ class PublicPagesAreQueryFreeTests(TestCase):
                 self.assertEqual(response.status_code, 200)
 
     def test_stray_session_cookie_is_not_echoed_back(self):
-        """A hand-set ``sessionid`` must not be re-issued by the public site.
+        """A hand-set ``sessionid`` must not be re-issued by the marketing site.
 
-        The session cookie itself is dropped before the session middleware runs
-        (see ``test_public_host_routing``); here we assert the marketing pages
-        never start a session of their own.
+        The cookie is dropped before the session middleware runs (see
+        ``test_public_host_routing``); here we assert marketing pages do not
+        start a session of their own.
         """
         self.client.cookies["sessionid"] = "deadbeef" * 5
         response = self.client.get("/")

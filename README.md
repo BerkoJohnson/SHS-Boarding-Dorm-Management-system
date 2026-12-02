@@ -2742,6 +2742,27 @@ validated and cannot collide with reserved names; at most one primary domain per
 request to an unknown, unverified or inactive hostname receives a **404**. Remember there are no
 wildcards — every hostname (including each subdomain) needs its own verified `Domain` row.
 
+### Platform Console (Phase 0)
+
+The operator console is served only from the reserved `PLATFORM_ADMIN_DOMAIN` host. Configure it
+to a hostname distinct from both every school domain and `PUBLIC_WEBSITE_DOMAIN`; the marketing
+host remains stateless and tenant hosts continue to use only the school URLconf. Set
+`PLATFORM_CONSOLE_URLCONF=schoolsystem.urls_platform` and run the public-schema migrations before
+creating an operator:
+
+```powershell
+.\.venv\Scripts\python.exe .\manage.py migrate --schema public --settings=schoolsystem.settings.production
+.\.venv\Scripts\python.exe .\manage.py create_platform_operator operator-name `
+  --email operator@example.com --role platform_owner `
+  --settings=schoolsystem.settings.production
+```
+
+The command prompts for a password and assigns one of `platform_owner`,
+`platform_billing`, or `platform_support`. Auth and session tables are stored in the public schema
+for operators; school users and their sessions remain in each tenant schema. Phase 0 provides the
+operator sign-in, role guard, overview dashboard and audit-event service. Tenant management,
+onboarding jobs, billing workflows and support features are delivered in later phases.
+
 To convert an existing single-school install, use `migrate_legacy_school` (section 7.7).
 
 ---

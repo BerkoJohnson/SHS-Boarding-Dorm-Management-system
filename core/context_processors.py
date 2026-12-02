@@ -269,10 +269,11 @@ def header_context(request) -> Dict[str, Any]:
     Provides real-time operational alerts (overdue gate logs, pending approvals,
     critical incidents) and authenticated user state to templates inheriting base.html.
     """
-    # The public marketing website is served from the platform schema, which
-    # intentionally contains no school tables. Short-circuit before any query
-    # so that a public page render is entirely database-free.
-    if getattr(request, "is_public_website", False):
+    # Both public hosts lack school tables. The marketing site is stateless;
+    # the separately routed Platform Console uses only public-schema models.
+    if getattr(request, "is_public_website", False) or getattr(
+        request, "is_platform_console", False
+    ):
         return _guest_context(SchoolConfiguration())
 
     if not hasattr(request, "user") or not request.user.is_authenticated:

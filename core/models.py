@@ -5959,9 +5959,12 @@ class PushDevice(BaseModel):
 @receiver(post_save, sender=settings.AUTH_USER_MODEL)
 def ensure_user_profile(sender, instance, created, **kwargs):
     """Automatically provisions a UserProfile whenever a new User is registered."""
-    if created:
-        role = StaffRole.ADMIN if instance.is_superuser else StaffRole.UNASSIGNED
-        UserProfile.objects.get_or_create(user=instance, defaults={"role": role})
+    if not created:
+        return
+    if settings.TENANCY_ENABLED and get_current_schema().schema_name == "public":
+        return
+    role = StaffRole.ADMIN if instance.is_superuser else StaffRole.UNASSIGNED
+    UserProfile.objects.get_or_create(user=instance, defaults={"role": role})
 
 
 @receiver(post_save, sender=Exeat)

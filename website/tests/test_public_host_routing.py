@@ -223,8 +223,9 @@ class PublicHostDispatchTests(TestCase):
         PUBLIC_WEBSITE_DOMAIN="ecreativesys.com", PUBLIC_WEBSITE_ENABLED=True
     )
     def test_the_session_cookie_is_dropped_on_the_public_host(self):
-        """Keeps the public site stateless: the public schema has no session
-        table, and no staff session may be inherited."""
+        """The marketing host stays stateless and cannot inherit an operator
+        session, although the public schema has sessions for the Platform
+        Console on its separate reserved host."""
         _, captured = self._call(
             "ecreativesys.com", cookies={"sessionid": "abc123"}
         )
