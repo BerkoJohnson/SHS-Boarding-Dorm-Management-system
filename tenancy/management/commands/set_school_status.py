@@ -8,6 +8,7 @@ from django.db.migrations.executor import MigrationExecutor
 
 from core.models import StaffRole, UserProfile
 from tenancy.models import Domain, Tenant
+from tenancy.services.status import set_tenant_status
 from ._guided import launch_guided
 
 
@@ -87,54 +88,57 @@ class Command(BaseCommand):
         if tenant is None:
             raise CommandError(f"Tenant schema '{options['schema']}' was not found.")
 
-        if options["activate"]:
+        def activation_validator(target):
             if not Domain.objects.filter(
-                tenant=tenant,
+                tenant=target,
                 is_verified=True,
                 folder="",
             ).exists():
-                raise CommandError(
+                raise ValidationError(
                     "Add and verify at least one hostname before activating "
                     "the school."
                 )
-
-            # Verify the PostgreSQL schema exists and has been migrated.
             with connection.cursor() as cursor:
                 cursor.execute(
                     "SELECT 1 FROM information_schema.schemata "
                     "WHERE schema_name = %s",
-                    [tenant.schema_name],
+                    [target.schema_name],
                 )
                 if not cursor.fetchone():
-                    raise CommandError(
-                        f"PostgreSQL schema '{tenant.schema_name}' does not "
+                    raise ValidationError(
+                        f"PostgreSQL schema '{target.schema_name}' does not "
                         "exist. Run 'provision_school' or create the schema "
                         "before activating."
                     )
                 cursor.execute(
                     "SELECT 1 FROM information_schema.tables "
                     "WHERE table_schema = %s AND table_name = %s",
-                    [tenant.schema_name, "core_schoolconfiguration"],
+                    [target.schema_name, "core_schoolconfiguration"],
                 )
                 if not cursor.fetchone():
-                    raise CommandError(
-                        f"Schema '{tenant.schema_name}' has not been migrated. "
+                    raise ValidationError(
+                        f"Schema '{target.schema_name}' has not been migrated. "
                         "Run migrations before activating."
                     )
-
-            pending_migrations = _pending_tenant_migrations(tenant)
-            if pending_migrations:
-                migration_list = ", ".join(pending_migrations)
-                raise CommandError(
-                    f"Schema '{tenant.schema_name}' has unapplied tenant "
+            pending = _pending_tenant_migrations(target)
+            if pending:
+                migration_list = ", ".join(pending)
+                raise ValidationError(
+                    f"Schema '{target.schema_name}' has unapplied tenant "
                     f"migrations: {migration_list}. Run 'migrate "
-                    f"--schema={tenant.schema_name}' before activating."
+                    f"--schema={target.schema_name}' before activating."
                 )
+            _require_active_calendar(target)
+            _require_active_administrator(target)
 
-            _require_active_calendar(tenant)
-            _require_active_administrator(tenant)
-
-        tenant.is_active = options["activate"]
-        tenant.save(update_fields=["is_active"])
+        try:
+            tenant = set_tenant_status(
+                tenant,
+                is_active=bool(options["activate"]),
+                operator="cli",
+                activation_validator=activation_validator,
+            )
+        except ValidationError as error:
+            raise CommandError(error.messages[0]) from error
         state = "active" if tenant.is_active else "inactive"
         self.stdout.write(self.style.SUCCESS(f"School '{tenant.name}' is now {state}."))

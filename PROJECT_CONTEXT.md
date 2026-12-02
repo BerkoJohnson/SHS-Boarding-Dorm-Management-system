@@ -1413,3 +1413,83 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
 - The roll-call roster shows `Void Roll Call` only to authorized users for `In Progress` sessions that have not expired. Completed, expired, and voided sessions do not expose the button; server-side ownership and role checks remain authoritative.
 - **Verification:** the placement selector regressions and roll-call action visibility regression passed; `manage.py check` passed; `npm run test:js` passed (50/50). Browser check reproduced the duplicate-parameter failure before the scoped-include fix.
 
+## Platform Console — Phase 0
+
+- `tenancy.middleware.VerifiedDomainRoutingMiddleware` routes only the configured
+  `PLATFORM_ADMIN_DOMAIN` to `schoolsystem.urls_platform`; it keeps operator
+  sessions, while the public marketing host still drops session cookies and
+  tenant hosts remain routed through `schoolsystem.urls`.
+- `schoolsystem.settings.base.PUBLIC_APPS` contains public-schema auth, sessions,
+  messages and `platform_console`; tenant auth/session tables remain in tenant
+  schemas. The `platform_console` app has no database models. With tenancy
+  enabled, `core.ensure_user_profile` skips users created in `public` because
+  `UserProfile` is tenant-only.
+- `core.context_processors.header_context` must short-circuit for both
+  `is_public_website` and `is_platform_console`; neither public host has school
+  tables available to the global school header context.
+- `platform_console.decorators` requires a public-schema request without a
+  tenant and authorizes `platform_owner`, `platform_billing`, and
+  `platform_support` groups. Create initial operators with
+  `manage.py create_platform_operator`.
+- Phase 0 dashboard counts active/inactive tenants, overdue invoices and recent
+  `PlatformAuditLog` events. Jobs and support-ticket counts are intentionally
+  deferred until their later plan phases introduce those models.
+- `tenancy.services.audit.record_platform_event` is the shared audit-writing
+  entry point for upcoming web and CLI service extraction.
+- Run host/dashboard tests with the isolated Django test settings documented in
+  `task_plan.md`; run `python manage.py check`, tenancy migration checks, JS tests
+  and a temporary-output Tailwind build after template changes.
+- **Verified 2026-12-02:** Django checks passed with tenancy enabled and disabled;
+  `makemigrations --check --dry-run tenancy` reported no changes; 58 focused
+  platform, tenant-routing, CSRF, marketing-host and public-schema-safety tests
+  passed on a uniquely named test database; `npm run test:js` passed (48 tests);
+  `npm run build` regenerated `static/css/output.css` after the console templates
+  were added.
+
+## Platform Console — Phase 1 Tenant Management
+
+- Phase 1 adds the Platform Console Schools directory and tenant detail tabs:
+  overview, domains, plan/features, usage, local backup artifacts, and audit.
+  The directory and detail pages remain public-schema-only and use
+  `platform_required`; every mutation is recorded through
+  `tenancy.services.audit.record_platform_event`.
+- Shared tenant services live in `tenancy/services/tenants.py`,
+  `domains.py`, `status.py`, `features.py`, `usage.py`, and `backups.py`.
+  CLI domain/status operations delegate to the shared domain/status services;
+  the existing backup command remains CLI-orchestrated and Phase 1 lists only
+  existing local backup artifacts. Web-triggered backups stay deferred to
+  `PlatformJob` work in Phase 2.
+- Activation requires a verified domain, existing and migrated tenant schema,
+  active academic term, and active administrator. Domain mutations preserve
+  one primary domain and normalize/validate hostnames. Feature updates use plan
+  defaults for display and persist explicit overrides.
+
+## Platform Console — Shell and Overview
+
+- The console uses a full-viewport flex shell with a collapsible desktop sidebar,
+  a mobile drawer, a fixed command bar, and an independently scrolling
+  `#main-content` region. Its persistent operator workspace retains the dark
+  `#0b1120` sidebar, violet navigation accent, environment badge, and
+  Light/Dark/System theme preference.
+- The overview reads only public-schema platform models (`Tenant`, `Domain`,
+  `TenantSubscription`, `TenantInvoice`, `PlatformAuditLog`, and the public
+  `website.DemoRequest` model); never query tenant `core_*` models from this
+  console. Keep demo-enquiry snapshots limited to school, region, status, and
+  date rather than exposing contact details.
+- `platform_console.views.dashboard.dashboard_view` owns the dashboard metric
+  context; `platform_console.context_processors.platform_navigation` owns
+  operator navigation, initials, role labels, environment, and overdue-invoice
+  badge context. When adding console templates, preserve CSP nonces and use
+  `request.csp_nonce` for inline scripts and styles.
+- Verify with the focused platform dashboard/host-isolation tests and
+  `website.tests.test_public_schema_safety` on isolated PostgreSQL test
+  settings; also run `python manage.py check`, `npm run build`, and
+  `npm run test:js`.
+- **Verified 2026-12-02:** 16 platform dashboard/host-isolation tests passed
+  on a unique tenancy-enabled test database with Django's `ModelBackend`;
+  8 public-schema safety tests passed on a separate unique tenancy-off test
+  database. Django checks, Tailwind build, 48 JavaScript tests, and
+  `git diff --check` passed. The default role-aware auth backend currently
+  attempts to load tenant-only `core.UserProfile` during public-schema session
+  reloads; authentication backend changes were outside this approved UI scope.
+

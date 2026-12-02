@@ -18,10 +18,13 @@ from typing import Any, Dict, List, Optional
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
-from django.db import connection
 from django.utils import timezone
 
-from tenancy.models import Domain, PlanTier, PlatformAuditLog, Tenant, TenantSubscription
+from tenancy.models import PlanTier, Tenant
+from tenancy.services.tenants import (
+    get_tenant_directory,
+    get_tenant_student_count,
+)
 
 
 class Command(BaseCommand):
@@ -72,105 +75,47 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         """Execute tenant inventory query and render output."""
-        if not settings.TENANCY_ENABLED:
-            raise CommandError(
-                "Set TENANCY_ENABLED=true before using platform management commands."
-            )
-
-        # 1. Build QuerySet based on filters
-        qs = Tenant.objects.all().order_by("name")
-        filter_label = "All tenants"
-
-        if options.get("active"):
-            qs = qs.filter(is_active=True)
-            filter_label = "Active tenants only"
-        elif options.get("inactive"):
-            qs = qs.filter(is_active=False)
-            filter_label = "Inactive tenants only"
-
-        plan_filter = options.get("plan")
-        if plan_filter:
-            qs = qs.filter(subscription__plan_tier=plan_filter)
-            filter_label += f" [Plan: {plan_filter}]"
-
-        # 2. Gather data for each tenant
-        tenants_data: List[Dict[str, Any]] = []
-        total_enrolled = 0
-        active_count = 0
-        inactive_count = 0
-        pilot_count = 0
-
-        for tenant in qs:
-            if tenant.is_active:
-                active_count += 1
-            else:
-                inactive_count += 1
-
-            # Primary domain lookup
-            primary_domain = (
-                Domain.objects.filter(tenant=tenant, is_primary=True).first()
-                or Domain.objects.filter(tenant=tenant, is_verified=True).first()
-                or Domain.objects.filter(tenant=tenant).first()
-            )
-            domain_str = primary_domain.domain if primary_domain else "—"
-
-            # Subscription lookup
-            try:
-                sub = getattr(tenant, "subscription", None)
-                if sub is None:
-                    sub = TenantSubscription.objects.filter(tenant=tenant).first()
-            except Exception:
-                sub = None
-
-            plan_tier = sub.plan_tier if sub else PlanTier.FREE
-            plan_display = sub.get_plan_tier_display() if sub else "Free / Trial"
-
-            if plan_tier == PlanTier.PILOT:
-                pilot_count += 1
-
-            # Student headcount from tenant schema
-            enrolled_count = self._get_student_count(tenant)
-            if enrolled_count is not None:
-                total_enrolled += enrolled_count
-
-            tenants_data.append(
-                {
-                    "schema_name": tenant.schema_name,
-                    "name": tenant.name,
-                    "primary_domain": domain_str,
-                    "plan_tier": plan_tier,
-                    "plan_display": plan_display,
-                    "is_active": tenant.is_active,
-                    "enrolled_students": enrolled_count,
-                    "created_at": tenant.created_at.isoformat() if tenant.created_at else None,
-                }
-            )
-
-        # 3. Log Audit Trail
         try:
-            PlatformAuditLog.objects.create(
-                action="tenant_list",
-                tenant_schema="all",
-                detail=f"Listed tenants with filter '{filter_label}' (found {len(tenants_data)} tenants).",
+            result = get_tenant_directory(
+                status=(
+                    "active"
+                    if options.get("active")
+                    else "inactive"
+                    if options.get("inactive")
+                    else "all"
+                ),
+                plan=options.get("plan"),
                 operator=options.get("operator", "cli"),
-                metadata={
-                    "filter": filter_label,
-                    "count": len(tenants_data),
-                    "plan_filter": plan_filter,
-                },
             )
-        except Exception:
-            pass
+        except RuntimeError as error:
+            raise CommandError(str(error)) from error
+
+        tenants_data = [
+            {
+                key: row[key]
+                for key in (
+                    "schema_name",
+                    "name",
+                    "primary_domain",
+                    "plan_tier",
+                    "plan_display",
+                    "is_active",
+                    "enrolled_students",
+                    "created_at",
+                )
+            }
+            for row in result["tenants"]
+        ]
 
         # 4. Output either JSON or Rich Text
         if options.get("json"):
             payload = {
-                "filter": filter_label,
-                "total_tenants": len(tenants_data),
-                "active_tenants": active_count,
-                "inactive_tenants": inactive_count,
-                "pilot_tenants": pilot_count,
-                "total_enrolled_students": total_enrolled,
+                "filter": result["filter"],
+                "total_tenants": result["total_tenants"],
+                "active_tenants": result["active_tenants"],
+                "inactive_tenants": result["inactive_tenants"],
+                "pilot_tenants": result["pilot_tenants"],
+                "total_enrolled_students": result["total_enrolled_students"],
                 "tenants": tenants_data,
                 "generated_at": timezone.now().isoformat(),
             }
@@ -178,11 +123,11 @@ class Command(BaseCommand):
         else:
             self._print_rich_table(
                 tenants_data=tenants_data,
-                filter_label=filter_label,
-                active_count=active_count,
-                inactive_count=inactive_count,
-                pilot_count=pilot_count,
-                total_enrolled=total_enrolled,
+                filter_label=result["filter"],
+                active_count=result["active_tenants"],
+                inactive_count=result["inactive_tenants"],
+                pilot_count=result["pilot_tenants"],
+                total_enrolled=result["total_enrolled_students"],
             )
 
     def _get_student_count(self, tenant: Tenant) -> Optional[int]:
@@ -195,34 +140,7 @@ class Command(BaseCommand):
         Returns:
             int: Number of enrolled students, or None if the schema has not been migrated.
         """
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    """
-                    SELECT 1 FROM information_schema.tables 
-                    WHERE table_schema = %s AND table_name = 'core_student'
-                    """,
-                    [tenant.schema_name],
-                )
-                if not cursor.fetchone():
-                    return None
-
-            with tenant:
-                from core.models import Student
-
-                # Student.EnrollmentStatus.ENROLLED is 'Enrolled'
-                enrolled_status = getattr(
-                    getattr(Student, "EnrollmentStatus", None), "ENROLLED", "Enrolled"
-                )
-                return Student.objects.filter(status=enrolled_status).count()
-        except Exception:
-            try:
-                with tenant:
-                    from core.models import Student
-
-                    return Student.objects.count()
-            except Exception:
-                return None
+        return get_tenant_student_count(tenant)
 
     def _print_rich_table(
         self,

@@ -43,7 +43,7 @@ def platform_navigation(request):
                 {
                     "label": "Schools",
                     "icon": "schools",
-                    "url": None,
+                    "url": "platform_console:tenant_list",
                     "active": route_name in {"tenant_list", "tenant_detail"},
                 },
                 {
