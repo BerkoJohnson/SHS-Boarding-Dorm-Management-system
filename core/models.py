@@ -512,11 +512,6 @@ class House(BaseModel):
         super().save(*args, **kwargs)
         cache_delete_now_and_on_commit(f"sidebar_houses:{get_active_schema_name()}")
 
-    def delete(self, *args, **kwargs):
-        result = super().delete(*args, **kwargs)
-        cache_delete_now_and_on_commit(f"sidebar_houses:{get_active_schema_name()}")
-        return result
-
     def __str__(self):
         return self.name
 
@@ -5420,6 +5415,7 @@ class RollCallCorrection(BaseModel):
 
     class Status(models.TextChoices):
         PENDING = "pending", "Pending approval"
+        AWAITING_SECOND_APPROVAL = "awaiting_second", "Awaiting second approval"
         APPROVED = "approved", "Approved and applied"
         REJECTED = "rejected", "Rejected"
         CANCELLED = "cancelled", "Cancelled"
@@ -5454,7 +5450,7 @@ class RollCallCorrection(BaseModel):
     )
     requires_second_approval = models.BooleanField(default=False)
     status = models.CharField(
-        max_length=12,
+        max_length=20,
         choices=Status.choices,
         default=Status.PENDING,
     )
@@ -5470,6 +5466,20 @@ class RollCallCorrection(BaseModel):
     )
     reviewed_at = models.DateTimeField(null=True, blank=True)
     review_note = models.TextField(blank=True)
+    second_reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="second_reviewed_roll_call_corrections",
+    )
+    second_reviewed_by_name_snapshot = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+    )
+    second_reviewed_at = models.DateTimeField(null=True, blank=True)
+    second_review_note = models.TextField(blank=True)
     applied_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
@@ -5477,7 +5487,9 @@ class RollCallCorrection(BaseModel):
         constraints = [
             models.UniqueConstraint(
                 fields=["entry"],
-                condition=models.Q(status="pending"),
+                condition=models.Q(
+                    status__in=("pending", "awaiting_second")
+                ),
                 name="one_pending_roll_call_correction_per_entry",
             )
         ]
@@ -6464,19 +6476,6 @@ class FormMasterAssignment(BaseModel):
                 .first()
             )
             class_group.form_master = fallback.teacher if fallback else None
-            class_group.save(update_fields=["form_master", "updated_at"])
-        return result
-
-    def delete(self, *args, **kwargs):
-        should_clear = (
-            self._should_sync_live_class_group()
-            and self.class_group_id
-            and self.class_group.form_master_id == self.teacher_id
-        )
-        class_group = self.class_group if should_clear else None
-        result = super().delete(*args, **kwargs)
-        if class_group is not None:
-            class_group.form_master = None
             class_group.save(update_fields=["form_master", "updated_at"])
         return result
 

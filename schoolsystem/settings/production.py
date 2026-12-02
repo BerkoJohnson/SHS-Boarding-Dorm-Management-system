@@ -113,6 +113,11 @@ if not os.getenv("SERVER_EMAIL", "").strip():
         "Production requires an explicit SERVER_EMAIL address."
     )
 
+CSP_ENFORCE = os.getenv("CSP_ENFORCE", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+}
 CSP_REPORT_ONLY_POLICY = (
     "default-src 'self'; "
     "script-src 'self' 'unsafe-eval' 'nonce-{nonce}'; "

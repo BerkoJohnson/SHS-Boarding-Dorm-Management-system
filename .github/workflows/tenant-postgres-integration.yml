@@ -113,10 +113,10 @@ jobs:
           pg_restore --version
       - name: Check Django configuration
         run: python manage.py check --settings=schoolsystem.settings.test
-      - name: Run core regression suite
+      - name: Run full Django test suite
         run: >-
           python manage.py test
-          core
+          core tenancy website schoolsystem
           --settings=schoolsystem.settings.test
           --noinput
       - name: Check production security configuration
@@ -131,6 +131,12 @@ jobs:
           SECURE_HSTS_SECONDS: "31536000"
           DJANGO_ADMINS: "CI <ci@example.invalid>"
           SERVER_EMAIL: "ci@example.invalid"
+          DEFAULT_FROM_EMAIL: "ci@example.invalid"
+          CACHE_BACKEND: "django.core.cache.backends.redis.RedisCache"
+          CACHE_LOCATION: "redis://127.0.0.1:6379/1"
+          EMAIL_BACKEND: "django.core.mail.backends.smtp.EmailBackend"
+          EMAIL_HOST: "127.0.0.1"
+          EMAIL_PORT: "1025"
         run: >-
           python manage.py check
           --deploy

@@ -2281,3 +2281,133 @@ def subject_assessment_view(request, class_pk, subject_pk):
             "back_label": back_label,
         },
     )
+
+
+@never_cache
+@login_required
+@tenant_feature_required("academic_features")
+@require_GET
+def class_broadsheet_view(request, class_pk):
+    """Display a termly WASSCE broadsheet for a class."""
+    from core.services.teaching_learning import get_class_terminal_broadsheet
+
+    class_group = get_object_or_404(ClassGroup, pk=class_pk)
+    selected_year, active_term = _resolve_active_year_and_term(
+        request,
+        class_group=class_group,
+    )
+    profile = get_user_profile(request.user)
+    is_form_master = bool(
+        profile
+        and (
+            class_group.form_master_id == profile.pk
+            or (
+                selected_year
+                and FormMasterAssignment.objects.filter(
+                    academic_year=selected_year,
+                    class_group=class_group,
+                    teacher=profile,
+                    is_active=True,
+                ).exists()
+            )
+        )
+    )
+    if not (
+        request.user.is_superuser
+        or is_academic_head_or_admin(request.user)
+        or is_form_master
+    ):
+        raise PermissionDenied(
+            "Only Form Masters and Academic Leadership may view class broadsheets."
+        )
+    if selected_year is None:
+        messages.error(
+            request,
+            "Configure an active Academic Year before opening broadsheets.",
+        )
+        return redirect("core:teaching_hub")
+
+    broadsheet = get_class_terminal_broadsheet(
+        class_group=class_group,
+        academic_year=selected_year,
+        academic_term=active_term,
+    )
+    return render(
+        request,
+        "core/teachers/class_broadsheet.html",
+        {
+            "class_group": class_group,
+            "selected_year": selected_year,
+            "active_term": active_term,
+            "broadsheet": broadsheet,
+        },
+    )
+
+
+@never_cache
+@login_required
+@tenant_feature_required("academic_features")
+@require_GET
+def student_report_card_view(request, student_pk):
+    """Render a printable termly student report card."""
+    from core.services.teaching_learning import get_student_terminal_report_card
+
+    student = get_object_or_404(
+        Student.objects.select_related(
+            "class_group",
+            "house",
+            "programme",
+        ),
+        pk=student_pk,
+    )
+    selected_year, active_term = _resolve_active_year_and_term(
+        request,
+        class_group=student.class_group,
+    )
+    profile = get_user_profile(request.user)
+    is_form_master = bool(
+        profile
+        and student.class_group_id
+        and (
+            student.class_group.form_master_id == profile.pk
+            or (
+                selected_year
+                and FormMasterAssignment.objects.filter(
+                    academic_year=selected_year,
+                    class_group=student.class_group,
+                    teacher=profile,
+                    is_active=True,
+                ).exists()
+            )
+        )
+    )
+    if not (
+        request.user.is_superuser
+        or is_academic_head_or_admin(request.user)
+        or is_form_master
+    ):
+        raise PermissionDenied(
+            "Only Form Masters and Academic Leadership may open student report cards."
+        )
+    if selected_year is None:
+        messages.error(
+            request,
+            "Configure an active Academic Year before viewing report cards.",
+        )
+        return redirect("core:teaching_hub")
+
+    report_card = get_student_terminal_report_card(
+        student=student,
+        academic_year=selected_year,
+        academic_term=active_term,
+    )
+    return render(
+        request,
+        "core/teachers/student_report_card.html",
+        {
+            "student": student,
+            "selected_year": selected_year,
+            "active_term": active_term,
+            "report_card": report_card,
+        },
+    )

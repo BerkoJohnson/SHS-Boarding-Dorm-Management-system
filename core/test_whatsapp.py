@@ -391,6 +391,7 @@ class WhatsAppIntegrationTests(TestCase):
             administrator,
         )
 
+    @override_settings(BACKGROUND_JOBS_ENABLED=False)
     def test_signed_webhook_updates_delivery_status(self):
         delivery = WhatsAppDelivery.objects.create(
             event_type=WhatsAppDelivery.EventType.APPROVED,

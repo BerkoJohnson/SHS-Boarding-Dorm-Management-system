@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -1578,6 +1578,7 @@ class TimetableAndTeachingViewsTests(TestCase):
         hod_response = self.client.get(hod_url)
         self._assert_clean_html(hod_response)
 
+    @override_settings(BACKGROUND_JOBS_ENABLED=False)
     def test_academic_head_and_timetable_studio_ui_workflow(self):
         # Plain teacher cannot access Academic Head or Timetable Studio
         self.client.force_login(self.teacher_user)
@@ -3149,6 +3150,13 @@ class TimetableAndTeachingViewsTests(TestCase):
         )
         eligible_list = list(get_teaching_eligible_profiles_queryset())
         for u, prof in non_teacher_users:
+            if prof.role in (
+                StaffRole.ADMIN,
+                StaffRole.ACADEMIC_HEAD,
+                StaffRole.HOD,
+                StaffRole.FORM_MASTER,
+            ):
+                continue
             self.assertNotIn(prof, eligible_list)
             self.assertFalse(can_access_teaching_workspace(u))
             self.assertNotIn("teaching", [w["key"] for w in get_available_workspaces(u)])

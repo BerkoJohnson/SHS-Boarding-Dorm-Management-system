@@ -297,8 +297,9 @@ class PilotFeaturesAndFixesTests(TestCase):
         mock_tenant.__exit__.return_value = False
         mock_filter.return_value = [mock_tenant]
 
-        err_count = backup_active_tenants()
-        self.assertEqual(err_count, 0)
+        result = backup_active_tenants()
+        self.assertEqual(result["backed_up"], 1)
+        self.assertEqual(result["errors"], 0)
         mock_call_command.assert_called_once_with(
             "tenant_backup", schema="accra_high", verbosity=0
         )
@@ -306,8 +307,9 @@ class PilotFeaturesAndFixesTests(TestCase):
         # Simulate backup failure -> enters tenant context & notifies admins
         mock_call_command.reset_mock()
         mock_call_command.side_effect = RuntimeError("pg_dump missing")
-        err_count = backup_active_tenants()
-        self.assertEqual(err_count, 1)
+        result = backup_active_tenants()
+        self.assertEqual(result["backed_up"], 0)
+        self.assertEqual(result["errors"], 1)
         mock_tenant.__enter__.assert_called_once()
         self.assertTrue(
             StaffNotification.objects.filter(

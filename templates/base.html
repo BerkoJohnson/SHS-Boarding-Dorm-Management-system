@@ -71,13 +71,13 @@
   {# adoptedStyleSheets, which throws on iOS < 16.4 (e.g. iPhone 7/7 Plus, all iOS browsers #}
   {# use WebKit) and aborts htmx init, breaking global search. Indicator CSS lives below. #}
   <meta name="htmx-config" content='{"includeIndicatorCSS": false}'>
-  <script src="{% static 'js/modal_controller.js' %}" defer></script>
-  <script src="{% static 'js/htmx.min.js' %}" defer></script>
-  <script src="{% static 'js/table_pagination.js' %}" defer></script>
-  <script src="{% static 'js/alpine.min.js' %}" defer></script>
-  <script src="{% static 'js/form_drafts.js' %}" defer></script>
-  <script src="{% static 'js/client_telemetry.js' %}" defer></script>
-  <script src="{% static 'js/page_loading_indicator.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/modal_controller.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/htmx.min.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/table_pagination.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/alpine.min.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/form_drafts.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/client_telemetry.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/page_loading_indicator.js' %}" defer></script>
 
   <style nonce="{{ request.csp_nonce }}">
     [x-cloak] { display: none !important; }

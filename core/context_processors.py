@@ -67,27 +67,20 @@ def invalidate_header_context_cache(user_id=None, schema_name=None, request=None
     """Invalidate cached header alerts and sidebar house counts when data changes."""
     resolved_schema = schema_name or _resolve_header_cache_schema(request)
     cache.delete(f"sidebar_houses:{resolved_schema}")
-    if resolved_schema != "public":
-        cache.delete("sidebar_houses:public")
 
     version_key = f"header_alerts_ver:{resolved_schema}"
     try:
-        cache.incr(version_key)
+        header_version = cache.incr(version_key)
     except ValueError:
-        cache.set(version_key, 1, timeout=None)
-    if resolved_schema != "public":
-        public_version_key = "header_alerts_ver:public"
-        try:
-            cache.incr(public_version_key)
-        except ValueError:
-            cache.set(public_version_key, 1, timeout=None)
+        header_version = 1
+        cache.set(version_key, header_version, timeout=None)
 
     resolved_user_id = getattr(user_id, "pk", user_id)
     if not resolved_user_id:
         return
-    cache.delete(f"header_alerts:{resolved_schema}:{resolved_user_id}")
-    if resolved_schema != "public":
-        cache.delete(f"header_alerts:public:{resolved_user_id}")
+    cache.delete(
+        f"header_alerts:{resolved_schema}:{resolved_user_id}:v{header_version}"
+    )
 
 
 def _is_htmx_partial_request(request) -> bool:

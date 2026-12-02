@@ -18,11 +18,13 @@ from django.urls import include, path
 
 from core.api.views import meta as public_api
 from core.api.views import telemetry
+from core import views as core_views
 from website import views
 
 urlpatterns = [
     path("api/v1/telemetry/client-error/", telemetry.report_client_error, name="public_report_client_error"),
     path("api/v1/public/schools/", public_api.public_schools, name="public_schools"),
+    path("webhooks/whatsapp/", core_views.whatsapp_webhook_view, name="public_whatsapp_webhook"),
     path("robots.txt", views.robots_txt, name="public_robots_txt"),
     path("sitemap.xml", views.sitemap_xml, name="public_sitemap_xml"),
     path("", include("website.urls")),

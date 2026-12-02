@@ -2583,3 +2583,158 @@ def get_teacher_workspace_overview(
         "period_report": period_report,
     }
 
+
+def get_student_terminal_report_card(
+    *,
+    student: Student,
+    academic_year: AcademicYear,
+    academic_term: Optional[AcademicTerm] = None,
+) -> Dict[str, Any]:
+    """Compile a student's terminal subject totals and attendance summary."""
+    _require_academic_features_enabled()
+    totals_qs = TotalAssessment.objects.filter(
+        student=student,
+        assessment__academic_year=academic_year,
+    ).select_related(
+        "assessment__subject",
+        "assessment__teacher__user",
+        "assessment__academic_term",
+    )
+    if academic_term is not None:
+        totals_qs = totals_qs.filter(
+            assessment__academic_term=academic_term
+        )
+
+    subjects_rows = []
+    sum_total = Decimal("0.00")
+    for total in totals_qs.order_by("assessment__subject__name"):
+        sum_total += total.total_score
+        subjects_rows.append(
+            {
+                "subject": total.assessment.subject,
+                "scaled_classwork": total.scaled_classwork_score,
+                "scaled_exam": total.scaled_exam_score,
+                "total_score": total.total_score,
+                "grade": total.grade,
+                "remarks": total.remarks,
+                "position": total.position,
+                "teacher": total.assessment.teacher,
+            }
+        )
+
+    attendance_qs = ClassAttendanceRecord.objects.filter(
+        student=student,
+        class_attendance__academic_year=academic_year,
+    )
+    if academic_term is not None:
+        attendance_qs = attendance_qs.filter(
+            class_attendance__academic_term=academic_term
+        )
+    attendance_total = attendance_qs.count()
+    attendance_present = attendance_qs.filter(
+        status__in=(
+            ClassAttendanceRecord.Status.PRESENT,
+            ClassAttendanceRecord.Status.LATE,
+        )
+    ).count()
+
+    average_score = (
+        (sum_total / Decimal(len(subjects_rows))).quantize(
+            TWOPLACES,
+            rounding=ROUND_HALF_UP,
+        )
+        if subjects_rows
+        else Decimal("0.00")
+    )
+    return {
+        "student": student,
+        "academic_year": academic_year,
+        "academic_term": academic_term,
+        "subjects": subjects_rows,
+        "subject_count": len(subjects_rows),
+        "average_score": average_score,
+        "attendance_present": attendance_present,
+        "attendance_total": attendance_total,
+    }
+
+
+def get_class_terminal_broadsheet(
+    *,
+    class_group: ClassGroup,
+    academic_year: AcademicYear,
+    academic_term: Optional[AcademicTerm] = None,
+) -> Dict[str, Any]:
+    """Compile a ranked subject-by-student terminal assessment matrix."""
+    _require_academic_features_enabled()
+    students = list(
+        Student.objects.filter(
+            class_group=class_group,
+            status=Student.EnrollmentStatus.ENROLLED,
+        ).order_by("full_name")
+    )
+    totals_qs = TotalAssessment.objects.filter(
+        assessment__academic_year=academic_year,
+        assessment__class_group=class_group,
+    ).select_related("assessment__subject", "student")
+    if academic_term is not None:
+        totals_qs = totals_qs.filter(
+            assessment__academic_term=academic_term
+        )
+
+    subjects_map: Dict[Any, Subject] = {}
+    score_matrix: Dict[Any, Dict[Any, TotalAssessment]] = defaultdict(dict)
+    for total in totals_qs:
+        subjects_map[total.assessment.subject_id] = total.assessment.subject
+        score_matrix[total.student_id][total.assessment.subject_id] = total
+
+    subjects = sorted(
+        subjects_map.values(),
+        key=lambda subject: subject.display_label,
+    )
+    rows = []
+    for student in students:
+        student_scores = score_matrix.get(student.pk, {})
+        cells = [student_scores.get(subject.pk) for subject in subjects]
+        recorded = [cell.total_score for cell in cells if cell is not None]
+        average = (
+            (sum(recorded, Decimal("0.00")) / Decimal(len(recorded))).quantize(
+                TWOPLACES,
+                rounding=ROUND_HALF_UP,
+            )
+            if recorded
+            else Decimal("0.00")
+        )
+        rows.append(
+            {
+                "student": student,
+                "cells": cells,
+                "subjects_assessed": len(recorded),
+                "average_score": average,
+            }
+        )
+
+    rows.sort(
+        key=lambda row: (
+            -row["average_score"],
+            row["student"].full_name,
+        )
+    )
+    current_rank = 0
+    last_average: Optional[Decimal] = None
+    for index, row in enumerate(rows, start=1):
+        if row["subjects_assessed"] == 0:
+            row["rank"] = None
+            continue
+        if last_average is None or row["average_score"] < last_average:
+            current_rank = index
+            last_average = row["average_score"]
+        row["rank"] = current_rank
+
+    return {
+        "class_group": class_group,
+        "academic_year": academic_year,
+        "academic_term": academic_term,
+        "subjects": subjects,
+        "rows": rows,
+    }
+

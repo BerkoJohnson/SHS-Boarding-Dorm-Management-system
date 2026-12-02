@@ -181,7 +181,10 @@ def review_roll_call_correction(correction, *, reviewer, approve, review_note=""
         .select_related("entry__session", "entry__student")
         .get(pk=correction.pk)
     )
-    if locked.status != RollCallCorrection.Status.PENDING:
+    if locked.status not in (
+        RollCallCorrection.Status.PENDING,
+        RollCallCorrection.Status.AWAITING_SECOND_APPROVAL,
+    ):
         raise RollCallCorrectionError(
             "This correction has already been decided.",
             code="correction_decided",
@@ -206,10 +209,25 @@ def review_roll_call_correction(correction, *, reviewer, approve, review_note=""
         )
 
     if not approve:
+        awaiting_second = (
+            locked.status == RollCallCorrection.Status.AWAITING_SECOND_APPROVAL
+        )
         locked.status = RollCallCorrection.Status.REJECTED
-        locked.reviewed_by = reviewer
-        locked.reviewed_at = timezone.now()
-        locked.review_note = (review_note or "").strip()
+        if not awaiting_second:
+            if locked.reviewed_by_id is None:
+                locked.reviewed_by = reviewer
+                locked.reviewed_by_name_snapshot = (
+                    reviewer.get_full_name() or reviewer.get_username()
+                )
+                locked.reviewed_at = timezone.now()
+                locked.review_note = (review_note or "").strip()
+            else:
+                locked.second_reviewed_by = reviewer
+                locked.second_reviewed_by_name_snapshot = (
+                    reviewer.get_full_name() or reviewer.get_username()
+                )
+                locked.second_reviewed_at = timezone.now()
+                locked.second_review_note = (review_note or "").strip()
         locked.save()
         _notify_requester(locked, approved=False)
         AuditEvent.record(
@@ -249,6 +267,57 @@ def review_roll_call_correction(correction, *, reviewer, approve, review_note=""
         )
 
     now = timezone.now()
+    if (
+        locked.requires_second_approval
+        and locked.status == RollCallCorrection.Status.PENDING
+    ):
+        locked.status = RollCallCorrection.Status.AWAITING_SECOND_APPROVAL
+        locked.reviewed_by = reviewer
+        locked.reviewed_by_name_snapshot = (
+            reviewer.get_full_name() or reviewer.get_username()
+        )
+        locked.reviewed_at = now
+        locked.review_note = (review_note or "").strip()
+        locked.save(
+            update_fields=[
+                "status",
+                "reviewed_by",
+                "reviewed_by_name_snapshot",
+                "reviewed_at",
+                "review_note",
+                "updated_at",
+            ]
+        )
+        _notify_approvers(locked)
+        return locked
+
+    is_second_approval = (
+        locked.requires_second_approval
+        and locked.status == RollCallCorrection.Status.AWAITING_SECOND_APPROVAL
+    )
+    if (
+        locked.requires_second_approval
+        and is_second_approval
+    ):
+        if reviewer.pk == locked.reviewed_by_id:
+            raise RollCallCorrectionError(
+                "A different authorized administrator or Senior Housemaster must provide the second approval.",
+                code="distinct_second_approver_required",
+            )
+        locked.second_reviewed_by = reviewer
+        locked.second_reviewed_by_name_snapshot = (
+            reviewer.get_full_name() or reviewer.get_username()
+        )
+        locked.second_reviewed_at = now
+        locked.second_review_note = (review_note or "").strip()
+    else:
+        locked.reviewed_by = reviewer
+        locked.reviewed_by_name_snapshot = (
+            reviewer.get_full_name() or reviewer.get_username()
+        )
+        locked.reviewed_at = now
+        locked.review_note = (review_note or "").strip()
+
     RollCallEntry.objects.filter(pk=entry.pk).update(
         status=locked.requested_status,
         remarks=locked.requested_remarks,
@@ -291,9 +360,13 @@ def review_roll_call_correction(correction, *, reviewer, approve, review_note=""
         )
 
     locked.status = RollCallCorrection.Status.APPROVED
-    locked.reviewed_by = reviewer
-    locked.reviewed_at = now
-    locked.review_note = (review_note or "").strip()
+    if not is_second_approval:
+        locked.reviewed_by = reviewer
+        locked.reviewed_by_name_snapshot = (
+            reviewer.get_full_name() or reviewer.get_username()
+        )
+        locked.reviewed_at = now
+        locked.review_note = (review_note or "").strip()
     locked.applied_at = now
     locked.save()
     _notify_requester(locked, approved=True)

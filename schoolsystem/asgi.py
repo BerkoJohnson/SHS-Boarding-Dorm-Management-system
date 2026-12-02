@@ -11,10 +11,8 @@ import os
 
 from django.core.asgi import get_asgi_application
 
-if not os.getenv('DJANGO_SETTINGS_MODULE'):
-    if os.getenv('RENDER') == 'true' or os.getenv('PORT'):
-        os.environ['DJANGO_SETTINGS_MODULE'] = 'schoolsystem.settings.production'
-    else:
-        os.environ['DJANGO_SETTINGS_MODULE'] = 'schoolsystem.settings.development'
+from schoolsystem.settings.runtime import select_settings
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", select_settings())
 
 application = get_asgi_application()

@@ -670,7 +670,6 @@ EMAIL_ADMINS_ON_DEBUG = os.getenv("EMAIL_ADMINS_ON_DEBUG", "false").strip().lowe
 }
 mail_admins_filters = [] if EMAIL_ADMINS_ON_DEBUG else ["require_debug_false"]
 
-SERVER_EMAIL = os.getenv("SERVER_EMAIL", "server-error@localhost").strip()
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").strip().upper()
 LOGGING = {
     "version": 1,
@@ -711,12 +710,12 @@ LOGGING = {
         },
         "core": {
             "handlers": ["console", "mail_admins"],
-            "level": "ERROR",
+            "level": LOG_LEVEL,
             "propagate": False,
         },
         "tenancy": {
             "handlers": ["console", "mail_admins"],
-            "level": "ERROR",
+            "level": LOG_LEVEL,
             "propagate": False,
         },
     },

@@ -458,17 +458,46 @@ def redeem_invite(request):
         profile, _ = UserProfile.objects.get_or_create(user=user)
         profile.role = invite.role
         profile.phone_number = phone_number[:17]
-        profile.save()
+        profile.save(update_fields=["role", "phone_number", "updated_at"])
 
         if invite.role in ONBOARDING_HOUSE_ROLES or invite.role == StaffRole.SENIOR_HOUSEMASTER:
-            staff_id = (invite.staff_id or f"STF-{uuid.uuid4().hex[:8].upper()}")[:30]
+            candidate_staff_id = (invite.staff_id or "").strip()[:30]
+            if not candidate_staff_id or HouseMaster.objects.filter(
+                staff_id__iexact=candidate_staff_id
+            ).exists():
+                candidate_staff_id = f"STF-{uuid.uuid4().hex[:8].upper()}"
+            target_house = (
+                invite.house
+                if invite.role != StaffRole.SENIOR_HOUSEMASTER
+                else None
+            )
             HouseMaster.objects.create(
                 user=user,
                 full_name=f"{first_name} {last_name}".strip() or username,
-                staff_id=staff_id,
+                staff_id=candidate_staff_id,
                 phone_number=phone_number[:17],
-                house=invite.house if invite.role != StaffRole.SENIOR_HOUSEMASTER else None,
+                house=target_house,
                 is_senior_housemaster=invite.role == StaffRole.SENIOR_HOUSEMASTER,
+            )
+            from core.models import Dormitory
+            from core.services.staff_account import sync_staff_account_lifecycle
+
+            dormitories = (
+                list(Dormitory.objects.filter(house=target_house).order_by("name"))
+                if target_house is not None
+                and invite.role in ONBOARDING_HOUSE_ROLES
+                else []
+            )
+            sync_staff_account_lifecycle(
+                user,
+                profile,
+                role=invite.role,
+                phone_number=phone_number[:17],
+                house=target_house,
+                house_provided=True,
+                dormitories=dormitories,
+                dormitories_provided=bool(dormitories),
+                actor=user,
             )
 
         invite.accept(user)

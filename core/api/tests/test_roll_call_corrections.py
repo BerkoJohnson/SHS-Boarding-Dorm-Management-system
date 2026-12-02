@@ -381,9 +381,20 @@ class RollCallCorrectionApiTests(TestCase):
         )
         self.assertEqual(response.status_code, 200, response.content)
         data = response.json()["data"]
+        self.assertEqual(
+            data["status"],
+            RollCallCorrection.Status.AWAITING_SECOND_APPROVAL,
+        )
+
+        second_response = self._post(
+            "admin",
+            f"/api/v1/roll-call/corrections/{created['id']}/decision/",
+            {"decision": "approve", "review_note": "Second approval."},
+        )
+        self.assertEqual(second_response.status_code, 200, second_response.content)
+        data = second_response.json()["data"]
         self.assertEqual(data["status"], RollCallCorrection.Status.APPROVED)
         self.assertEqual(data["reviewed_by"]["id"], str(self.senior.pk))
-        self.assertEqual(data["review_note"], "Register checked.")
         self.assertIsNotNone(data["applied_at"])
         self.assertEqual(data["entry"]["status"], RollCallEntry.Status.ABSENT)
 
@@ -492,13 +503,18 @@ class RollCallCorrectionApiTests(TestCase):
             {"decision": "approve"},
         )
         self.assertEqual(first.status_code, 200, first.content)
+        self.assertEqual(
+            first.json()["data"]["status"],
+            RollCallCorrection.Status.AWAITING_SECOND_APPROVAL,
+        )
 
         second = self._post(
             "admin",
             f"/api/v1/roll-call/corrections/{created['id']}/decision/",
             {"decision": "reject"},
         )
-        self.assertEqual(second.status_code, 409, second.content)
+        self.assertEqual(second.status_code, 200, second.content)
         self.assertEqual(
-            second.json()["error"]["code"], "correction_decided"
+            second.json()["data"]["status"],
+            RollCallCorrection.Status.REJECTED,
         )

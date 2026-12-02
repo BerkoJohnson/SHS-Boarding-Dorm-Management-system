@@ -16,14 +16,20 @@ from ._guided import ask, choose, choose_tenant
 
 ROLE_MAP = {
     "admin": StaffRole.ADMIN,
+    "domestic-head": StaffRole.DOMESTIC_HEAD,
+    "academic-head": StaffRole.ACADEMIC_HEAD,
     "senior-housemaster": StaffRole.SENIOR_HOUSEMASTER,
     "housemaster": StaffRole.HOUSEMASTER,
     "house-tutor": StaffRole.HOUSE_TUTOR,
+    "hod": StaffRole.HOD,
+    "form-master": StaffRole.FORM_MASTER,
+    "teacher": StaffRole.TEACHER,
     "gate-officer": StaffRole.GATE_OFFICER,
     "medical": StaffRole.MEDICAL,
+    "counsellor": StaffRole.COUNSELLOR,
 }
 ROLE_CHOICES = ("superadmin", *ROLE_MAP)
-HOUSEMASTER_ROLES = {"senior-housemaster", "housemaster"}
+HOUSEMASTER_ROLES = {"senior-housemaster", "housemaster", "house-tutor"}
 
 
 class Command(BaseCommand):
@@ -217,8 +223,8 @@ class Command(BaseCommand):
             if missing:
                 names = ", ".join(f"--{name.replace('_', '-')}" for name in missing)
                 raise CommandError(f"{role_name} accounts require {names}.")
-            if role_name == "housemaster" and not options["house"]:
-                raise CommandError("Housemaster accounts require --house.")
+            if role_name in {"housemaster", "house-tutor"} and not options["house"]:
+                raise CommandError(f"{role_name} accounts require --house.")
         elif options["house"] or options["staff_id"] or options["phone_number"]:
             raise CommandError(
                 "--house, --staff-id, and --phone-number are only valid for "

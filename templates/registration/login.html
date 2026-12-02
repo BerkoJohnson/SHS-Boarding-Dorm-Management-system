@@ -15,9 +15,9 @@
   <!-- Interactive UI Libraries -->
   {# See base.html: avoids htmx 4 constructable-stylesheet crash on iOS < 16.4. #}
   <meta name="htmx-config" content='{"includeIndicatorCSS": false}'>
-  <script src="{% static 'js/htmx.min.js' %}" defer></script>
-  <script src="{% static 'js/alpine.min.js' %}" defer></script>
-  <script src="{% static 'js/page_loading_indicator.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/htmx.min.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/alpine.min.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/page_loading_indicator.js' %}" defer></script>
 
     <style nonce="{{ request.csp_nonce }}">
         [x-cloak] { display: none !important; }

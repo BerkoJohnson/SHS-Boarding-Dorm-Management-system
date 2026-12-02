@@ -3,6 +3,7 @@ from django.urls import path, re_path
 
 from core.api.views import (
     auth,
+    academics,
     conduct,
     configuration,
     configuration_entities,
@@ -22,6 +23,7 @@ from core.api.views import (
     search,
     sms,
     sms_optouts,
+    campus_care,
     students,
     telemetry,
 )
@@ -451,6 +453,39 @@ urlpatterns = [
     ),
     # Home summary
     path("dashboard/", dashboard.dashboard, name="dashboard"),
+    path("academics/timetable/", academics.my_timetable, name="academics_timetable"),
+    path(
+        "academics/classes/<uuid:class_group_id>/attendance/",
+        academics.class_attendance,
+        name="academics_class_attendance",
+    ),
+    path(
+        "academics/classes/<uuid:class_group_id>/subjects/<uuid:subject_id>/attendance/",
+        academics.lesson_attendance,
+        name="academics_lesson_attendance",
+    ),
+    path(
+        "academics/classes/<uuid:class_group_id>/subjects/<uuid:subject_id>/assessments/",
+        academics.subject_assessment_summary,
+        name="academics_subject_assessments",
+    ),
+    path(
+        "academics/conduct/referrals/",
+        academics.submit_incident_referral,
+        name="academics_incident_referral",
+    ),
+    path("sick-bay/", campus_care.sick_bay_visits, name="sick_bay_visits"),
+    path(
+        "sick-bay/<uuid:visit_id>/checkout/",
+        campus_care.sick_bay_checkout,
+        name="sick_bay_checkout",
+    ),
+    path("gate/visitors/", campus_care.gate_visitors, name="gate_visitors"),
+    path(
+        "gate/visitors/<uuid:visitor_id>/checkout/",
+        campus_care.gate_visitor_checkout,
+        name="gate_visitor_checkout",
+    ),
     path("search/", search.global_search, name="global_search"),
     # Public (unauthenticated)
     path("public/school/", meta.public_school, name="public_school"),

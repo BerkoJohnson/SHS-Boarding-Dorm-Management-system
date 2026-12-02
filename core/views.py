@@ -9442,7 +9442,6 @@ def staff_password_reset_confirm_view(request, uidb64, token):
             client_ip(request),
             limit=10,
             window=300,
-            fail_closed=True,
         ):
             return HttpResponse(
                 "Too many password reset attempts. Please try again later.",
@@ -10112,8 +10111,17 @@ def whatsapp_webhook_view(request):
         return HttpResponseBadRequest("Invalid JSON payload.")
     if not isinstance(payload, dict):
         return HttpResponseBadRequest("Invalid webhook payload.")
-    process_webhook_statuses(payload)
-    process_webhook_messages(payload)
+    if getattr(settings, "BACKGROUND_JOBS_ENABLED", False):
+        from core.tasks import process_whatsapp_webhook_payload_task
+        from schoolsystem.cache import get_active_schema_name
+
+        process_whatsapp_webhook_payload_task.delay(
+            payload=payload,
+            tenant_schema=get_active_schema_name(),
+        )
+    else:
+        process_webhook_statuses(payload)
+        process_webhook_messages(payload)
     return HttpResponse("EVENT_RECEIVED", content_type="text/plain")
 
 

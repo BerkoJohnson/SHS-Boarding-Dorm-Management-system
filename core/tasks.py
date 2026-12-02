@@ -816,12 +816,27 @@ def _send_daily_boarding_digest_for_current_tenant() -> int:
 
 
 @shared_task
-def backup_active_tenants() -> int:
-    """Run scheduled database backups for active schools."""
+def backup_active_tenants() -> dict:
+    """Run scheduled database backups for active tenant or public schema."""
     from django.core.management import call_command
     from core.models import StaffNotification, UserProfile, StaffRole
 
     errors = []
+    backed_up = 0
+
+    def _notify_admins(scope_label: str, err_msg: str) -> None:
+        admin_profiles = UserProfile.objects.filter(
+            user__is_active=True,
+            role=StaffRole.ADMIN,
+        ).select_related("user")
+        for profile in admin_profiles:
+            StaffNotification.objects.create(
+                user=profile.user,
+                kind=StaffNotification.Kind.SYSTEM_ALERT,
+                title="Scheduled Backup Alert",
+                message=f"Backup failed for {scope_label}: {err_msg[:400]}",
+            )
+
     if getattr(settings, "TENANCY_ENABLED", False):
         from tenancy.models import Tenant
 
@@ -829,50 +844,136 @@ def backup_active_tenants() -> int:
         for tenant in tenants:
             try:
                 call_command("tenant_backup", schema=tenant.schema_name, verbosity=0)
+                backed_up += 1
             except Exception as e:
                 logger.exception(
                     "Scheduled backup failed for tenant %s", tenant.schema_name
                 )
                 errors.append((tenant, f"{tenant.name} ({tenant.schema_name}): {e}"))
-    else:
-        logger.info("Single school scheduled backup checkpoint")
-
-    if errors:
-        if getattr(settings, "TENANCY_ENABLED", False):
-            for tenant, err_msg in errors:
-                try:
-                    with tenant:
-                        admin_profiles = UserProfile.objects.filter(
-                            user__is_active=True, role=StaffRole.ADMIN
-                        ).select_related("user")
-                        for profile in admin_profiles:
-                            StaffNotification.objects.create(
-                                user=profile.user,
-                                kind=StaffNotification.Kind.SYSTEM_ALERT,
-                                title="Scheduled Backup Alert",
-                                message=f"Backup completed with errors: {err_msg[:450]}",
-                            )
-                except Exception:
-                    logger.exception(
-                        "Failed to dispatch backup alert notification for tenant %s",
-                        tenant.schema_name,
-                    )
-        else:
+        for tenant, err_msg in errors:
             try:
-                admin_profiles = UserProfile.objects.filter(
-                    user__is_active=True, role=StaffRole.ADMIN
-                ).select_related("user")
-                err_summary = "; ".join(msg for _, msg in errors)[:450]
-                for profile in admin_profiles:
-                    StaffNotification.objects.create(
-                        user=profile.user,
-                        kind=StaffNotification.Kind.SYSTEM_ALERT,
-                        title="Scheduled Backup Alert",
-                        message=f"Backup completed with errors: {err_summary}",
-                    )
+                with tenant:
+                    _notify_admins(tenant.name, err_msg)
             except Exception:
-                logger.exception("Failed to dispatch backup alert notification")
-    return len(errors)
+                logger.exception(
+                    "Failed notifying admins for backup failure in %s",
+                    tenant.schema_name,
+                )
+    else:
+        try:
+            call_command("tenant_backup", schema="public", verbosity=0)
+            backed_up += 1
+        except Exception as e:
+            logger.exception("Scheduled backup failed for single-school public schema")
+            errors.append((None, str(e)))
+            try:
+                _notify_admins("default schema", str(e))
+            except Exception:
+                logger.exception(
+                    "Failed notifying single-school admins of backup failure"
+                )
+
+    return {"backed_up": backed_up, "errors": len(errors)}
+
+
+@shared_task(bind=True, max_retries=3, default_retry_delay=15)
+@_with_tenant_schema
+def process_whatsapp_webhook_payload_task(
+    self,
+    *,
+    payload: dict,
+    tenant_schema: str | None = None,
+) -> dict:
+    """Process WhatsApp webhook payloads off the HTTP request thread."""
+    from core.services.whatsapp import (
+        process_webhook_messages,
+        process_webhook_statuses,
+    )
+
+    statuses = process_webhook_statuses(payload)
+    replies = process_webhook_messages(payload)
+    return {"statuses": statuses, "replies": replies}
+
+
+@shared_task(bind=True, max_retries=0)
+@_with_tenant_schema
+def generate_timetable_async_task(
+    self,
+    *,
+    academic_year_id: str,
+    triggered_by_id: int | None = None,
+    tenant_schema: str | None = None,
+) -> dict:
+    """Generate a timetable in a Celery worker and cache progress."""
+    from django.contrib.auth import get_user_model
+    from django.core.cache import cache
+
+    from core.models import AcademicYear
+    from core.services.timetable import GeneticTimetableGeneratorV2
+
+    year_pk = _as_uuid(academic_year_id)
+    if year_pk is None:
+        raise ValueError("A valid academic year ID is required.")
+
+    progress_key = (
+        f"timetable_gen:{tenant_schema or 'public'}:{academic_year_id}"
+    )
+    cache.set(
+        progress_key,
+        {"state": "running", "percent": 5, "stage": "Initializing solver"},
+        timeout=3600,
+    )
+
+    def _on_progress(percent: int, stage: str):
+        cache.set(
+            progress_key,
+            {
+                "state": "running",
+                "percent": int(percent),
+                "stage": str(stage),
+            },
+            timeout=3600,
+        )
+
+    actor = None
+    if triggered_by_id:
+        actor = get_user_model().objects.filter(pk=triggered_by_id).first()
+    academic_year = AcademicYear.objects.filter(pk=year_pk).first()
+    if academic_year is None:
+        cache.set(
+            progress_key,
+            {"state": "failed", "percent": 100, "stage": "Academic year not found"},
+            timeout=3600,
+        )
+        raise ValueError("Academic year not found.")
+
+    try:
+        generator = GeneticTimetableGeneratorV2(academic_year=academic_year)
+        result = generator.generate(
+            triggered_by=actor,
+            progress_callback=_on_progress,
+        )
+        stats = result.get("stats", {})
+        cache.set(
+            progress_key,
+            {
+                "state": "completed",
+                "percent": 100,
+                "stage": "Completed",
+                "success": bool(result.get("success")),
+                "stats": stats,
+            },
+            timeout=3600,
+        )
+        return {"success": bool(result.get("success")), "stats": stats}
+    except Exception as exc:
+        logger.exception("Async timetable generation failed for %s", academic_year_id)
+        cache.set(
+            progress_key,
+            {"state": "failed", "percent": 100, "stage": str(exc)},
+            timeout=3600,
+        )
+        raise
 
 
 @shared_task

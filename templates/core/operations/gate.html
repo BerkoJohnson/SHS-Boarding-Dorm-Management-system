@@ -24,7 +24,7 @@
 {% endblock %}
 
 {% block extra_scripts %}
-<script src="{% static 'js/html5-qrcode.min.js' %}"></script>
-<script src="{% static 'js/gate_scanner.js' %}"></script>
-<script src="{% static 'js/action_feedback.js' %}" defer></script>
+<script nonce="{{ request.csp_nonce }}" src="{% static 'js/html5-qrcode.min.js' %}"></script>
+<script nonce="{{ request.csp_nonce }}" src="{% static 'js/gate_scanner.js' %}"></script>
+<script nonce="{{ request.csp_nonce }}" src="{% static 'js/action_feedback.js' %}" defer></script>
 {% endblock %}

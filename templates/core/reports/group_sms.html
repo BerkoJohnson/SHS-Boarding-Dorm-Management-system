@@ -279,5 +279,5 @@
 {% endblock %}
 
 {% block extra_scripts %}
-  <script src="{% static 'js/action_feedback.js' %}" defer></script>
+  <script nonce="{{ request.csp_nonce }}" src="{% static 'js/action_feedback.js' %}" defer></script>
 {% endblock %}

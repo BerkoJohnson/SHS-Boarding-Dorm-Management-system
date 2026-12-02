@@ -13,6 +13,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -292,7 +293,7 @@ def timetable_dashboard_view(request):
 @role_required(*TIMETABLE_MANAGEMENT_ROLES)
 @require_POST
 def timetable_generate_view(request):
-    """Execute `GeneticTimetableGeneratorV2` synchronously for the selected academic year."""
+    """Queue or synchronously execute timetable generation."""
     selected_year = _resolve_selected_year(request)
     if not selected_year:
         messages.error(request, "Create an active Academic Year before generating a timetable.")
@@ -301,6 +302,33 @@ def timetable_generate_view(request):
     timetable = _get_or_init_timetable(selected_year)
     if not timetable.timeslots.filter(type=TimeSlot.SlotType.LESSON).exists():
         configure_yearly_bell_schedule(timetable)
+
+    if getattr(settings, "BACKGROUND_JOBS_ENABLED", False):
+        from django.core.cache import cache
+        from schoolsystem.cache import get_active_schema_name
+        from core.tasks import generate_timetable_async_task
+
+        schema_name = get_active_schema_name()
+        progress_key = f"timetable_gen:{schema_name}:{selected_year.pk}"
+        cache.set(
+            progress_key,
+            {"state": "queued", "percent": 1, "stage": "Queued for worker execution"},
+            timeout=3600,
+        )
+        generate_timetable_async_task.delay(
+            tenant_schema=schema_name,
+            academic_year_id=str(selected_year.pk),
+            triggered_by_id=request.user.pk,
+        )
+        messages.info(
+            request,
+            f"Timetable generation for {selected_year.name} has been queued.",
+        )
+        return _redirect_with_year(
+            request,
+            "core:timetable_dashboard",
+            selected_year,
+        )
 
     try:
         generator = GeneticTimetableGeneratorV2(academic_year=selected_year)
@@ -327,6 +355,30 @@ def timetable_generate_view(request):
         )
 
     return _redirect_with_year(request, "core:timetable_dashboard", selected_year)
+
+
+@never_cache
+@login_required
+@tenant_feature_required("academic_features")
+@role_required(*TIMETABLE_MANAGEMENT_ROLES)
+def timetable_generation_status_view(request):
+    """Return cached timetable generation progress as JSON."""
+    from django.core.cache import cache
+    from django.http import JsonResponse
+    from schoolsystem.cache import get_active_schema_name
+
+    selected_year = _resolve_selected_year(request)
+    if not selected_year:
+        return JsonResponse(
+            {"state": "idle", "percent": 0, "stage": "No year selected"}
+        )
+    progress_key = (
+        f"timetable_gen:{get_active_schema_name()}:{selected_year.pk}"
+    )
+    return JsonResponse(
+        cache.get(progress_key)
+        or {"state": "idle", "percent": 0, "stage": "Idle"}
+    )
 
 
 @never_cache

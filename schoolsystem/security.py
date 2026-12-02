@@ -23,8 +23,15 @@ class ContentSecurityPolicyReportOnlyMiddleware:
         return self.process_response(request, response)
 
     def process_response(self, request, response):
-        policy = settings.CSP_REPORT_ONLY_POLICY
+        policy = getattr(settings, "CSP_REPORT_ONLY_POLICY", "")
+        if not policy:
+            return response
         if "{nonce}" in policy:
             policy = policy.replace("{nonce}", getattr(request, "csp_nonce", ""))
-        response.setdefault("Content-Security-Policy-Report-Only", policy)
+        header_name = (
+            "Content-Security-Policy"
+            if getattr(settings, "CSP_ENFORCE", False)
+            else "Content-Security-Policy-Report-Only"
+        )
+        response.setdefault(header_name, policy)
         return response
