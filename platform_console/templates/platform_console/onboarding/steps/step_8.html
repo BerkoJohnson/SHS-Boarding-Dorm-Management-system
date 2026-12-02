@@ -1,0 +1,5 @@
+<h2 id="onboarding-step-heading" class="text-sm font-bold text-slate-900 dark:text-white">School structure</h2>
+<p class="mt-2 text-xs text-slate-500">Choose setup records to prepare. This step may be skipped.</p>
+<div class="mt-4 grid gap-3 sm:grid-cols-2">
+  {% for field in step_form %}<label for="{{ field.id_for_label }}" class="flex min-h-11 items-center gap-3 rounded-lg border border-slate-300 px-3 text-sm font-semibold text-slate-700 shadow-sm dark:border-slate-600 dark:text-slate-200">{{ field }}<span>{{ field.label }}</span></label>{% endfor %}
+</div>
