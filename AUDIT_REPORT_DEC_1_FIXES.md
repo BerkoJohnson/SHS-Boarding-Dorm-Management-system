@@ -20,6 +20,23 @@ This document is the 1-to-1 companion remediation blueprint to [AUDIT_REPORT_DEC
 
 ## Master Remediation Progress Checklist
 
+### Audit recheck (December 2, 2026)
+
+The December 1 checklist remains a remediation blueprint, not a source-status
+record. Actual December 2 source verification updates:
+
+| ID | Recheck status | Evidence |
+| :--- | :--- | :--- |
+| `AUD-12` / `GAP-05` | Fixed | Timetable generation now rejects requests when background jobs are disabled instead of running the solver synchronously. |
+| `AUD-15` | Fixed | Public webhook processing queues a tenant-aware Celery task and rejects absent/unknown worker configuration; the tenant map is configured by `WHATSAPP_PHONE_NUMBER_TENANT_MAP`. |
+| `AUD-16` | Partial | Production CSP no longer allows `unsafe-eval` or `unsafe-inline`; enforcing mode remains opt-in until the Alpine CSP bundle and inline-style migration are complete. |
+| `MOD-05` | Fixed | `sms_utils.py` remains an explicit compatibility re-export, preserving existing imports while centralizing implementation in `core.services.sms`. |
+| `MOD-15` | Fixed | Mobile report dictionaries are cached briefly for identical filter tuples and paginated without re-aggregating per request. |
+| `MOD-16` | Fixed | The dead unreferenced dashboard-tabs JS and test were removed; cache invalidation remains tenant-aware. |
+| `MOD-17` | Fixed | Roll-call reports now expose separate present/accounted percentages and normalized expired session labels. |
+| `GAP-01` | Fixed | The mobile gradebook endpoint supports assigned-teacher marks, leadership/HOD locking, and validation. |
+| `GAP-04` | Fixed | Student report cards and class broadsheets expose ReportLab PDF downloads with the existing role boundaries. |
+
 | ID | Category / Tier | Severity | Classification | Primary File(s) & Exact Coordinates | Fixed? |
 | :--- | :--- | :---: | :--- | :--- | :---: |
 | `AUD-01` | Tier 1 — Critical | **CRITICAL** | Confirmed Defect | [core/views.py](file:///C:/RebuildEden/django/project%201/core/views.py#L11559) (`L11559:C1`–`L11637:C6`) | [ ] |

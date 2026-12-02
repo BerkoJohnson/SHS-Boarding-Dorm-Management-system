@@ -10114,14 +10114,44 @@ def whatsapp_webhook_view(request):
     if getattr(settings, "BACKGROUND_JOBS_ENABLED", False):
         from core.tasks import process_whatsapp_webhook_payload_task
         from schoolsystem.cache import get_active_schema_name
-
+        phone_number_id = str(
+            payload.get("entry", [{}])[0]
+            .get("changes", [{}])[0]
+            .get("value", {})
+            .get("metadata", {})
+            .get("phone_number_id", "")
+            or ""
+        ).strip()
+        configured_phone_number_id = str(
+            getattr(settings, "WHATSAPP_PHONE_NUMBER_ID", "") or ""
+        ).strip()
+        tenant_schema = str(
+            getattr(settings, "WHATSAPP_TENANT_SCHEMA", "") or ""
+        ).strip()
+        tenant_map = getattr(settings, "WHATSAPP_PHONE_NUMBER_TENANT_MAP", {}) or {}
+        if phone_number_id:
+            tenant_schema = str(
+                tenant_map.get(phone_number_id)
+                or (
+                    tenant_schema
+                    if phone_number_id == configured_phone_number_id
+                    else ""
+                )
+            ).strip()
+        if phone_number_id and configured_phone_number_id:
+            if not tenant_schema or phone_number_id != configured_phone_number_id:
+                if phone_number_id not in tenant_map:
+                    return HttpResponse("EVENT_RECEIVED", content_type="text/plain")
         process_whatsapp_webhook_payload_task.delay(
             payload=payload,
-            tenant_schema=get_active_schema_name(),
+            tenant_schema=tenant_schema or get_active_schema_name(),
         )
     else:
-        process_webhook_statuses(payload)
-        process_webhook_messages(payload)
+        return HttpResponse(
+            "Webhook processing requires a configured background worker.",
+            status=503,
+            content_type="text/plain",
+        )
     return HttpResponse("EVENT_RECEIVED", content_type="text/plain")
 
 

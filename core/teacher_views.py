@@ -2332,6 +2332,65 @@ def class_broadsheet_view(request, class_pk):
         academic_year=selected_year,
         academic_term=active_term,
     )
+    if request.GET.get("format") == "pdf":
+        from io import BytesIO
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.lib.units import mm
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+        buffer = BytesIO()
+        document = SimpleDocTemplate(
+            buffer,
+            pagesize=landscape(A4),
+            leftMargin=10 * mm,
+            rightMargin=10 * mm,
+            topMargin=10 * mm,
+            bottomMargin=10 * mm,
+            title="Terminal Assessment Broadsheet",
+        )
+        styles = getSampleStyleSheet()
+        story = [
+            Paragraph("Terminal Assessment Broadsheet", styles["Title"]),
+            Paragraph(
+                f"{class_group.name} - {selected_year.name}"
+                f"{' - ' + active_term.get_term_display() if active_term else ''}",
+                styles["Normal"],
+            ),
+            Spacer(1, 5 * mm),
+        ]
+        headers = ["Rank", "Student"] + [
+            subject.display_label for subject in broadsheet["subjects"]
+        ] + ["Average"]
+        rows = [[
+            str(row["rank"] or "-"),
+            f"{row['student'].full_name} ({row['student'].admission_no})",
+            *[
+                (
+                    f"{cell.total_score} ({cell.grade})"
+                    if cell is not None
+                    else "-"
+                )
+                for cell in row["cells"]
+            ],
+            f"{row['average_score']}%",
+        ] for row in broadsheet["rows"]]
+        table = Table([headers, *rows], repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#334155")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#cbd5e1")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("FONTSIZE", (0, 0), (-1, -1), 7),
+        ]))
+        story.append(table)
+        document.build(story)
+        response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
+        response["Content-Disposition"] = (
+            f'attachment; filename="broadsheet-{class_group.pk}.pdf"'
+        )
+        return response
     return render(
         request,
         "core/teachers/class_broadsheet.html",
@@ -2401,6 +2460,70 @@ def student_report_card_view(request, student_pk):
         academic_year=selected_year,
         academic_term=active_term,
     )
+    if request.GET.get("format") == "pdf":
+        from io import BytesIO
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.lib.units import mm
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+        buffer = BytesIO()
+        document = SimpleDocTemplate(
+            buffer,
+            pagesize=A4,
+            leftMargin=12 * mm,
+            rightMargin=12 * mm,
+            topMargin=12 * mm,
+            bottomMargin=12 * mm,
+            title="Student Terminal Report Card",
+        )
+        styles = getSampleStyleSheet()
+        story = [
+            Paragraph("Terminal Report Card", styles["Title"]),
+            Paragraph(student.full_name, styles["Heading2"]),
+            Paragraph(
+                f"{selected_year.name}"
+                f"{' - ' + active_term.get_term_display() if active_term else ''}",
+                styles["Normal"],
+            ),
+            Paragraph(
+                f"Admission: {student.admission_no} | "
+                f"Class: {student.class_group.name if student.class_group else '-'} | "
+                f"Average: {report_card['average_score']}%",
+                styles["Normal"],
+            ),
+            Spacer(1, 5 * mm),
+        ]
+        rows = [
+            [
+                row["subject"].display_label,
+                str(row["scaled_classwork"]),
+                str(row["scaled_exam"]),
+                str(row["total_score"]),
+                row["grade"],
+                str(row["position"] or "-"),
+            ]
+            for row in report_card["subjects"]
+        ]
+        table = Table([
+            ["Subject", "Classwork", "Exam", "Total", "Grade", "Position"],
+            *rows,
+        ], repeatRows=1)
+        table.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#334155")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("GRID", (0, 0), (-1, -1), 0.25, colors.HexColor("#cbd5e1")),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ]))
+        story.extend([table, Spacer(1, 4 * mm)])
+        document.build(story)
+        response = HttpResponse(buffer.getvalue(), content_type="application/pdf")
+        response["Content-Disposition"] = (
+            f'attachment; filename="report-card-{student.admission_no}.pdf"'
+        )
+        return response
     return render(
         request,
         "core/teachers/student_report_card.html",

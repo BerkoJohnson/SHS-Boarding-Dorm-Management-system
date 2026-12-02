@@ -22,6 +22,8 @@ from core.models import (
     AcademicYear,
     Assessment,
     ClassGroup,
+    ClassWork,
+    Examination,
     DisciplinaryCode,
     Schedule,
     StaffRole,
@@ -36,6 +38,7 @@ from core.permissions import (
     get_user_profile,
     is_academic_head_or_admin,
     is_form_master_for_class,
+    can_lock_subject_assessment,
 )
 from core.services.teacher_conduct import submit_teacher_incident
 from core.services.teaching_learning import (
@@ -44,6 +47,8 @@ from core.services.teaching_learning import (
     recalculate_total_assessments,
     record_daily_class_attendance,
     record_lesson_attendance,
+    record_classwork_marks,
+    record_exam_marks,
 )
 
 
@@ -319,6 +324,11 @@ def subject_assessment_summary(request, class_group_id, subject_id):
         subject=subject,
     ).exists()
     is_leadership = is_academic_head_or_admin(request.api_user)
+    can_lock = bool(
+        request.api_user.is_superuser
+        or is_academic_head_or_admin(request.api_user)
+        or can_lock_subject_assessment(request.api_user, subject)
+    )
     is_form_master = is_form_master_for_class(
         request.api_user,
         cg,
@@ -334,28 +344,76 @@ def subject_assessment_summary(request, class_group_id, subject_id):
         subject=subject,
     ).first()
     if request.method == "POST":
-        if not is_leadership and not request.api_user.is_superuser:
-            raise Forbidden("Only HOD, Academic Head, or Admin may lock gradebooks.")
+        payload = parse_json(request)
+        if not is_teacher and not is_leadership and not is_form_master and not request.api_user.is_superuser:
+            raise Forbidden("You do not have permission to modify this gradebook.")
+        if not is_leadership and not request.api_user.is_superuser and not is_teacher:
+            raise Forbidden("Only assigned teachers may enter marks.")
+        if "is_locked" in payload:
+            if not can_lock:
+                raise Forbidden("Only HOD, Academic Head, or Admin may lock gradebooks.")
+            if assessment is None:
+                raise NotFound("No assessment gradebook exists for this term.")
+            if not isinstance(payload.get("is_locked"), bool):
+                raise APIError(
+                    "validation_error",
+                    "is_locked must be boolean.",
+                    fields={"is_locked": ["Provide true or false."]},
+                )
+            from core.services.teaching_learning import set_assessment_lock_state
+
+            set_assessment_lock_state(
+                assessment,
+                locked=payload["is_locked"],
+                actor=request.api_user,
+            )
+            recalculate_total_assessments(assessment)
+            return success(
+                request,
+                {"id": str(assessment.pk), "is_locked": assessment.is_locked},
+            )
         if assessment is None:
             raise NotFound("No assessment gradebook exists for this term.")
-        payload = parse_json(request)
-        if not isinstance(payload.get("is_locked"), bool):
+        marks = payload.get("marks") or {}
+        if not isinstance(marks, dict):
             raise APIError(
                 "validation_error",
-                "is_locked must be boolean.",
-                fields={"is_locked": ["Provide true or false."]},
+                "marks must be an object.",
+                fields={"marks": ["Expected an object map."]},
             )
-        from core.services.teaching_learning import set_assessment_lock_state
-
-        set_assessment_lock_state(
-            assessment,
-            locked=payload["is_locked"],
-            actor=request.api_user,
-        )
+        component = str(payload.get("component") or "").strip().lower()
+        if component == "classwork":
+            exercise_id = payload.get("classwork_id")
+            exercise = (
+                ClassWork.objects.filter(
+                    pk=_uuid(exercise_id, "classwork_id"),
+                    assessment=assessment,
+                ).first()
+                if exercise_id
+                else None
+            )
+            if exercise is None:
+                raise NotFound("Classwork exercise not found.")
+            record_classwork_marks(exercise, marks)
+        elif component == "exam":
+            examination = getattr(assessment, "examination", None)
+            if examination is None:
+                raise NotFound("Terminal examination not found.")
+            record_exam_marks(examination, marks)
+        else:
+            raise APIError(
+                "validation_error",
+                "component must be classwork or exam.",
+                fields={"component": ["Use classwork or exam."]},
+            )
         recalculate_total_assessments(assessment)
         return success(
             request,
-            {"id": str(assessment.pk), "is_locked": assessment.is_locked},
+            {
+                "assessment_id": str(assessment.pk),
+                "component": component,
+                "saved": len(marks),
+            },
         )
 
     totals = (

@@ -329,31 +329,11 @@ def timetable_generate_view(request):
             "core:timetable_dashboard",
             selected_year,
         )
-
-    try:
-        generator = GeneticTimetableGeneratorV2(academic_year=selected_year)
-        result = generator.generate(triggered_by=request.user)
-    except ValidationError as err:
-        err_msg = "; ".join(err.messages) if hasattr(err, "messages") else str(err)
-        messages.error(request, err_msg)
-        return _redirect_with_year(request, "core:timetable_dashboard", selected_year)
-
-    stats = result.get("stats", {})
-
-    if result.get("success"):
-        messages.success(
-            request,
-            f"Timetable generated for {selected_year.name} with 0 conflicts "
-            f"(Fitness: {stats.get('fitness', 0):.1f}, Repairs: {stats.get('repairs_applied', 0)}, "
-            f"Preferences satisfied: {stats.get('preferences_satisfied', 0)}/{stats.get('preferences_evaluated', 0)}).",
-        )
-    else:
-        messages.warning(
-            request,
-            f"Timetable generated with {stats.get('remaining_conflicts', 0)} critical conflict(s) "
-            f"and {stats.get('high_severity_issues', 0)} missing slot(s). Review capacity and teacher assignments.",
-        )
-
+    messages.error(
+        request,
+        "Timetable generation requires the configured background worker. "
+        "Ask your administrator to enable background jobs.",
+    )
     return _redirect_with_year(request, "core:timetable_dashboard", selected_year)
 
 

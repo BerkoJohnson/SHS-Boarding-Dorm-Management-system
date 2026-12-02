@@ -1,7 +1,9 @@
+import json
 import os
 from email.utils import parseaddr
 from pathlib import Path
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -538,6 +540,28 @@ WHATSAPP_APP_SECRET = os.getenv("WHATSAPP_APP_SECRET", "").strip()
 WHATSAPP_VERIFY_TOKEN = os.getenv("WHATSAPP_VERIFY_TOKEN", "").strip()
 WHATSAPP_GRAPH_API_VERSION = os.getenv("WHATSAPP_GRAPH_API_VERSION", "").strip()
 WHATSAPP_TENANT_SCHEMA = os.getenv("WHATSAPP_TENANT_SCHEMA", "").strip()
+_whatsapp_tenant_map_raw = os.getenv(
+    "WHATSAPP_PHONE_NUMBER_TENANT_MAP",
+    "",
+).strip()
+if _whatsapp_tenant_map_raw:
+    try:
+        _whatsapp_tenant_map = json.loads(_whatsapp_tenant_map_raw)
+    except json.JSONDecodeError as exc:
+        raise ImproperlyConfigured(
+            "WHATSAPP_PHONE_NUMBER_TENANT_MAP must be a JSON object."
+        ) from exc
+    if not isinstance(_whatsapp_tenant_map, dict):
+        raise ImproperlyConfigured(
+            "WHATSAPP_PHONE_NUMBER_TENANT_MAP must be a JSON object."
+        )
+    WHATSAPP_PHONE_NUMBER_TENANT_MAP = {
+        str(phone_number_id).strip(): str(schema_name).strip()
+        for phone_number_id, schema_name in _whatsapp_tenant_map.items()
+        if str(phone_number_id).strip() and str(schema_name).strip()
+    }
+else:
+    WHATSAPP_PHONE_NUMBER_TENANT_MAP = {}
 WHATSAPP_EXEAT_TEMPLATE = os.getenv(
     "WHATSAPP_EXEAT_TEMPLATE", "school_exeat_update"
 ).strip()

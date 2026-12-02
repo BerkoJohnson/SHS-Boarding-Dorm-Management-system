@@ -925,7 +925,25 @@ def get_detailed_report(
         for session in session_rows:
             student_count = session["report_student_count"]
             present_count = session["report_present_count"]
-            rate = round(present_count * 100 / student_count, 1) if student_count else 0
+            accounted_count = (
+                present_count
+                + session["report_on_exeat_count"]
+                + session["report_infirmary_count"]
+            )
+            presence_rate = (
+                round(present_count * 100 / student_count, 1)
+                if student_count
+                else 0
+            )
+            accounted_rate = (
+                round(accounted_count * 100 / student_count, 1)
+                if student_count
+                else 0
+            )
+            status_label = _ROLL_CALL_STATUS_LABELS.get(
+                session["status"],
+                session["status"],
+            )
             rows.append(
                 (
                     session["date"],
@@ -934,14 +952,14 @@ def get_detailed_report(
                     _ROLL_CALL_TYPE_LABELS.get(
                         session["session_type"], session["session_type"]
                     ),
-                    _ROLL_CALL_STATUS_LABELS.get(session["status"], session["status"]),
+                    status_label,
                     student_count,
                     present_count,
                     session["report_absent_count"],
                     session["report_on_exeat_count"],
                     session["report_infirmary_count"],
                     session["report_unmarked_count"],
-                    f"{rate}%",
+                    f"{presence_rate}% present ({accounted_rate}% accounted)",
                     session["conducted_by__full_name"] or "—",
                 )
             )

@@ -120,8 +120,8 @@ CSP_ENFORCE = os.getenv("CSP_ENFORCE", "false").strip().lower() in {
 }
 CSP_REPORT_ONLY_POLICY = (
     "default-src 'self'; "
-    "script-src 'self' 'unsafe-eval' 'nonce-{nonce}'; "
-    "style-src 'self' 'unsafe-inline' 'nonce-{nonce}'; "
+    "script-src 'self' 'nonce-{nonce}'; "
+    "style-src 'self' 'nonce-{nonce}'; "
     "img-src 'self' data: https:; "
     "font-src 'self' data:; "
     "connect-src 'self'; "

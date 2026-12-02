@@ -1,6 +1,10 @@
 """Mobile report data and privileged audit history."""
 from __future__ import annotations
 
+import hashlib
+from urllib.parse import urlencode
+
+from django.core.cache import cache
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 
@@ -250,6 +254,19 @@ def _build_report(request, get_detailed_report):
     default_scope = (
         "all" if "all" in allowed_report_student_scopes(request.api_user) else "boarding"
     )
+    cache_key = None
+    if request.GET.get("refresh") != "1":
+        payload = urlencode(sorted(request.GET.items()))
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:24]
+        schema = getattr(getattr(request, "tenant", None), "schema_name", None) or "public"
+        cache_key = (
+            f"mobile_report:{schema}:{request.api_user.pk}:{report_type}:{digest}"
+        )
+        cached = cache.get(cache_key)
+        if isinstance(cached, dict):
+            report = cached
+            report["record_count"] = len(report.get("rows") or ())
+            return filters, house, report
     report = get_detailed_report(
         report_type=report_type,
         house_id=house.pk if house else None,
@@ -262,6 +279,8 @@ def _build_report(request, get_detailed_report):
             else default_scope
         ),
     )
+    if cache_key:
+        cache.set(cache_key, report, timeout=15)
     report["record_count"] = len(report.get("rows") or ())
     return filters, house, report
 
