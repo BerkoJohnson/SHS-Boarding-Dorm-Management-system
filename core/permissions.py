@@ -34,6 +34,13 @@ ADMIN_ROLES = (StaffRole.ADMIN,)
 # Domestic Department Leadership: Chief Domestic Officer (Assistant Headmaster, Domestic) + System Admin
 DOMESTIC_LEADERSHIP_ROLES = (StaffRole.ADMIN, StaffRole.DOMESTIC_HEAD)
 
+# Post-hoc exeat reviews: domestic leadership and Senior Housemasters
+EXEAT_REVIEW_ROLES = (
+    StaffRole.ADMIN,
+    StaffRole.DOMESTIC_HEAD,
+    StaffRole.SENIOR_HOUSEMASTER,
+)
+
 # School-wide Boarding & Housing Operations: Admin, Domestic Head, and Senior Housemaster
 SCHOOL_WIDE_BOARDING_ROLES = (
     StaffRole.ADMIN,

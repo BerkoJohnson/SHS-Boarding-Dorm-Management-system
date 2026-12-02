@@ -55,7 +55,10 @@ def get_student_last_exeat_summary(student):
     if student is None:
         return None
     return (
-        Exeat.objects.filter(student=student)
+        Exeat.objects.filter(
+            student=student,
+            status=Exeat.Status.APPROVED,
+        )
         .select_related(
             "student",
             "student__house",

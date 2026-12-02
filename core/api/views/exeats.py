@@ -45,6 +45,7 @@ from core.permissions import (
     EXEAT_APPROVAL_ROLES,
     EXEAT_CREATE_ROLES,
     EXEAT_ROLES,
+    EXEAT_REVIEW_ROLES,
     EXEAT_OVERRIDE_ROLES,
     can_approve_exeat_check,
     filter_exeats_for_user,
@@ -403,7 +404,7 @@ def bulk_approve_exeats(request):
 
 @api_endpoint(
     ["GET"],
-    roles=DOMESTIC_LEADERSHIP_ROLES,
+    roles=EXEAT_REVIEW_ROLES,
     features=("exeat_gate",),
 )
 def exeat_review_queue(request):
@@ -443,7 +444,7 @@ def exeat_review_queue(request):
 
 @api_endpoint(
     ["POST"],
-    roles=DOMESTIC_LEADERSHIP_ROLES,
+    roles=EXEAT_REVIEW_ROLES,
     features=("exeat_gate",),
 )
 @idempotent
@@ -896,7 +897,7 @@ def reconcile_exeat(request, exeat_id):
 
 @api_endpoint(
     ["POST"],
-    roles=DOMESTIC_LEADERSHIP_ROLES,
+    roles=EXEAT_REVIEW_ROLES,
     features=("exeat_gate",),
 )
 @idempotent

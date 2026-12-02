@@ -564,10 +564,15 @@ def decide_exeat_review(review, *, reviewer, outcome, notes=""):
         raise ValueError("This review has already been decided.")
     profile = get_user_profile(reviewer)
     if not getattr(reviewer, "is_superuser", False) and (
-        profile is None or not (profile.is_admin or profile.is_domestic_head)
+        profile is None
+        or not (
+            profile.is_admin
+            or profile.is_domestic_head
+            or profile.is_senior_housemaster
+        )
     ):
         raise ValueError(
-            "Only an administrator or Assistant Headmaster (Domestic) can review this case."
+            "Only an administrator, Assistant Headmaster (Domestic), or Senior Housemaster can review this case."
         )
     if locked.authorized_by_id == reviewer.pk and not reviewer.is_superuser:
         raise ValueError("The authorizer cannot complete their own post-hoc review.")
