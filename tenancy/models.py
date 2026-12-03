@@ -355,6 +355,11 @@ class TenantInvoice(models.Model):
     billing_period_end = models.DateField(
         help_text="End date of the invoiced term or period."
     )
+    due_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Date when the invoice becomes overdue.",
+    )
 
     # Amounts (in tenant subscription currency)
     subtotal = models.DecimalField(
@@ -520,3 +525,88 @@ class PlatformAuditLog(models.Model):
 
     def __str__(self):
         return f"[{self.timestamp:%Y-%m-%d %H:%M}] {self.action} on {self.tenant_schema} by {self.operator}"
+
+
+class PlatformJobStatus(models.TextChoices):
+    QUEUED = "queued", "Queued"
+    RUNNING = "running", "Running"
+    SUCCEEDED = "succeeded", "Succeeded"
+    FAILED = "failed", "Failed"
+    CANCELLED = "cancelled", "Cancelled"
+
+
+class PlatformJob(models.Model):
+    kind = models.CharField(max_length=64, db_index=True)
+    tenant_schema = models.CharField(max_length=63, blank=True, default="")
+    payload = models.JSONField(default=dict, blank=True)
+    status = models.CharField(
+        max_length=20,
+        choices=PlatformJobStatus.choices,
+        default=PlatformJobStatus.QUEUED,
+        db_index=True,
+    )
+    progress = models.PositiveSmallIntegerField(default=0)
+    log = models.TextField(blank=True, default="")
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    operator = models.CharField(max_length=150, default="cli")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.kind}:{self.status}"
+
+
+class OnboardingStatus(models.TextChoices):
+    DRAFT = "draft", "Draft"
+    READY = "ready", "Ready"
+    PROVISIONING = "provisioning", "Provisioning"
+    IN_PROGRESS = "in_progress", "In progress"
+    COMPLETED = "completed", "Completed"
+    CANCELLED = "cancelled", "Cancelled"
+
+
+class OnboardingSession(models.Model):
+    lead = models.ForeignKey(
+        "website.DemoRequest",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="onboarding_sessions",
+    )
+    tenant = models.ForeignKey(
+        Tenant,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="onboarding_sessions",
+    )
+    step_data = models.JSONField(default=dict, blank=True)
+    current_step = models.PositiveSmallIntegerField(default=1)
+    completed_step = models.PositiveSmallIntegerField(default=0)
+    status = models.CharField(
+        max_length=20,
+        choices=OnboardingStatus.choices,
+        default=OnboardingStatus.DRAFT,
+        db_index=True,
+    )
+    operator = models.CharField(max_length=150, default="cli")
+    job = models.ForeignKey(
+        PlatformJob,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="onboarding_sessions",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at", "-id"]
+
+    def __str__(self):
+        name = (self.step_data or {}).get("school_name") or "New school"
+        return f"{name} ({self.get_status_display()})"

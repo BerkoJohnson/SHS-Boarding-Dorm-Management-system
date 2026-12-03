@@ -42,6 +42,12 @@ from tenancy.models import (
     TenantInvoiceLineItem,
     TenantSubscription,
 )
+from tenancy.services.invoicing import (
+    calculate_three_pillar_charges,
+    cancel_invoice,
+    generate_invoice_number,
+    mark_invoice_paid,
+)
 from ._guided import launch_guided
 
 
@@ -264,26 +270,15 @@ class Command(BaseCommand):
         if invoice is None:
             raise CommandError(f"Invoice '{invoice_number}' was not found.")
 
-        if invoice.status == InvoiceStatus.PAID:
-            raise CommandError(f"Invoice '{invoice_number}' is already marked as paid.")
-
-        invoice.status = InvoiceStatus.PAID
-        invoice.paid_at = timezone.now()
-        invoice.payment_reference = payment_ref
-        invoice.save(update_fields=["status", "paid_at", "payment_reference", "updated_at"])
-
         operator = options.get("operator", "cli")
-        PlatformAuditLog.objects.create(
-            action="invoice_mark_paid",
-            tenant_schema=tenant.schema_name,
-            detail=f"Invoice {invoice_number} marked as PAID. Reference: '{payment_ref}'.",
-            operator=operator,
-            metadata={
-                "invoice_number": invoice_number,
-                "total_amount": str(invoice.total_amount),
-                "payment_ref": payment_ref,
-            },
-        )
+        try:
+            mark_invoice_paid(
+                invoice,
+                payment_ref=payment_ref,
+                operator=operator,
+            )
+        except ValueError as error:
+            raise CommandError(str(error)) from error
 
         self.stdout.write(
             self.style.SUCCESS(
@@ -300,20 +295,11 @@ class Command(BaseCommand):
         if invoice is None:
             raise CommandError(f"Invoice '{invoice_number}' was not found.")
 
-        if invoice.status == InvoiceStatus.PAID:
-            raise CommandError("Cannot cancel an invoice that has already been paid.")
-
-        invoice.status = InvoiceStatus.CANCELLED
-        invoice.save(update_fields=["status", "updated_at"])
-
         operator = options.get("operator", "cli")
-        PlatformAuditLog.objects.create(
-            action="invoice_cancel",
-            tenant_schema=tenant.schema_name,
-            detail=f"Invoice {invoice_number} cancelled by operator '{operator}'.",
-            operator=operator,
-            metadata={"invoice_number": invoice_number},
-        )
+        try:
+            cancel_invoice(invoice, operator=operator)
+        except ValueError as error:
+            raise CommandError(str(error)) from error
 
         self.stdout.write(
             self.style.WARNING(f"[CANCELLED] Invoice '{invoice_number}' has been cancelled.")
@@ -384,6 +370,7 @@ class Command(BaseCommand):
                 status=InvoiceStatus.DRAFT,
                 billing_period_start=start_date,
                 billing_period_end=end_date,
+                due_date=end_date,
                 subtotal=subtotal,
                 tax_amount=tax,
                 total_amount=total,
@@ -465,160 +452,20 @@ class Command(BaseCommand):
     def _calculate_3pillar_charges(
         self, tenant: Tenant, subscription: TenantSubscription, start_date: date, end_date: date
     ) -> Dict[str, Any]:
-        """
-        Calculate invoice line items across the three pillars:
-        1. Software Subscription
-        2. Cloud Infrastructure (Render + Neon)
-        3. SMS Notifications
-        """
-        # Query enrolled student headcount and SMS dispatch in schema
-        enrolled_count = 0
-        sms_sent_count = 0
-
-        with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT 1 FROM information_schema.schemata WHERE schema_name = %s",
-                [tenant.schema_name],
+        """Delegate calculation to the shared billing service."""
+        try:
+            return calculate_three_pillar_charges(
+                tenant,
+                subscription,
+                start_date,
+                end_date,
             )
-            has_schema = bool(cursor.fetchone())
-
-        if not has_schema:
-            raise CommandError(
-                f"Tenant schema '{tenant.schema_name}' does not exist; invoice metrics cannot be calculated."
-            )
-
-        with tenant:
-            from core.models import SMSDelivery, Student
-
-            enrolled_status = getattr(
-                getattr(Student, "EnrollmentStatus", None), "ENROLLED", "Enrolled"
-            )
-            enrolled_count = Student.objects.filter(status=enrolled_status).count()
-
-            sms_sent_count = SMSDelivery.objects.filter(
-                status=SMSDelivery.Status.SENT,
-                sent_at__date__range=(start_date, end_date),
-            ).count()
-
-        line_items: List[Dict[str, Any]] = []
-
-        # -------------------------------------------------------------
-        # Pillar 1: Software Subscription
-        # -------------------------------------------------------------
-        if subscription.is_pilot_flat_fee:
-            line_items.append(
-                {
-                    "description": f"Pilot Agreement Flat Subscription ({tenant.name})",
-                    "quantity": Decimal("1.00"),
-                    "unit_price": subscription.pilot_flat_amount,
-                    "line_total": subscription.pilot_flat_amount,
-                    "category": "base",
-                }
-            )
-        else:
-            # Term base fee
-            line_items.append(
-                {
-                    "description": f"Base platform fee ({subscription.plan_tier.capitalize()} tier / term)",
-                    "quantity": Decimal("1.00"),
-                    "unit_price": subscription.base_fee,
-                    "line_total": subscription.base_fee,
-                    "category": "base",
-                }
-            )
-
-            # Per-student term charge
-            months = Decimal(subscription.months_per_term or 3)
-            rate_mo = subscription.rate_per_student_month
-            term_student_rate = round(rate_mo * months, 2)
-            student_total = round(Decimal(enrolled_count) * term_student_rate, 2)
-
-            line_items.append(
-                {
-                    "description": (
-                        f"Student enrollment ({enrolled_count} students @ GHS {rate_mo:.2f}/mo x {months} months)"
-                    ),
-                    "quantity": Decimal(enrolled_count),
-                    "unit_price": term_student_rate,
-                    "line_total": student_total,
-                    "category": "students",
-                }
-            )
-
-        # -------------------------------------------------------------
-        # Pillar 2: Cloud Infrastructure (Render + Neon)
-        # -------------------------------------------------------------
-        if subscription.include_hosting_fee and subscription.infra_cost_basis_monthly > 0:
-            months = Decimal(subscription.months_per_term or 3)
-            infra_basis = subscription.infra_cost_basis_monthly
-            infra_margin = subscription.infra_margin_percent or Decimal("0.0")
-            infra_unit_rate = round(infra_basis * (1 + (infra_margin / Decimal("100.0"))), 2)
-            infra_total = round(infra_unit_rate * months, 2)
-
-            line_items.append(
-                {
-                    "description": (
-                        f"Cloud Hosting & Database (Render compute/worker/Redis + Neon DB @ "
-                        f"GHS {infra_unit_rate:.2f}/mo [{infra_margin:.0f}% margin on GHS {infra_basis:.2f} base] x {months} mos)"
-                    ),
-                    "quantity": months,
-                    "unit_price": infra_unit_rate,
-                    "line_total": infra_total,
-                    "category": "infrastructure",
-                }
-            )
-
-        # -------------------------------------------------------------
-        # Pillar 3: SMS Deliverability
-        # -------------------------------------------------------------
-        sms_unit_rate = subscription.rate_per_sms or round(
-            subscription.sms_cost_basis
-            * (1 + (subscription.sms_margin_percent / Decimal("100.0"))),
-            4,
-        )
-        sms_total = round(Decimal(sms_sent_count) * sms_unit_rate, 2)
-
-        line_items.append(
-            {
-                "description": (
-                    f"SMS notifications ({sms_sent_count} messages @ GHS {sms_unit_rate:.4f} "
-                    f"[{subscription.sms_margin_percent:.0f}% margin on GHS {subscription.sms_cost_basis:.5f} base])"
-                ),
-                "quantity": Decimal(sms_sent_count),
-                "unit_price": sms_unit_rate,
-                "line_total": sms_total,
-                "category": "sms",
-            }
-        )
-
-        subtotal = sum((item["line_total"] for item in line_items), Decimal("0.00"))
-        tax = Decimal("0.00")
-        total = subtotal + tax
-
-        return {
-            "line_items": line_items,
-            "subtotal": subtotal,
-            "tax": tax,
-            "total": total,
-        }
+        except ValueError as error:
+            raise CommandError(str(error)) from error
 
     def _generate_invoice_number(self, schema_name: str, start_date: date) -> str:
         """Generate unique invoice identifier: INV-SCHEMA-YYYYMM-SEQ."""
-        prefix = f"INV-{schema_name.upper()}-{start_date:%Y%m}"
-        last = (
-            TenantInvoice.objects.filter(invoice_number__startswith=prefix)
-            .order_by("-invoice_number")
-            .first()
-        )
-        if last:
-            try:
-                seq = int(last.invoice_number.rsplit("-", 1)[1]) + 1
-            except (IndexError, ValueError):
-                seq = 1
-        else:
-            seq = 1
-
-        return f"{prefix}-{seq:03d}"
+        return generate_invoice_number(schema_name, start_date)
 
     def _print_invoice_terminal(
         self, invoice: TenantInvoice, line_items: List[TenantInvoiceLineItem]

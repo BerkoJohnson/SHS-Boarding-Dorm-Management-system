@@ -1,0 +1,27 @@
+{% extends "platform_console/base.html" %}
+
+{% block title %}Rate Cards · Billing · Platform Console{% endblock %}
+
+{% block content %}
+  <section class="mb-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-800">
+    <a href="{% url 'platform_console:billing' %}" class="text-xs font-semibold text-violet-700 dark:text-violet-300">← Billing</a>
+    <h1 class="mt-2 text-2xl font-bold text-slate-950 dark:text-white">Subscription rate cards</h1>
+  </section>
+  <section class="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+    {% if tenants %}
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-left text-sm">
+          <caption class="sr-only">Tenant subscription rates</caption>
+          <thead class="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-900/50 dark:text-slate-400"><tr><th scope="col" class="px-4 py-3">School</th><th scope="col" class="px-4 py-3">Plan</th><th scope="col" class="px-4 py-3">Base fee</th><th scope="col" class="px-4 py-3">Hosting / month</th><th scope="col" class="px-4 py-3">SMS / message</th></tr></thead>
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+            {% for tenant in tenants %}
+              <tr><th scope="row" class="px-4 py-3 text-slate-800 dark:text-slate-100">{{ tenant.name }}</th><td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.get_plan_tier_display|default:"Free / Trial" }}</td><td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.currency|default:"GHS" }} {{ tenant.subscription.base_fee|default:"0.00"|floatformat:2 }}</td><td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.currency|default:"GHS" }} {{ tenant.subscription.effective_monthly_hosting_charge|floatformat:2 }}</td><td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.currency|default:"GHS" }} {{ tenant.subscription.rate_per_sms|default:"0.0000"|floatformat:4 }}</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="px-5 py-12 text-center text-sm text-slate-500">No schools registered.</p>
+    {% endif %}
+  </section>
+{% endblock %}

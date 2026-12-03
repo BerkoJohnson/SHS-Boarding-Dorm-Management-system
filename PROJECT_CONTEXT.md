@@ -1464,6 +1464,70 @@ core.test_htmx_event_contract` → `Ran 77 tests — OK`. `manage.py check` clea
   one primary domain and normalize/validate hostnames. Feature updates use plan
   defaults for display and persist explicit overrides.
 
+## Platform Console — Phase 2 Provisioning and Onboarding
+
+- Phase 2 adds `PlatformJob` and `OnboardingSession` public-schema models and
+  a `0008_*` migration. Onboarding drafts persist step data and operator
+  ownership; provisioning is represented by a queued job rather than executed
+  synchronously in the wizard request.
+- `tenancy.services.jobs.process_platform_jobs` is the periodic platform-job
+  runner used by `run_periodic_job platform-jobs`. Provision jobs call shared
+  onboarding/provisioning services; failures are recorded in job status/log
+  fields and sessions remain resumable.
+- Provisioning remains inactive-first: the shared provision service migrates
+  the tenant schema and seeds `SchoolConfiguration`. Administrator/calendar
+  setup and activation are applied only from wizard data and remain guarded by
+  the existing tenant status readiness checks.
+- The console exposes an Onboarding pipeline and 10-step wizard with HTMX job
+  progress polling. Steps 1–4 are drafts, step 5 queues provisioning, and
+  steps 6–10 cover administrator, calendar, structure, roster, and readiness.
+- The provisioning worker records step 5 as complete only after its job
+  succeeds. `current_step` is the next wizard step; `completed_step` tracks
+  actual progress separately.
+- Wizard steps cannot be skipped. Administrator, calendar, structures, roster,
+  and readiness are applied by successful submissions. Step 10 validates
+  readiness whether or not activation is requested; only then is the session
+  marked complete. Migration `0010_onboarding_progress` reopens inactive legacy
+  sessions at the first verifiable incomplete step.
+- Structure entry supports up to 20 records per type, with parent names
+  resolved case-insensitively. Roster confirmation re-uploads the file and
+  requires a matching SHA-256 preview fingerprint; the uploaded file itself is
+  not persisted in the onboarding session. Preview data does not mark the roster
+  step complete; only skipping or a successful import advances progress.
+- The School Structure step keeps rows inline and updates parent selectors
+  without a page reload: houses feed dormitories, dormitories feed rooms, and
+  coded programmes feed generated class groups. Programme presets include
+  Agricultural Science, Business, General Arts, General Science, Home Economics,
+  Technical Studies, and Visual Arts; operators assign each programme's code.
+  Class groups use `{form}{code}` for one division and `{form}{code}{division}`
+  for multiple divisions (for example `1AS` or `1AS1`, `1AS2`). Add-row controls
+  append drafts locally without submitting the wizard; trailing SVG discard
+  controls are available for draft rows but omitted from persisted house rows.
+  Structure duplicates are checked case-insensitively within the current
+  submission using each type's natural key; matching saved records remain
+  reusable, while duplicate pending rows are flagged live and rejected on save.
+- Focused regression tests are `platform_console.tests.test_onboarding_wizard`,
+  `tenancy.test_services_onboarding`, and
+  `tenancy.test_services_subscriptions`; run them with an isolated test database
+  rather than the shared `schoolsystem.settings.tenancy_test` database.
+- Onboarding verification also includes `manage.py check`,
+  `makemigrations --check --dry-run`, `npm run test:js`, and a Tailwind build
+  directed to a temporary output file.
+
+## Platform Console — Phase 3 Billing
+
+- Phase 3 adds billing list/detail/rate-card screens plus invoice generation,
+  issue, paid, cancel, print, and overdue tracking. `TenantInvoice.due_date`
+  is stored in migration `0009`; invoices default to the billing period end
+  when no explicit due date is supplied.
+- Shared billing logic lives in `tenancy/services/subscriptions.py` and
+  `tenancy/services/invoicing.py`. CLI invoice calculations and lifecycle
+  actions delegate to shared invoicing functions; plan defaults and SMS package
+  presets are shared with the subscription command.
+- `run_periodic_job platform-invoices-overdue` marks issued invoices overdue
+  once their due date is before the run date. Cancelled and paid invoices are
+  excluded. Web actions remain public-schema-only and audited.
+
 ## Platform Console — Shell and Overview
 
 - The console uses a full-viewport flex shell with a collapsible desktop sidebar,

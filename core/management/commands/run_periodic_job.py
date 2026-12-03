@@ -19,6 +19,8 @@ PERIODIC_JOBS = {
     "send-daily-boarding-digest": "send_daily_boarding_digest",
     "backup-active-tenants": "backup_active_tenants",
     "dispatch-queued-whatsapp-deliveries": "dispatch_queued_whatsapp_deliveries",
+    "platform-jobs": "platform_jobs",
+    "platform-invoices-overdue": "platform_invoices_overdue",
 }
 
 
@@ -29,6 +31,29 @@ class Command(BaseCommand):
         parser.add_argument("job", choices=tuple(PERIODIC_JOBS))
 
     def handle(self, *args, **options):
+        if options["job"] == "platform-invoices-overdue":
+            from tenancy.services.invoicing import mark_overdue_invoices
+
+            marked = mark_overdue_invoices()
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"Scheduled job 'platform-invoices-overdue' "
+                    f"completed with result: {marked}"
+                )
+            )
+            return
+
+        if options["job"] == "platform-jobs":
+            from tenancy.services.jobs import process_platform_jobs
+
+            processed = process_platform_jobs()
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"Scheduled job 'platform-jobs' completed with result: {processed}"
+                )
+            )
+            return
+
         if not settings.CELERY_TASK_ALWAYS_EAGER:
             raise CommandError(
                 "Set CELERY_TASK_ALWAYS_EAGER=True before running a scheduled "

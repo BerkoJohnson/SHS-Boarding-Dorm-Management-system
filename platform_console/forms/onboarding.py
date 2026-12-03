@@ -1,5 +1,7 @@
 from django import forms
+from django.forms import BaseFormSet, formset_factory
 
+from core.models import Dormitory
 from tenancy.feature_defaults import PLAN_DEFAULTS
 from tenancy.models import BillingCycle, PlanTier, normalize_domain
 
@@ -95,11 +97,17 @@ class OnboardingFeaturesForm(StyledOnboardingForm):
 
 
 class OnboardingAdminForm(StyledOnboardingForm):
-    username = forms.CharField(max_length=150)
+    username = forms.CharField(max_length=150, required=False)
     email = forms.EmailField(required=False)
     first_name = forms.CharField(max_length=150, required=False)
     last_name = forms.CharField(max_length=150, required=False)
     create_admin = forms.BooleanField(required=False, initial=True)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get("create_admin") and not cleaned_data.get("username"):
+            self.add_error("username", "Enter a username for the administrator.")
+        return cleaned_data
 
 
 class OnboardingCalendarForm(StyledOnboardingForm):
@@ -118,11 +126,381 @@ class OnboardingStructureForm(StyledOnboardingForm):
     create_class_groups = forms.BooleanField(required=False)
     skip_structure = forms.BooleanField(required=False)
 
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get("skip_structure") and any(
+            cleaned_data.get(key)
+            for key in (
+                "create_houses",
+                "create_dormitories",
+                "create_rooms",
+                "create_programmes",
+                "create_class_groups",
+            )
+        ):
+            raise forms.ValidationError(
+                "Choose either Skip structure or one or more structure types."
+            )
+        if not cleaned_data.get("skip_structure") and not any(
+            cleaned_data.get(key)
+            for key in (
+                "create_houses",
+                "create_dormitories",
+                "create_rooms",
+                "create_programmes",
+                "create_class_groups",
+            )
+        ):
+            raise forms.ValidationError(
+                "Select at least one structure type or choose Skip structure."
+            )
+        return cleaned_data
+
 
 class OnboardingRosterForm(StyledOnboardingForm):
-    roster_file = forms.FileField(required=False)
+    roster_file = forms.FileField(
+        required=False,
+        widget=forms.ClearableFileInput(attrs={"accept": ".csv,.xlsx"}),
+    )
     skip_roster = forms.BooleanField(required=False)
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get("skip_roster") and cleaned_data.get("roster_file"):
+            raise forms.ValidationError(
+                "Choose either a roster file or Skip roster, not both."
+            )
+        return cleaned_data
 
 
 class OnboardingReadinessForm(StyledOnboardingForm):
     activate_after_ready = forms.BooleanField(required=False)
+
+
+class InlineStructureForm(StyledOnboardingForm):
+    field_widths = {}
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        for field_name, field in self.fields.items():
+            if field_name == "DELETE":
+                continue
+            attrs = field.widget.attrs
+            width = self.field_widths.get(field_name, "w-32")
+            width_classes = (
+                f" {width}" if width.startswith("w-") else f" w-auto {width}"
+            )
+            attrs["class"] = attrs["class"].replace(" mt-2", "").replace(
+                " w-full",
+                width_classes,
+            )
+
+
+class OnboardingHouseEntryForm(InlineStructureForm):
+    field_widths = {
+        "name": "w-40",
+        "display_order": "w-16",
+        "motto": "w-40",
+    }
+
+    name = forms.CharField(max_length=50)
+    display_order = forms.IntegerField(
+        min_value=0,
+        required=False,
+        widget=forms.NumberInput(attrs={"size": 2, "inputmode": "numeric"}),
+    )
+    motto = forms.CharField(max_length=150, required=False)
+
+class OnboardingDormitoryEntryForm(InlineStructureForm):
+    field_widths = {
+        "house_name": "w-40",
+        "name": "w-40",
+        "gender": "w-40",
+        "capacity": "w-20",
+    }
+
+    house_name = forms.ChoiceField()
+    name = forms.CharField(max_length=100)
+    gender = forms.ChoiceField(choices=Dormitory.GenderBlock.choices)
+    capacity = forms.IntegerField(min_value=1, required=False)
+
+    def __init__(self, *args, house_choices=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["house_name"].choices = [("", "Choose a house"), *house_choices]
+
+
+class OnboardingRoomEntryForm(InlineStructureForm):
+    field_widths = {
+        "house_name": "w-40",
+        "dormitory_name": "w-40",
+        "dormitory_gender": "w-40",
+        "name": "w-40",
+        "capacity": "w-20",
+    }
+
+    house_name = forms.ChoiceField()
+    dormitory_name = forms.ChoiceField()
+    dormitory_gender = forms.ChoiceField(choices=Dormitory.GenderBlock.choices)
+    name = forms.CharField(max_length=100)
+    capacity = forms.IntegerField(min_value=1)
+
+    def __init__(
+        self,
+        *args,
+        house_choices=(),
+        dormitory_choices=(),
+        **kwargs,
+    ):
+        super().__init__(*args, **kwargs)
+        self.fields["house_name"].choices = [("", "Choose a house"), *house_choices]
+        self.fields["dormitory_name"].choices = [
+            ("", "Choose a dormitory"),
+            *dormitory_choices,
+        ]
+
+
+class OnboardingProgrammeEntryForm(InlineStructureForm):
+    field_widths = {"name": "w-48", "code": "w-20"}
+
+    name = forms.ChoiceField()
+    code = forms.RegexField(
+        regex=r"^[A-Za-z0-9]{1,15}$",
+        error_messages={"invalid": "Use 1-15 letters or numbers for the code."},
+    )
+
+    def __init__(self, *args, programme_choices=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["name"].choices = [("", "Choose a programme"), *programme_choices]
+
+
+SHS_PROGRAMME_PRESETS = (
+    "Agricultural Science",
+    "Business",
+    "General Arts",
+    "General Science",
+    "Home Economics",
+    "Technical Studies",
+    "Visual Arts",
+)
+
+
+class OnboardingClassGroupEntryForm(InlineStructureForm):
+    field_widths = {
+        "form_level": "w-28",
+        "programme_name": "w-48",
+        "divisions": "w-20",
+    }
+
+    form_level = forms.ChoiceField(
+        choices=(("1", "Form 1"), ("2", "Form 2"), ("3", "Form 3"))
+    )
+    programme_name = forms.ChoiceField()
+    divisions = forms.IntegerField(
+        min_value=1,
+        max_value=20,
+        required=False,
+        widget=forms.NumberInput(attrs={"placeholder": "1", "inputmode": "numeric"}),
+    )
+
+    def __init__(self, *args, programme_choices=(), **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["programme_name"].choices = [
+            ("", "Choose a programme"),
+            *programme_choices,
+        ]
+
+    def clean(self):
+        cleaned_data = super().clean()
+        if cleaned_data.get("programme_name") and not cleaned_data.get("divisions"):
+            self.add_error("divisions", "Enter at least one division.")
+        return cleaned_data
+
+
+def _normalized_duplicate_key(*values):
+    normalized = tuple(str(value or "").strip().casefold() for value in values)
+    return normalized if all(normalized) else None
+
+
+class DuplicateCheckingStructureFormSet(BaseFormSet):
+    duplicate_messages = {}
+
+    def duplicate_signatures(self, cleaned_data):
+        return ()
+
+    def clean(self):
+        super().clean()
+        occurrences = {}
+        for index, form in enumerate(self.forms):
+            if form.errors:
+                continue
+            cleaned_data = form.cleaned_data
+            if not cleaned_data or cleaned_data.get("DELETE"):
+                continue
+            for field_name, signature in self.duplicate_signatures(cleaned_data):
+                if signature:
+                    occurrences.setdefault((field_name, signature), []).append(index)
+
+        for (field_name, _), indices in occurrences.items():
+            if len(indices) > 1:
+                for index in indices:
+                    self.forms[index].add_error(
+                        field_name,
+                        self.duplicate_messages[field_name],
+                    )
+
+
+class HouseEntryFormSet(DuplicateCheckingStructureFormSet):
+    duplicate_messages = {
+        "name": "This house name is duplicated in the submitted entries.",
+    }
+
+    def duplicate_signatures(self, cleaned_data):
+        return (
+            ("name", _normalized_duplicate_key(cleaned_data.get("name"))),
+        )
+
+
+class DormitoryEntryFormSet(DuplicateCheckingStructureFormSet):
+    duplicate_messages = {
+        "name": (
+            "This dormitory is duplicated for the same house and gender."
+        ),
+    }
+
+    def duplicate_signatures(self, cleaned_data):
+        return (
+            (
+                "name",
+                _normalized_duplicate_key(
+                    cleaned_data.get("house_name"),
+                    cleaned_data.get("gender"),
+                    cleaned_data.get("name"),
+                ),
+            ),
+        )
+
+
+class RoomEntryFormSet(DuplicateCheckingStructureFormSet):
+    duplicate_messages = {
+        "name": "This room is duplicated within the same dormitory.",
+    }
+
+    def duplicate_signatures(self, cleaned_data):
+        return (
+            (
+                "name",
+                _normalized_duplicate_key(
+                    cleaned_data.get("house_name"),
+                    cleaned_data.get("dormitory_gender"),
+                    cleaned_data.get("dormitory_name"),
+                    cleaned_data.get("name"),
+                ),
+            ),
+        )
+
+
+class ProgrammeEntryFormSet(DuplicateCheckingStructureFormSet):
+    duplicate_messages = {
+        "name": "This programme name is duplicated in the submitted entries.",
+        "code": "This programme code is duplicated in the submitted entries.",
+    }
+
+    def duplicate_signatures(self, cleaned_data):
+        return (
+            ("name", _normalized_duplicate_key(cleaned_data.get("name"))),
+            ("code", _normalized_duplicate_key(cleaned_data.get("code"))),
+        )
+
+
+class ClassGroupEntryFormSet(DuplicateCheckingStructureFormSet):
+    duplicate_messages = {
+        "programme_name": (
+            "This form and programme already appear in another class-group row."
+        ),
+    }
+
+    def duplicate_signatures(self, cleaned_data):
+        return (
+            (
+                "programme_name",
+                _normalized_duplicate_key(
+                    cleaned_data.get("form_level"),
+                    cleaned_data.get("programme_name"),
+                ),
+            ),
+        )
+
+
+ONBOARDING_STRUCTURE_FORMSETS = {
+    "houses": formset_factory(
+        OnboardingHouseEntryForm,
+        formset=HouseEntryFormSet,
+        extra=1,
+        max_num=20,
+        validate_max=True,
+        can_delete=True,
+    ),
+    "dormitories": formset_factory(
+        OnboardingDormitoryEntryForm,
+        formset=DormitoryEntryFormSet,
+        extra=1,
+        max_num=20,
+        validate_max=True,
+        can_delete=True,
+    ),
+    "rooms": formset_factory(
+        OnboardingRoomEntryForm,
+        formset=RoomEntryFormSet,
+        extra=1,
+        max_num=20,
+        validate_max=True,
+        can_delete=True,
+    ),
+    "programmes": formset_factory(
+        OnboardingProgrammeEntryForm,
+        formset=ProgrammeEntryFormSet,
+        extra=1,
+        max_num=20,
+        validate_max=True,
+        can_delete=True,
+    ),
+    "class_groups": formset_factory(
+        OnboardingClassGroupEntryForm,
+        formset=ClassGroupEntryFormSet,
+        extra=1,
+        max_num=20,
+        validate_max=True,
+        can_delete=True,
+    ),
+}
+
+
+def build_onboarding_structure_formsets(
+    *,
+    data=None,
+    initial=None,
+    house_choices=(),
+    dormitory_choices=(),
+    programme_choices=(),
+    class_programme_choices=(),
+):
+    initial = initial or {}
+    form_kwargs = {
+        "houses": {},
+        "dormitories": {"house_choices": house_choices},
+        "rooms": {
+            "house_choices": house_choices,
+            "dormitory_choices": dormitory_choices,
+        },
+        "programmes": {"programme_choices": programme_choices},
+        "class_groups": {"programme_choices": class_programme_choices},
+    }
+    return {
+        key: formset_class(
+            data=data,
+            prefix=key,
+            initial=initial.get(key, []),
+            form_kwargs=form_kwargs[key],
+        )
+        for key, formset_class in ONBOARDING_STRUCTURE_FORMSETS.items()
+    }

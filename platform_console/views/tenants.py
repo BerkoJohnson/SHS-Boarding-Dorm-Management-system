@@ -59,7 +59,7 @@ def tenant_list_view(request):
 def tenant_detail_view(request, schema_name):
     tenant = get_object_or_404(Tenant, schema_name=schema_name)
     tab = request.GET.get("tab", "overview")
-    if tab not in {"overview", "domains", "features", "usage", "backups", "audit"}:
+    if tab not in {"overview", "domains", "plan", "features", "usage", "backups", "audit"}:
         tab = "overview"
 
     subscription = getattr(tenant, "subscription", None)

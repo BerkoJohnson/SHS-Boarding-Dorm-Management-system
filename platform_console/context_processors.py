@@ -49,14 +49,29 @@ def platform_navigation(request):
                 {
                     "label": "Onboarding",
                     "icon": "onboarding",
-                    "url": None,
-                    "active": route_name in {"onboarding", "onboarding_detail"},
+                    "url": "platform_console:onboarding_pipeline",
+                    "active": route_name in {
+                        "onboarding_pipeline",
+                        "onboarding_new",
+                        "onboarding_wizard",
+                        "onboarding_start_provision",
+                        "onboarding_job_progress",
+                    },
                 },
                 {
                     "label": "Billing",
                     "icon": "billing",
-                    "url": None,
-                    "active": route_name in {"billing", "invoice_detail"},
+                    "url": "platform_console:billing",
+                    "active": route_name in {
+                        "billing",
+                        "billing_rate_cards",
+                        "billing_generate",
+                        "billing_invoice_detail",
+                        "billing_issue",
+                        "billing_mark_paid",
+                        "billing_cancel",
+                        "invoice_detail",
+                    },
                 },
                 {
                     "label": "Support",

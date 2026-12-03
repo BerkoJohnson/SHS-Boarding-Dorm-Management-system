@@ -1,6 +1,7 @@
 from django.core.management.base import CommandError
 
 from core.models import AcademicTerm
+from tenancy.services.school_setup import create_academic_term as create_academic_term_service
 
 from ._school_setup import (
     TenantSetupCommand,
@@ -47,17 +48,7 @@ class Command(TenantSetupCommand):
         level = normalize_level(options.get("level") or "ALL")
         start_date = parse_date(options["start_date"], "Start date")
         end_date = parse_date(options["end_date"], "End date")
-        if end_date <= start_date:
-            raise CommandError("End date must be after start date.")
-        if AcademicTerm.objects.filter(
-            academic_year=academic_year,
-            term=term,
-            level=level,
-        ).exists():
-            raise CommandError(
-                f"{academic_year.name} already has that term for level {level}."
-            )
-        return AcademicTerm.objects.create(
+        return create_academic_term_service(
             academic_year=academic_year,
             term=term,
             level=level,

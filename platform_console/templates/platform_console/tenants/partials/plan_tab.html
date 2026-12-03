@@ -1,0 +1,17 @@
+<section class="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-800" aria-label="Tenant plan">
+  <div class="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+    <div>
+      <h2 class="text-sm font-bold text-slate-900 dark:text-white">Subscription</h2>
+      <p class="mt-2 text-xl font-bold text-violet-700 dark:text-violet-300">{{ subscription.get_plan_tier_display|default:"Free / Trial" }}</p>
+    </div>
+    <a href="{% url 'platform_console:billing_rate_cards' %}" class="min-h-10 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 dark:border-slate-600 dark:text-slate-200">View rate cards</a>
+  </div>
+  {% if subscription %}
+    <dl class="mt-5 grid gap-3 sm:grid-cols-2">
+      <div class="rounded-lg border border-slate-200 p-3 dark:border-slate-700"><dt class="text-[11px] uppercase tracking-wider text-slate-500">Billing cycle</dt><dd class="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-100">{{ subscription.get_billing_cycle_display }}</dd></div>
+      <div class="rounded-lg border border-slate-200 p-3 dark:border-slate-700"><dt class="text-[11px] uppercase tracking-wider text-slate-500">Currency</dt><dd class="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-100">{{ subscription.currency }}</dd></div>
+      <div class="rounded-lg border border-slate-200 p-3 dark:border-slate-700"><dt class="text-[11px] uppercase tracking-wider text-slate-500">Hosting / month</dt><dd class="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-100">{{ subscription.currency }} {{ subscription.effective_monthly_hosting_charge|floatformat:2 }}</dd></div>
+      <div class="rounded-lg border border-slate-200 p-3 dark:border-slate-700"><dt class="text-[11px] uppercase tracking-wider text-slate-500">SMS / message</dt><dd class="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-100">{{ subscription.currency }} {{ subscription.rate_per_sms|floatformat:4 }}</dd></div>
+    </dl>
+  {% endif %}
+</section>

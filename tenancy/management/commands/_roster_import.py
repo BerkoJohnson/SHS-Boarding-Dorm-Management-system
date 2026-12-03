@@ -5,10 +5,10 @@ from pathlib import Path
 from django.core.files import File
 from django.core.management.base import BaseCommand, CommandError
 
-from core.services.student_import import (
-    commit_student_roster,
-    summarize_roster_validation,
-    validate_student_roster,
+from tenancy.services.school_setup import (
+    commit_tenant_roster,
+    preview_tenant_roster,
+    summarize_tenant_roster,
 )
 
 from ._guided import launch_guided
@@ -66,7 +66,7 @@ class TenantRosterImportCommand(BaseCommand):
             self.stdout.write("\r" + (" " * 60) + "\r", ending="")
 
     def _write_preview(self, validation, file_path, school_label):
-        summary = summarize_roster_validation(validation)
+        summary = summarize_tenant_roster(validation)
         self.stdout.write(self.style.HTTP_INFO("\nRoster preview"))
         self.stdout.write(f"  File: {file_path}")
         self.stdout.write(f"  School: {school_label}")
@@ -133,7 +133,7 @@ class TenantRosterImportCommand(BaseCommand):
             try:
                 with file_path.open("rb") as source:
                     roster_file = File(source, name=file_path.name)
-                    validation = validate_student_roster(
+                    validation = preview_tenant_roster(
                         roster_file,
                         progress_callback=self._progress_callback,
                     )
@@ -175,7 +175,7 @@ class TenantRosterImportCommand(BaseCommand):
                     "Roster import cancelled. No student records were imported."
                 )
 
-            imported_count, errors = commit_student_roster(
+            imported_count, errors = commit_tenant_roster(
                 validation,
                 progress_callback=self._progress_callback,
             )

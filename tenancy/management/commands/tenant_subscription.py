@@ -24,73 +24,11 @@ from django.utils import timezone
 
 from tenancy.feature_defaults import PLAN_DEFAULTS
 from tenancy.models import PlanTier, PlatformAuditLog, Tenant, TenantSubscription
+from tenancy.services.subscriptions import (
+    SMS_PACKAGES,
+    TIER_RATE_DEFAULTS,
+)
 from ._guided import launch_guided
-
-# SMSOnlineGH packages: package_price -> (credits, unit_cost_basis)
-SMS_PACKAGES = {
-    10: (307, Decimal("0.03257")),
-    20: (649, Decimal("0.03082")),
-    50: (1694, Decimal("0.02952")),
-    100: (3508, Decimal("0.02851")),
-    200: (7246, Decimal("0.02760")),
-    500: (19083, Decimal("0.02620")),
-    1000: (39062, Decimal("0.02560")),
-    2000: (81300, Decimal("0.02460")),
-    3000: (125000, Decimal("0.02400")),
-    5000: (208333, Decimal("0.02400")),
-}
-
-# Commercial plan defaults (rates in GHS)
-TIER_RATE_DEFAULTS = {
-    PlanTier.FREE: {
-        "base_fee": Decimal("0.00"),
-        "rate_per_student_month": Decimal("0.00"),
-        "is_pilot_flat_fee": False,
-        "pilot_flat_amount": Decimal("0.00"),
-        "sms_cost_basis": Decimal("0.00000"),
-        "rate_per_sms": Decimal("0.0000"),
-    },
-    PlanTier.STARTER: {
-        "base_fee": Decimal("500.00"),
-        "rate_per_student_month": Decimal("0.50"),
-        "is_pilot_flat_fee": False,
-        "pilot_flat_amount": Decimal("0.00"),
-        "sms_cost_basis": Decimal("0.02760"),
-        "rate_per_sms": Decimal("0.0317"),
-    },
-    PlanTier.STANDARD: {
-        "base_fee": Decimal("1000.00"),
-        "rate_per_student_month": Decimal("0.65"),
-        "is_pilot_flat_fee": False,
-        "pilot_flat_amount": Decimal("0.00"),
-        "sms_cost_basis": Decimal("0.02620"),
-        "rate_per_sms": Decimal("0.0301"),
-    },
-    PlanTier.PREMIUM: {
-        "base_fee": Decimal("2000.00"),
-        "rate_per_student_month": Decimal("0.80"),
-        "is_pilot_flat_fee": False,
-        "pilot_flat_amount": Decimal("0.00"),
-        "sms_cost_basis": Decimal("0.02560"),
-        "rate_per_sms": Decimal("0.0294"),
-    },
-    PlanTier.PILOT: {
-        "base_fee": Decimal("2500.00"),
-        "rate_per_student_month": Decimal("0.00"),
-        "is_pilot_flat_fee": True,
-        "pilot_flat_amount": Decimal("2500.00"),
-        "sms_cost_basis": Decimal("0.02620"),
-        "rate_per_sms": Decimal("0.0301"),
-    },
-    PlanTier.ENTERPRISE: {
-        "base_fee": Decimal("3000.00"),
-        "rate_per_student_month": Decimal("0.60"),
-        "is_pilot_flat_fee": False,
-        "pilot_flat_amount": Decimal("0.00"),
-        "sms_cost_basis": Decimal("0.02400"),
-        "rate_per_sms": Decimal("0.0276"),
-    },
-}
 
 
 class Command(BaseCommand):

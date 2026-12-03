@@ -1,6 +1,7 @@
 from django.core.management.base import CommandError
 
 from core.models import AcademicYear
+from tenancy.services.school_setup import create_academic_year as create_academic_year_service
 
 from ._school_setup import (
     TenantSetupCommand,
@@ -28,15 +29,13 @@ class Command(TenantSetupCommand):
     def perform_create(self, options):
         start_date = parse_date(options["start_date"], "Start date")
         end_date = parse_date(options["end_date"], "End date")
-        if end_date <= start_date:
-            raise CommandError("End date must be after start date.")
         if AcademicYear.objects.filter(
             start_date=start_date, end_date=end_date
         ).exists():
             raise CommandError(
                 f"An academic year from {start_date} to {end_date} already exists."
             )
-        return AcademicYear.objects.create(
+        return create_academic_year_service(
             start_date=start_date,
             end_date=end_date,
             is_current=options["current"],

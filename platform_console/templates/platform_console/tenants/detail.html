@@ -39,6 +39,7 @@
       {% with base="platform_console:tenant_detail" %}
         <a href="{% url base tenant.schema_name %}?tab=overview" {% if active_tab == "overview" %}aria-current="page"{% endif %} class="rounded-lg px-3 py-2 text-sm font-semibold {% if active_tab == "overview" %}bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300{% else %}text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/40{% endif %}">Overview</a>
         <a href="{% url base tenant.schema_name %}?tab=domains" {% if active_tab == "domains" %}aria-current="page"{% endif %} class="rounded-lg px-3 py-2 text-sm font-semibold {% if active_tab == "domains" %}bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300{% else %}text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/40{% endif %}">Domains</a>
+        <a href="{% url base tenant.schema_name %}?tab=plan" {% if active_tab == "plan" %}aria-current="page"{% endif %} class="rounded-lg px-3 py-2 text-sm font-semibold {% if active_tab == "plan" %}bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300{% else %}text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/40{% endif %}">Plan</a>
         <a href="{% url base tenant.schema_name %}?tab=features" {% if active_tab == "features" %}aria-current="page"{% endif %} class="rounded-lg px-3 py-2 text-sm font-semibold {% if active_tab == "features" %}bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300{% else %}text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/40{% endif %}">Plan &amp; Features</a>
         <a href="{% url base tenant.schema_name %}?tab=usage" {% if active_tab == "usage" %}aria-current="page"{% endif %} class="rounded-lg px-3 py-2 text-sm font-semibold {% if active_tab == "usage" %}bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300{% else %}text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/40{% endif %}">Usage</a>
         <a href="{% url base tenant.schema_name %}?tab=backups" {% if active_tab == "backups" %}aria-current="page"{% endif %} class="rounded-lg px-3 py-2 text-sm font-semibold {% if active_tab == "backups" %}bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300{% else %}text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-700/40{% endif %}">Backups</a>
@@ -51,6 +52,8 @@
     {% include "platform_console/tenants/partials/overview_tab.html" %}
   {% elif active_tab == "domains" %}
     {% include "platform_console/tenants/partials/domains_tab.html" %}
+  {% elif active_tab == "plan" %}
+    {% include "platform_console/tenants/partials/plan_tab.html" %}
   {% elif active_tab == "features" %}
     {% include "platform_console/tenants/partials/features_tab.html" %}
   {% elif active_tab == "usage" %}
