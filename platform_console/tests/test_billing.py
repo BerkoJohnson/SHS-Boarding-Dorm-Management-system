@@ -8,8 +8,10 @@ from django_pgschemas.schema import activate_public
 
 from tenancy.models import (
     InvoiceStatus,
+    PlanTier,
     Tenant,
     TenantInvoice,
+    TenantSubscription,
 )
 
 
@@ -89,3 +91,41 @@ class PlatformBillingTests(TestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Subscription rate cards")
+        self.assertContains(response, "Plan for North Senior High")
+
+    def test_rate_cards_plan_select_updates_subscription(self):
+        response = self.client.post(
+            "/billing/rates/",
+            {"tenant": self.tenant.pk, "plan_tier": PlanTier.STARTER},
+            HTTP_HOST="platform.example.test",
+        )
+
+        self.assertRedirects(
+            response,
+            "/billing/rates/",
+            fetch_redirect_response=False,
+        )
+        subscription = TenantSubscription.objects.get(tenant=self.tenant)
+        self.assertEqual(subscription.plan_tier, PlanTier.STARTER)
+        self.assertEqual(subscription.base_fee, Decimal("500.00"))
+
+    def test_rate_cards_rejects_invalid_plan(self):
+        response = self.client.post(
+            "/billing/rates/",
+            {"tenant": self.tenant.pk, "plan_tier": "unknown"},
+            HTTP_HOST="platform.example.test",
+        )
+
+        self.assertRedirects(
+            response,
+            "/billing/rates/",
+            fetch_redirect_response=False,
+        )
+        self.assertFalse(TenantSubscription.objects.filter(tenant=self.tenant).exists())
+        messages = list(response.wsgi_request._messages)
+        self.assertTrue(
+            any(
+                "Select a valid subscription plan." in message.message
+                for message in messages
+            )
+        )

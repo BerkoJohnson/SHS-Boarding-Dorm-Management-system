@@ -15,7 +15,26 @@
           <thead class="bg-slate-50 text-[11px] uppercase tracking-wider text-slate-500 dark:bg-slate-900/50 dark:text-slate-400"><tr><th scope="col" class="px-4 py-3">School</th><th scope="col" class="px-4 py-3">Plan</th><th scope="col" class="px-4 py-3">Base fee</th><th scope="col" class="px-4 py-3">Hosting / month</th><th scope="col" class="px-4 py-3">SMS / message</th></tr></thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
             {% for tenant in tenants %}
-              <tr><th scope="row" class="px-4 py-3 text-slate-800 dark:text-slate-100">{{ tenant.name }}</th><td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.get_plan_tier_display|default:"Free / Trial" }}</td><td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.currency|default:"GHS" }} {{ tenant.subscription.base_fee|default:"0.00"|floatformat:2 }}</td><td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.currency|default:"GHS" }} {{ tenant.subscription.effective_monthly_hosting_charge|floatformat:2 }}</td><td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.currency|default:"GHS" }} {{ tenant.subscription.rate_per_sms|default:"0.0000"|floatformat:4 }}</td></tr>
+              <tr>
+                <th scope="row" class="px-4 py-3 text-slate-800 dark:text-slate-100">{{ tenant.name }}</th>
+                <td class="px-4 py-3 text-slate-600 dark:text-slate-300">
+                  <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="tenant" value="{{ tenant.pk }}">
+                    <label for="plan-{{ tenant.pk }}" class="sr-only">Plan for {{ tenant.name }}</label>
+                    {% with current_plan=tenant.subscription.plan_tier|default:"free" %}
+                      <select id="plan-{{ tenant.pk }}" name="plan_tier" @change="$el.form.requestSubmit()" class="min-h-10 w-full rounded-lg border border-slate-300 bg-white px-2 text-xs text-slate-700 shadow-sm focus:border-violet-500 focus:outline-none focus:ring-2 focus:ring-violet-500/20 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-200">
+                        {% for value, label in plan_choices %}
+                          <option value="{{ value }}" {% if current_plan == value %}selected{% endif %}>{{ label }}</option>
+                        {% endfor %}
+                      </select>
+                    {% endwith %}
+                  </form>
+                </td>
+                <td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.currency|default:"GHS" }} {{ tenant.subscription.base_fee|default:"0.00"|floatformat:2 }}</td>
+                <td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.currency|default:"GHS" }} {{ tenant.subscription.effective_monthly_hosting_charge|floatformat:2 }}</td>
+                <td class="px-4 py-3 text-slate-600 dark:text-slate-300">{{ tenant.subscription.currency|default:"GHS" }} {{ tenant.subscription.rate_per_sms|default:"0.0000"|floatformat:4 }}</td>
+              </tr>
             {% endfor %}
           </tbody>
         </table>

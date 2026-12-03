@@ -10,6 +10,7 @@ from platform_console.forms.billing import (
 )
 from tenancy.models import (
     InvoiceStatus,
+    PlanTier,
     Tenant,
     TenantInvoice,
 )
@@ -155,9 +156,27 @@ def billing_cancel(request, invoice_number):
 
 @platform_required
 def billing_rate_cards(request):
+    if request.method == "POST":
+        tenant = get_object_or_404(Tenant, pk=request.POST.get("tenant"))
+        plan_tier = request.POST.get("plan_tier")
+        if plan_tier not in PlanTier.values:
+            messages.error(request, "Select a valid subscription plan.")
+            return redirect("platform_console:billing_rate_cards")
+        try:
+            update_subscription(
+                tenant,
+                operator=request.user.get_username(),
+                plan_tier=plan_tier,
+            )
+            messages.success(request, f"Plan updated for {tenant.name}.")
+        except ValueError as error:
+            messages.error(request, str(error))
+        return redirect("platform_console:billing_rate_cards")
+
     tenants = Tenant.objects.select_related("subscription").all()
     context = {
         "tenants": tenants,
+        "plan_choices": PlanTier.choices,
         "subscription_form": SubscriptionForm(),
         "platform_page_heading": "Billing",
         "show_console_shell": True,
