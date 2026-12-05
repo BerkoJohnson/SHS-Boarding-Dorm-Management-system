@@ -1,12 +1,15 @@
 {% extends "platform_console/base.html" %}
+{% load static %}
 
 {% block title %}Sign in · Platform Console{% endblock %}
 
 {% block content %}
   <section class="rounded-2xl border border-slate-700/80 bg-[#131b2e] p-7 shadow-2xl shadow-black/20 sm:p-9">
-    <div class="mb-8">
-      <div class="mb-5 flex h-12 w-12 items-center justify-center rounded-xl bg-violet-500/15 text-lg font-extrabold text-violet-300 ring-1 ring-violet-400/20">E</div>
-      <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-violet-300">Eden Operations</p>
+    <div class="mb-8 text-center">
+      <div class="mx-auto mb-5 flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl ring-1 ring-violet-400/20">
+        <img src="{% static 'img/eden-creative-systems-mark.png' %}" alt="" width="356" height="356" class="h-full w-full object-contain">
+      </div>
+      <p class="text-[11px] font-semibold uppercase tracking-[0.18em] text-violet-300">E-Creative Systems</p>
       <h1 class="mt-2 text-2xl font-bold tracking-tight text-white">Platform Console</h1>
       <p class="mt-2 text-sm leading-6 text-slate-400">Sign in with an authorized platform operator account.</p>
     </div>
